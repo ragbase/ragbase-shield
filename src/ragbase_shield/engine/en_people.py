@@ -149,6 +149,8 @@ def given_word_ok(word: str, b: lc.Bundle) -> bool:
         return False
     if low in b.months_days or low in b.stopwords:
         return False
+    if low in lc._CITE_SIGNALS and not first:
+        return False  # merge 0.4.5: a citation signal ("Compare", "Accord", "Contra"; The Bluebook rule 1.2)
     return first or not _MORPH_RE.search(low)
 
 

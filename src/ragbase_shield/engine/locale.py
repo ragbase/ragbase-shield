@@ -2151,7 +2151,8 @@ _PARTY_X_RE = re.compile(r"(?:" + _PARTY_TOK + r"(?:,[  ](?=" + _FORM_TOK + r"(?
 _PARTY_Y_TOK_RE = re.compile(r"(?:,[  ](?=" + _FORM_TOK + r"[\s,]))?[  ]?" + _PARTY_TOK)
 _REPORT_TOK = r"[A-Z0-9][A-Za-z0-9.'’]{0,9}"
 _CITE_AFTER_RE = re.compile(
-    r",?[  ]\d{1,4}[  ](?P<rep>" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3})[  ]\d{1,5}"
+    # merge 0.4.5: the report may start on the next line after the comma (", <line break> 288 F.3d 101 (...)")
+    r"(?:,?[  ]|,[ \t]{0,3}\r?\n[ \t]{0,3})\d{1,4}[  ](?P<rep>" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3})[  ]\d{1,5}"
     r"(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?[  ]\((?:[^()\n]{0,40}[  ])?(?:1[6-9]|20)\d{2}\)"
     r"|,?[  ]?\[(?:1[6-9]|20)\d{2}\][  ](?:\d{1,3}[  ])?[A-Z][A-Za-z]{0,6}(?:[  ][A-Z][A-Za-z]{0,6}){0,2}"
     r"[  ]\d{1,5}(?:[  ]\([A-Za-z ]{1,12}\))?"
@@ -2159,6 +2160,12 @@ _CITE_AFTER_RE = re.compile(
     # Westlaw and Lexis cites of unreported cases: ", 2019 WL 1234567", ", 2019 U.S. Dist. LEXIS 12345"
     # (The Bluebook rule 18.3.1)
     r"|,?[  ](?:19|20)\d{2}[  ](?:WL|U\.S\.[  ]Dist\.[  ]LEXIS|U\.S\.[  ]App\.[  ]LEXIS|LEXIS)[  ]\d{1,8}"
+    # merge 0.4.5: a docket citation of an unreported decision (The Bluebook rule 10.8.1), the form the refs group
+    # keeps readable: ", No. 1:19-cv-01234 (S.D.N.Y. Jan. 2, 2020)", ", No. 19-1234, 2020 WL 123456 (...)". The
+    # court and date parenthetical is required, so the title of the client's own matter ("A v B, No. 4471")
+    # stays maskable.
+    r"|,[  ]Nos?\.[  ][\w:.\-–/]{1,30}(?:,[  ](?:19|20)\d{2}[  ](?:WL|LEXIS)[  ]\d{1,8})?"
+    r"[  ]\([^()\n]{0,40}(?:19|20)\d{2}\)"
 )
 # Words that open a citation sentence and are not part of a party name ("See", "In", "Following").
 _CITE_SIGNALS = frozenset({"see", "in", "cf", "but", "also", "following", "under", "applying", "per", "after",

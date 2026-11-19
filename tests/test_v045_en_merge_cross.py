@@ -151,3 +151,34 @@ def test_e_two_letter_legal_form_before_a_capital_preposition_is_still_a_form():
 def test_d_surname_in_cited_case_name_stays_readable(text, kept):
     r, spans = _spans(text)
     assert kept in r.text, (r.text, spans)
+
+
+# --- f. other clashes found in the merge --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text, kept", [
+    # people: the broad first-name list holds surnames too ("Jones", "Ellison"); legal: the citation protection
+    # must also cover a docket citation (The Bluebook 10.8.1) and a citation broken over two lines
+    ("See Garrow v. Jones, No. 1:19-cv-01234 (S.D.N.Y. Jan. 2, 2020).", "Garrow v. Jones"),
+    ("See Garrow v. Jones, No. 1:19-cv-01234, 2020 WL 123456 (S.D.N.Y. Jan. 2, 2020).", "Garrow v. Jones"),
+    ("As held in Varden v. Ellison,\n288 F.3d 101 (2d Cir. 2002), the rule applies.", "Varden v. Ellison"),
+])
+def test_f_party_of_a_cited_decision_stays_readable(text, kept):
+    r, spans = _spans(text)
+    assert kept in r.text, (r.text, spans)
+
+
+def test_f_a_docket_without_a_court_date_is_not_a_citation():
+    # the title of the client's own matter: no court and date parenthetical, so no citation protection
+    text = "Our client Kessler Jones is the defendant in Garrow v. Jones, No. 4471."
+    r, _ = _spans(text)
+    assert "Kessler Jones" not in r.text
+
+
+def test_f_a_citation_signal_is_not_a_given_name():
+    # people: a capital word before a known surname is a given name; a citation signal (The Bluebook rule 1.2)
+    # is not, so the person keeps one code
+    text = ("Plaintiff Maria Sokolova sues Brennick Tools, Inc. "
+            "Compare Sokolova v. Brennick Tools, Inc., 99 F.4th 1 (3d Cir. 2024).")
+    r, spans = _spans(text)
+    assert "Compare" in r.text, (r.text, spans)
+    assert len({c for c in r.codes if c.startswith("PERSON_")}) == 1, r.codes
