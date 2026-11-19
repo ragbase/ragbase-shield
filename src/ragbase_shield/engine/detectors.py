@@ -2648,6 +2648,9 @@ _EN_DOB_SEP = (
     r"(?:[ \t]{0,4}\((?i:[dmy]{1,4}[/.\-][dmy]{1,4}[/.\-][dmy]{2,4})\))?"
     r"(?:[ \t]{1,4}(?:is|was))?(?:[ \t]{1,4}(?:given|recorded|stated)[ \t]{1,4}as)?"
     r"[ \t]{0,4}(?::[ \t]{0,4}\r?\n|[:\-\u2013\u2014|(\[])?[ \t]{0,64}"
+    # round 2 (0.4.5): a form cell after the colon ("Date of birth: | 22/08/1991", PDF and Word tables) and dot
+    # leaders ("DOB ........ 9 March 1988"); both bounded
+    r"(?:(?:(?<=:)|(?<=:[ \t])|(?<=:[ \t]{2}))\|[ \t]{0,8}|(?:\.[ \t]?){2,80}[ \t]{0,8}|\u2026{1,40}[ \t]{0,8})?"
 )
 _EN_DOB_FULL = (
     r"(?:(?:the\s{1,3})?\d{1,2}(?:st|nd|rd|th)?\s{1,3}(?:day\s{1,3})?(?:of\s{1,3})?" + _MONTHS_EN
@@ -3322,6 +3325,7 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         out.extend(_find_shapes(text, shapes))
     if lang == "en":
         out = _prefer_ref_labels(text, out)  # 0.4.5 merge: a client or matter label names a reference
+        out = _repeat_ids(text, out)  # 0.4.5 round 2 (ids): an identifier found once, again where written the same
     return out
 
 
@@ -3462,7 +3466,10 @@ def structured_norm(kind: str, value: str) -> str:
 from .detectors_ids import DETECTORS_IDS as _DETECTORS_IDS  # noqa: E402  (imports this module: keep it last)
 # 0.4.5 (owner: ids): English identifiers named by a label (company, title, vehicle, passport, licence, bar numbers...)
 from .detectors_en_ids import DETECTORS_EN_IDS as _DETECTORS_EN_IDS  # noqa: E402  (English texts only)
-DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_IDS
+# 0.4.5 round 2 (owner: ids): records, registers, plates, handles; the same id again (English texts only).
+from .detectors_en_ids_r2 import DETECTORS_EN_IDS_R2 as _DETECTORS_EN_IDS_R2  # noqa: E402  (imports this module)
+from .detectors_en_ids_r2 import repeat_ids as _repeat_ids  # noqa: E402
+DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_EN_IDS_R2 + _DETECTORS_IDS
 # 0.4.5 (group refs): English matter references and court case numbers (English texts only, ``langs``).
 from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
 from .detectors_refs_en import prefer_ref_labels as _prefer_ref_labels  # noqa: E402  (English texts only)

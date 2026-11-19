@@ -27,6 +27,25 @@ Sources of the formats:
   Authority, New York notary registration numbers ("01AB1234567").
 - Logins after a login label; the last four digits and the expiry date of a payment card after a card word.
 
+Round 2 labels (``_LABEL_R2_RE``, detector ``find_en_labelled_ids_r2``, out of the canary), with their sources:
+
+- Land and filing records: US county recorders (document, instrument, recording and reception numbers; "recorded
+  as / under ... no."; a bare "doc" or "instrument" only before the "year-sequence" shape "2019-0123456"); county
+  assessors (APN, Cook County PIN, parcel and property ids); folios of Land and Property Services NI ("AR12345L"),
+  Tailte Eireann ("12345F") and Florida county rolls; UCC Article 9 financing statement file numbers.
+- Registers and licences: the Charity Commission for England and Wales (6 or 7 digits), the Charity Commission for
+  Northern Ireland ("NIC" + 6 digits), OSCR ("SC" + 6 digits), the Irish Charities Regulator (RCN, CHY); FMCSA
+  (USDOT number, MC docket); state licences and permits of any issuer ("Lic. No.", "license #", "permit number");
+  FCA firm reference numbers; certificates of registration and Acas early conciliation certificates
+  ("R123456/26/01"); DAERA and Irish herd numbers, flock numbers, RPA CPH ("12/345/6789") and SBI numbers; HMRC
+  and EU EORI numbers; the CMS NPI and the DEA registration number.
+- Accounts: NS&I holder numbers, share registrar references, building society roll numbers, a 9-digit number after
+  "routing", "ABA" or "RTN" (the cue names it; no check digit needed).
+- Vehicles: a US plate after "tag" (bare "tag" only after a state or "licence"), commercial and other driver
+  licences ("CDL", "D/L", "operator's licence", "learner's permit").
+- Gaps: dot leaders of forms ("DL # ....... 12345678") and a holder's name with ":" inside a bracket.
+Each family has a fewest-digits floor (``_R2_MIN_DIGITS``), so a page, a count or a year after the word stays.
+
 Kinds: the existing families only. ID_CODE for company, title, vehicle, passport, licence, PPS, EIN, UTR and
 professional numbers; VAT for VAT numbers; ACCOUNT_NUMBER for sort codes and account numbers; USERNAME for logins;
 CARD for card fragments. A value is taken whole or not at all.
@@ -35,12 +54,13 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
-from typing import Iterator, Optional
+from typing import Iterable, Iterator, Optional
 
 from . import detectors as det
 from .detectors import Candidate
 
-__all__ = ["DETECTORS_EN_IDS", "find_en_labelled_ids", "find_en_shaped_ids", "vin_check_ok", "uk_licence_date_ok"]
+__all__ = ["DETECTORS_EN_IDS", "find_en_labelled_ids", "find_en_labelled_ids_r2", "find_en_shaped_ids", "vin_check_ok",
+           "uk_licence_date_ok"]
 
 # A labelled value ranks over a bare 9-digit SIREN or routing shape and over the bare-noun cue rules of
 # ``detectors_ids`` (a label names the kind), under an e-mail or an IBAN.
@@ -58,6 +78,7 @@ _LABEL_RE = re.compile(
     r"(?i)(?<![\w/])(?:"
     # company numbers
     r"(?P<co>(?:company|companies" + _S + r"house)(?:" + _S + r"registration|" + _S + r"reg\.?)?" + _S + _MARK
+    + r"|companies" + _S + r"house"  # round 2: "registered at Companies House (no. FC012345)"
     + r"|co\.(?:" + _S + r"reg\.?)?" + _S + r"(?:no\.?|number)"  # "Co. No.", "Co. Reg. No." (letterheads)
     + r"|registered" + _S + r"(?:company" + _S + r")?(?:number|no\.?)"
     + r"|(?-i:LLP)" + _S + r"(?:registration" + _S + r")?(?:number|no\.?)"
@@ -108,6 +129,70 @@ _STEMS = ("compan", "registered", "llp", "crn", "cro", "vat", "value", "state", 
           "notary", "commission", "log", "user", "co. no", "co. reg", "car reg", "van reg", "solicitors regulation")
 _CASED_STEMS = ("TIN",)  # "tin" lower-cased is inside too many words ("setting", "continue")
 
+# Round 2 (0.4.5): land and filing records, registers and licences, accounts, vehicles. A pattern of its own: its
+# detector stays out of the canary (``canary = False``), so a French dossier's guard_output is the 0.4.4 one.
+_LABEL_R2_RE = re.compile(
+    r"(?i)(?<![\w/])(?:"
+    # US county recorders: a document, instrument, recording or reception number ("Instr. No.", "Doc #",
+    # "recorded as document no.", "recorded under instrument number").
+    r"(?P<rec>(?:document|doc\.?|instrument|instr\.?|inst\.?|recording|reception|recorder['’]?s|filing)" + _S
+    + r"?(?:" + _MARK + r")"
+    r"|recorded(?:" + _S + r"(?:on|in|at)" + _S + r"[\w ,.]{1,40}?)?" + _S + r"(?:as|under)(?:" + _S
+    + r"(?:document|doc\.?|instrument|instr\.?|entry))?(?:" + _S + r"(?:" + _MARK + r"))?)"
+    # a bare record word: only the recorder "year-sequence" shape follows ("doc 2019-0123456", see _V["recbare"])
+    r"|(?P<recbare>doc(?:ument)?|instrument|instr\.)"
+    # assessor's parcel numbers, Cook County PINs, property ids
+    r"|(?P<apn>(?-i:APN|A\.P\.N\.?|PIN|PID)(?:" + _S + r"(?:" + _MARK + r"))?"
+    r"|assessor['’]?s" + _S + r"parcel(?:" + _S + r"(?:" + _MARK + r"))?"
+    r"|(?:tax" + _S + r")?parcel" + _S + r"(?:identification" + _S + r"(?:number|no\.?)|" + _MARK + r")"
+    r"|property" + _S + r"(?:identification" + _S + r"(?:number|no\.?)|id(?:" + _S + r"(?:number|no\.?))?))"
+    # land registry folios (Northern Ireland LPS, Ireland Tailte Eireann, Florida county property folios)
+    r"|(?P<folio>folios?(?:" + _S + r"(?:" + _MARK + r"))?)"
+    # UCC financing statements (Article 9: the filing office number of the initial statement)
+    r"|(?P<ucc>(?:(?-i:UCC)(?:[\-  ]?[13])?(?:" + _S + r"financing" + _S + r"statement)?|financing" + _S
+    + r"statement)(?:" + _S + r"(?:file|filing))?(?:" + _S + r"(?:" + _MARK + r"))?)"
+    # charities: Charity Commission (England and Wales, Northern Ireland), OSCR, the Irish Charities Regulator
+    r"|(?P<charity>(?:registered" + _S + r")?charity(?:" + _S + r"(?:registration|reg\.?|registered))?(?:" + _S
+    + r"(?:" + _MARK + r"))?|(?-i:OSCR|RCN|CHY)(?:" + _S + r"(?:" + _MARK + r"))?)"
+    # FMCSA: USDOT number, MC docket number
+    r"|(?P<dot>(?-i:USDOT|US" + _S + r"?DOT|U\.S\." + _S + r"?DOT|DOT)(?:" + _S + r"(?:" + _MARK + r"))?"
+    r"|(?-i:MC|FMCSA)" + _S + r"(?:" + _MARK + r"))"
+    # licences and permits of any issuer ("Lic. No.", "license #", "TX Lic. No.", "permit number")
+    r"|(?P<lic>(?:lic(?:en[cs]e)?\.?|licen[cs]e|permit)" + _S + r"?(?:" + _MARK + r"))"
+    # FCA firm reference number, SRA firm number
+    r"|(?P<firm>firm" + _S + r"(?:reference" + _S + r")?(?:" + _MARK + r")|(?-i:FRN))"
+    # certificates of registration, Acas early conciliation certificates
+    r"|(?P<cert>(?:(?-i:EC|Acas|ACAS)" + _S + r"|early" + _S + r"conciliation" + _S + r")?certificate(?:" + _S
+    + r"of" + _S + r"(?:registration|authority))?(?:" + _S + r"(?:" + _MARK + r"))?)"
+    # farm holdings: herd and flock numbers, CPH (county parish holding), SBI (Rural Payments Agency)
+    r"|(?P<herd>(?:herd|flock)(?:" + _S + r"(?:" + _MARK + r"|mark))?|holding" + _S + r"(?:" + _MARK + r")"
+    r"|(?-i:CPH|SBI)(?:" + _S + r"(?:" + _MARK + r"))?|county" + _S + r"parish" + _S + r"holding(?:" + _S
+    + r"(?:" + _MARK + r"))?|single" + _S + r"business" + _S + r"identifier)"
+    # bond and share holder numbers (NS&I holder number, registrar shareholder reference)
+    r"|(?P<holder>(?:bond|share)?holder['’]?s?" + _S + r"(?:reference|" + _MARK + r"))"
+    # building society roll numbers (a savings account named by the society's roll)
+    r"|(?P<roll>roll" + _S + r"(?:" + _MARK + r"))"
+    # customs (EORI, HMRC and EU), health (NPI of CMS, DEA registration) numbers
+    r"|(?P<eori>(?-i:EORI)(?:" + _S + r"(?:" + _MARK + r"))?)"
+    r"|(?P<npi>(?-i:NPI|DEA)(?:" + _S + r"(?:registration" + _S + r")?(?:" + _MARK + r"))?)"
+    # US routing transit numbers by their cue word (a cue needs no check digit)
+    r"|(?P<routing>routing(?:" + _S + r"(?:and" + _S + r")?transit)?(?:" + _S + r"(?:" + _MARK + r"))?"
+    r"|(?-i:ABA|RTN)(?:" + _S + r"routing)?(?:" + _S + r"(?:" + _MARK + r"))?|transit" + _S + r"(?:number|no\.?))"
+    # US licence plates: "tag" (a bare "tag" needs a state or "licence" before it)
+    r"|(?P<tag>(?:licen[cs]e" + _S + r"|plate" + _S + r")?tag(?:" + _S + r"(?:" + _MARK + r"))?)"
+    # commercial and other driver licences ("CDL", "D/L", "operator's licence", "learner's permit")
+    r"|(?P<cdl>(?-i:CDL|D/L)(?:" + _S + r"?(?:" + _MARK + r"))?|commercial" + _S + r"driv(?:ing|er['’]?s?)" + _S
+    + r"licen[cs]e(?:" + _S + r"(?:" + _MARK + r"))?|operator['’]?s" + _S + r"licen[cs]e(?:" + _S + r"(?:" + _MARK
+    + r"))?|learner['’]?s" + _S + r"permit(?:" + _S + r"(?:" + _MARK + r"))?)"
+    r")(?:(?<=#)|(?![\w]))"  # "Lic. #0B12345": a "#" may touch its value
+)
+_STEMS_R2 = ("doc", "instr", "inst", "recording", "reception", "recorde", "filing", "apn", "a.p.n", "pin", "pid",
+             "assessor", "parcel", "property", "folio", "ucc", "financing", "charit", "registered", "oscr", "rcn",
+             "chy", "dot", "mc", "fmcsa", "lic", "permit", "firm", "frn", "certificate", "ec ", "acas", "early",
+             "herd", "flock", "holding", "cph", "sbi", "county parish", "single business", "holder", "routing",
+             "aba", "rtn", "transit", "tag", "cdl", "d/l", "commercial", "operator", "learner", "roll", "eori", "npi",
+             "dea")
+
 # Gap words between a label and its value. "registered in England and Wales under company number" needs the
 # company words; other labels take the short markers only. "are" / "were": plural labels ("company numbers are").
 _GAP_WORDS = frozenset({"no", "no.", "nos", "nos.", "nr", "nr.", "num", "num.", "number", "is", "was", "are", "were",
@@ -117,7 +202,11 @@ _GAP_WORDS_CO = _GAP_WORDS | {"under", "with", "as", "company", "registered", "r
 # "|" is a table cell edge ("| Company no. | 01234567 |"). "," is a gap only after a company or SRA label
 # ("Registered in England and Wales, No. 01234567"; "Solicitors Regulation Authority, number 612345").
 _GAP_TOKEN_RE = re.compile(
-    r"[ \t ]*(?:(?P<p>[:#=(\[|])|(?P<c>,)|(?P<d>[\-–](?=[ \t ]))|(?P<w>[A-Za-z]+\.?))")
+    r"[ \t ]*(?:(?P<p>[:#=(\[|])|(?P<c>,)|(?P<d>[\-–](?=[ \t ]))"
+    # round 2: a holder's name with ":" inside a bracket ("driver's licence (Maria: B1234567)", the name stays
+    # readable), and dot leaders of a form ("DL # ........ 12345678")
+    r"|(?P<n>[A-ZÀ-Þ][^\W\d_]{1,20}(?:[ \-][A-ZÀ-Þ][^\W\d_]{1,20})?:)"
+    r"|(?P<w>[A-Za-z]+\.?)|(?P<l>(?:\.[  ]?){2,80}|…{1,40}|_{2,80}))")
 _COMMA_GROUPS = frozenset({"co", "sra"})
 _SP = " \t "
 
@@ -154,8 +243,31 @@ _V = {
     "utr": r"\d{5}" + _S + r"?\d{5}",
     "bar": r"\d{4,8}",
     "sra": r"\d{5,7}",
-    "notary": r"(?:\d{2}[A-Z]{2}\d{7}|[A-Z0-9]{0,4}\d{4,10})",
+    "notary": r"(?:\d{2}[A-Z]{2}\d{7}|[A-Z]{1,3}" + _S + r"\d{5,8}|[A-Z0-9]{0,4}\d{4,10})",  # Florida "GG 123456"
+    # round 2 (minimum digit counts in _R2_MIN_DIGITS)
+    "rec": r"(?:[A-Z]{1,3}-?)?\d[\d\-]{3,16}\d",
+    "recbare": r"(?:19|20)\d{2}-\d{6,8}",
+    "apn": r"\d{2,4}(?:[\-.]\d{1,6}){1,5}|\d{6,14}",
+    "folio": r"[A-Z]{1,3}\d{2,7}[A-Z]{0,2}|\d{2,4}(?:-\d{2,4}){2,4}|\d{2,7}[FL]|\d{5,10}",  # Irish "12345F"
+    "ucc": r"[A-Z]{0,2}\d[\d\-]{4,18}\d",
+    "charity": r"(?:NIC|SC)\d{6}|CHY" + _S + r"?\d{4,6}|\d{4,8}(?:-\d{1,2})?",
+    "dot": r"\d{5,8}",
+    # issuers mix letters and digits ("ME-41177", "0B12345", "AB 123456"); at least 5 digits (_R2_MIN_DIGITS)
+    "lic": r"[A-Z]{1,3} \d[\d\-]{3,14}[\dA-Z]|(?=[A-Z\-]{0,4}\d)[A-Z0-9][A-Z0-9\-]{3,16}[A-Z0-9]",
+    "firm": r"\d{5,7}",
+    "cert": r"[A-Z]{1,3}\d{4,8}(?:/\d{2,4}){1,3}|(?:[A-Z]{1,3}-?)?\d[\d\-/]{3,18}\d",
+    "herd": r"\d{2}/\d{3}/\d{4}|[A-Z]{0,3}" + _S + r"?\d{5,9}",
+    "holder": r"[A-Z]{0,3}\d{6,12}",
+    "roll": r"[A-Z0-9][A-Z0-9/\-.]{4,18}[A-Z0-9]",
+    "eori": r"[A-Z]{2}\d{9,15}",
+    "npi": r"\d{10}|[A-Z]{2}\d{7}",
+    "routing": r"\d{9}",
+    "tag": r"[A-Z0-9]{2,4}[\-  ][A-Z0-9]{2,4}|[A-Z0-9]{5,8}",
 }
+_V["cdl"] = _V["dl"]
+# Round 2: fewest digits in a value of each new family (a short number after these words is a count or a page).
+_R2_MIN_DIGITS = {"rec": 5, "apn": 6, "folio": 3, "ucc": 6, "charity": 4, "dot": 5, "lic": 5, "firm": 5, "cert": 5,
+                  "herd": 5, "holder": 6, "routing": 9, "cdl": 5, "roll": 5, "eori": 9, "npi": 7}
 _V_RE = {k: re.compile(r"(?:" + v + r")" + _END) for k, v in _V.items()}
 _V_RE["login"] = re.compile(r"[a-z0-9][a-z0-9._\-]{1,30}[a-z0-9](?![\w@])")
 
@@ -173,7 +285,7 @@ _PLATE_CUE_RE = re.compile(
 _LAND_RE = re.compile(r"(?i)(?<![\w])(?:land|property|freehold|leasehold|registered|registry|office" + _S
                       + r"cop(?:y|ies)|transfer|boundary|conveyanc\w*)(?![\w])")
 # A list of values after one label: "07123456 and 07123457", "GM123456, GM123457".
-_LIST_SEP_RE = re.compile(r"(?:,[  ]*(?:and[  ]+)?|[  ]+and[  ]+)")
+_LIST_SEP_RE = re.compile(r"(?:,[  ]*(?:(?i:and)[  ]+)?|[  ]+(?i:and)[  ]+)")  # "AND" too
 
 
 @lru_cache(maxsize=1)
@@ -217,6 +329,7 @@ def _value_after(text: str, pos: int, group: str) -> Optional[tuple[int, int]]:
     nl_ok = True  # a label that ends its line may have its value on the next line
     nl_used = False
     state_used = False
+    after_bracket = False
     for _ in range(7):
         q = p
         while q < n and text[q] in _SP:
@@ -231,7 +344,7 @@ def _value_after(text: str, pos: int, group: str) -> Optional[tuple[int, int]]:
         m = rx.match(text, q)
         if m:
             return m.start(), m.end()
-        if group == "dl" and not state_used:
+        if group in ("dl", "cdl") and not state_used:
             st = _STATE_CODE_RE.match(text, q)
             if st and st.group("st") in det._US_STATE_ABBR:
                 state_used = True
@@ -240,6 +353,15 @@ def _value_after(text: str, pos: int, group: str) -> Optional[tuple[int, int]]:
         g = _GAP_TOKEN_RE.match(text, p)
         if not g:
             return None
+        if g.group("n") is not None:
+            word = g.group("n")[:-1]
+            if word.lower() in words:  # "No:" is a marker and a colon, not a name
+                p = g.start("n") + len(word)
+                nl_ok = False
+                continue
+            if not after_bracket:
+                return None
+        after_bracket = g.group("p") == "("
         if g.group("w") is not None and g.group("w").lower() not in words:
             return None
         if g.group("c") is not None and group not in _COMMA_GROUPS:
@@ -271,9 +393,23 @@ def _shape(value: str) -> str:
     return "".join("9" if c.isdigit() else "A" if c.isalpha() else c for c in value)
 
 
+# Round 2: lists of land and filing records ("folios AB1234L and AB1235", "Document Nos. 2019-0123456 and
+# 2020-0012345") keep the letter prefix and the separators, not always the same length.
+_LOOSE_LISTS = frozenset({"title", "folio", "rec", "recbare", "apn", "ucc"})
+
+
+def _list_key(value: str) -> tuple:
+    head = value[:len(value) - len(value.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))]
+    return head, "".join(c for c in value if not c.isalnum())
+
+
 def _value_ok(text: str, s: int, e: int, group: str) -> bool:
     value = text[s:e]
-    if group in ("veh", "plate", "regbare") and value.isdigit():
+    if group in ("veh", "plate", "regbare", "tag") and value.isdigit():
+        return False
+    if group == "tag" and not any(c.isdigit() for c in value):
+        return False
+    if sum(c.isdigit() for c in value) < _R2_MIN_DIGITS.get(group, 0):
         return False
     if group == "vin" and sum(c.isdigit() for c in value) < 4:
         return False
@@ -324,8 +460,20 @@ def find_en_labelled_ids(text: str) -> Iterator[Candidate]:
     """Identifiers named by an English label (see the module docstring)."""
     if _french_text(text):
         return
+    yield from _labelled(text, det._scan_at_stems(_LABEL_RE, text, _STEMS, _CASED_STEMS))
+    yield from _card_fragments(text)
+
+
+def find_en_labelled_ids_r2(text: str) -> Iterator[Candidate]:
+    """Round 2 labels (``_LABEL_R2_RE``): land and filing records, registers, licences, accounts, plates."""
+    if _french_text(text) or not any(c.isdigit() for c in text):
+        return
+    yield from _labelled(text, det._scan_at_stems(_LABEL_R2_RE, text, _STEMS_R2))
+
+
+def _labelled(text: str, labels: Iterable["re.Match[str]"]) -> Iterator[Candidate]:
     has_digit = any(c.isdigit() for c in text)
-    for lab in det._scan_at_stems(_LABEL_RE, text, _STEMS, _CASED_STEMS):
+    for lab in labels:
         group = lab.lastgroup
         if group is None or (group != "login" and not has_digit):
             continue
@@ -334,6 +482,9 @@ def find_en_labelled_ids(text: str) -> Iterator[Candidate]:
         if group == "plate" and lab.group("plate").lower() == "plate":
             if not _PLATE_CUE_RE.search(text[max(0, lab.start() - 40):lab.start()]):
                 continue  # "the plate EX2019 in the drawings": no state, no "licence / number / tag" before it
+        if group == "tag" and lab.group("tag").lower() == "tag":
+            if not _PLATE_CUE_RE.search(text[max(0, lab.start() - 40):lab.start()]):
+                continue  # "the price tag 2026A": a bare "tag" is a plate only after a state or "licence"
         got = _value_after(text, lab.end(), group)
         if got is None:
             continue
@@ -351,19 +502,27 @@ def find_en_labelled_ids(text: str) -> Iterator[Candidate]:
             continue
         if not _value_ok(text, s, e, group):
             continue
-        kind = "VAT" if group == "vat" else "ACCOUNT_NUMBER" if group in ("sort", "acc") else "ID_CODE"
+        kind = ("VAT" if group == "vat" else "ACCOUNT_NUMBER" if group in ("sort", "acc", "holder", "routing", "roll")
+                else "ID_CODE")
         yield Candidate(s, e, kind, True, _PRI, _DET)
-        # a list after one label: the next values must have the same layout as the first (one register, one format)
+        # a list after one label: the next values must have the same layout as the first (one register, one format);
+        # land records only need the same letter prefix ("folios AB1234L and AB1235": a leasehold letter may differ)
         rx, shape = _V_RE[group], _shape(value)
         for _ in range(10):
             sep = _LIST_SEP_RE.match(text, e)
             if not sep:
                 break
             m = rx.match(text, sep.end())
-            if not m or _shape(m.group()) != shape or not _value_ok(text, m.start(), m.end(), group):
+            if not m or not _value_ok(text, m.start(), m.end(), group):
+                break
+            if (_list_key(m.group()) != _list_key(value) if group in _LOOSE_LISTS
+                    else _shape(m.group()) != shape):
                 break
             s, e = m.start(), m.end()
             yield Candidate(s, e, kind, True, _PRI, _DET)
+
+
+def _card_fragments(text: str) -> Iterator[Candidate]:
     low = text.lower()
     if "ending" in low or "last" in low or "xx" in low or "**" in text or "••" in text:
         for m in _CARD_LAST4_RE.finditer(text):
@@ -431,6 +590,8 @@ def find_en_shaped_ids(text: str) -> Iterator[Candidate]:
 
 
 find_en_labelled_ids.langs = ("en",)  # type: ignore[attr-defined]
+find_en_labelled_ids_r2.langs = ("en",)  # type: ignore[attr-defined]
+find_en_labelled_ids_r2.canary = False  # type: ignore[attr-defined]  (round 2: the canary stays as in 0.4.4)
 find_en_shaped_ids.langs = ("en",)  # type: ignore[attr-defined]
 
-DETECTORS_EN_IDS = (find_en_labelled_ids, find_en_shaped_ids)
+DETECTORS_EN_IDS = (find_en_labelled_ids, find_en_shaped_ids, find_en_labelled_ids_r2)
