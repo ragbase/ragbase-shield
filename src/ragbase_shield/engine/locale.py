@@ -427,6 +427,22 @@ def is_title(word: str, b: Bundle) -> bool:
     return _low(word) in b.titles
 
 
+#: v0.4.5: words of court names, divisions and lists (Senior Courts Act 1981 s.5, CPR Part 2 and Part 63; US
+#: court names). Before "Chambers" they name the court ("Chancery Chambers", "Judge's Chambers"), not a set of
+#: barristers' chambers.
+_COURT_DIVISION_WORDS = frozenset({
+    "chancery", "family", "commercial", "admiralty", "bench", "kings", "king's", "queens", "queen's", "judge",
+    "judges", "judge's", "judges'", "master", "masters", "master's", "masters'", "court", "courts", "tribunal",
+    "registrar", "registrars", "district", "county", "circuit", "supreme", "appeal", "appeals", "crown", "high",
+    "magistrates", "magistrates'", "justice", "justices", "probate", "insolvency", "technology", "construction",
+    "business", "property", "patents", "senior",
+})
+
+#: v0.4.5: English legal forms also written in lower case after the name. Companies Act 2006 s.58 allows "p.l.c."
+#: for "public limited company"; "Varrow Glassworks plc" is the usual style. Not an English word.
+_LOWER_CASE_FORMS = frozenset({"plc"})
+
+
 def legal_form(word: str, b: Bundle) -> Optional[str]:
     """``"strong"``, ``"weak"`` or ``None`` for a legal form token ("Inc.", "LLC", "Ltd", "Co.", "S.A.").
     A short weak form (2 letters: "SA", "AG", "LP", "PC", "CO") must be written in capitals or with dots."""
@@ -440,7 +456,7 @@ def legal_form(word: str, b: Bundle) -> Optional[str]:
         return None
     core = word.rstrip(".")
     letters = [c for c in core if c.isalpha()]
-    if not letters or not letters[0].isupper():
+    if not letters or not letters[0].isupper() and not (b.lang == "en" and key in _LOWER_CASE_FORMS):
         return None
     if strength == "weak" and len(key) <= 2 and not dotted and not all(c.isupper() for c in letters):
         return None
@@ -749,6 +765,19 @@ class _Rules:
         if t.digit or t.amp or t.initial:
             return None
         return self._memo(t, "lf", lambda: legal_form(t.text, self.b) or "")  or None
+
+    def dotted_form(self, run: list[_Tok], i: int) -> Optional[str]:
+        """v0.4.5: a legal form written as letters with dots ("L.L.C.", "P.A.", "N.A.") is read as one initials
+        token. It is a legal form when it is a listed form and no capitalised word follows it on the line (then the
+        letters are the initials of a person: "Delphine P.A. Venn")."""
+        t = run[i]
+        if not t.initial or len(t.low) < 2 or self.b.lang != "en":
+            return None
+        if i + 1 < len(run):
+            nxt = run[i + 1]
+            if nxt.cap and not (nxt.comma or nxt.newline or nxt.column):
+                return None
+        return legal_form(t.text, self.b)
 
     def form_misread(self, run: list[_Tok], i: int) -> bool:
         """v0.4 (T5, FM4): the legal-form token ``run[i]``, written in capitals with no dot, is something else:
@@ -1156,7 +1185,7 @@ class _Rules:
                     self.add(run[s], run[i + 1], "ORG", 6, "legal_form")
                     i += 2
                     continue
-            strength = self.form(t)
+            strength = self.form(t) or self.dotted_form(run, i)
             width = 1
             if strength and i > 0 and self.form_misread(run, i):
                 strength = None  # v0.4 (T5, FM4): a code, a state code or a list of codes, not a legal form
@@ -1204,6 +1233,8 @@ class _Rules:
             if s >= i:
                 continue
             heads = [run[j] for j in range(s, i) if run[j].cap]
+            if t.low == "chambers" and any(h.low in _COURT_DIVISION_WORDS for h in heads):
+                continue  # v0.4.5: "the Chancery Chambers list" is the court, not a barristers' chambers
             if not any(self.distinctive(h) or h.low in self.b.common_words or h.low in self.b.places
                        or h.low in self.b.all_first_names or h.upper for h in heads):
                 continue
