@@ -103,18 +103,18 @@ def _dossier(*texts: str) -> list:
 
 
 def test_s2_sentence_start_verb_before_a_known_surname_is_not_a_given_name():
-    text = ("Priya Okonkwo-Hale leads the deal. Next step: Loop Okonkwo-Hale into the check-in. Loop the legal team "
-            "in later. Base Okonkwo-Hale on the pricing.")
+    text = ("Priya Quarshie-Dunmore leads the deal. Next step: Loop Quarshie-Dunmore into the check-in. Loop the legal team "
+            "in later. Base Quarshie-Dunmore on the pricing.")
     r, spans = _spans(text)
     vals = [v for k, v in spans if k == "PERSON"]
-    assert "Loop Okonkwo-Hale" not in vals and "Base Okonkwo-Hale" not in vals and "Loop" not in vals
+    assert "Loop Quarshie-Dunmore" not in vals and "Base Quarshie-Dunmore" not in vals and "Loop" not in vals
     assert "Loop the legal team" in r.text
-    assert vals.count("Okonkwo-Hale") == 2
+    assert vals.count("Quarshie-Dunmore") == 2
 
 
 def test_s2_real_given_name_at_sentence_start_still_joins_the_surname():
-    _, spans = _spans("Priya Okonkwo-Hale leads the deal. Siobhan Okonkwo-Hale joined later.")
-    assert ("PERSON", "Siobhan Okonkwo-Hale") in spans
+    _, spans = _spans("Priya Quarshie-Dunmore leads the deal. Ffion Quarshie-Dunmore joined later.")
+    assert ("PERSON", "Ffion Quarshie-Dunmore") in spans
 
 
 def test_b5_nickname_in_quotes_between_given_name_and_surname():
