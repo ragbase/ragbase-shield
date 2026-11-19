@@ -21,6 +21,7 @@ from ragbase_shield.engine import Masker, MemoryStore, Synthesizer, shift_date_t
 from ragbase_shield.engine import detectors as det
 from ragbase_shield.engine import synthetic as sy
 from ragbase_shield.engine.masker import entity_norm
+from ragbase_shield.engine.names import _lexicon_word as names_lexicon_word
 from ragbase_shield.engine.normalize import fold_word
 from ragbase_shield.restore_utils import restore_for_output
 
@@ -267,10 +268,23 @@ def test_masking_a_synthetic_answer_again_is_idempotent_in_synthetic_mode_and_gi
     assert not leaks(codes.text) and not [w for w in st.synthetic("PERSONNE_A").split() if w in codes.text]
 
 
+def _synthetic_pair_with_long_surname() -> tuple[MemoryStore, Masker]:
+    """A store whose fake surname for PERSONNE_A can be reported as altered. ``Masker.synthetic_altered`` reads
+    only fake name words of 6 letters or more that are in no word list (a shorter word one letter away is too
+    often another real word). The fake names are drawn at random, and the pool also holds short surnames
+    ("Ravel"); with one of those the report is 0 by design, which made this test fail about 1 run in 100."""
+    for _ in range(200):
+        st = MemoryStore()
+        m = Masker(st, use_ner=False, replacement="synthetic")
+        m.mask("Madame Clémence MORVANDIAU et M. Ugo FERRACCI-DAUBEL se sont rencontrés.")
+        sur = fold_word(st.synthetic("PERSONNE_A").split()[-1])
+        if len(sur) >= 6 and sur.isalpha() and not names_lexicon_word(sur):
+            return st, m
+    raise AssertionError("no fake surname of 6 letters or more in 200 draws")
+
+
 def test_unmask_handles_partial_upper_possessive_and_reports_altered_names():
-    st = MemoryStore()
-    m = Masker(st, use_ner=False, replacement="synthetic")
-    m.mask("Madame Clémence MORVANDIAU et M. Ugo FERRACCI-DAUBEL se sont rencontrés.")
+    st, m = _synthetic_pair_with_long_surname()
     fake_a, fake_b = st.synthetic("PERSONNE_A"), st.synthetic("PERSONNE_B")
     first_a, sur_a = fake_a.split()[0], fake_a.split()[-1]
     altered = sur_a.title()[:-1] + ("z" if sur_a.lower().endswith("x") else "x")  # one edit away, never equal

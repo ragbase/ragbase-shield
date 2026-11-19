@@ -1031,20 +1031,23 @@ class Service:
         return [sp for sp in spans if not self._kept(d, sp)]
 
     def _redact(self, text: str, hits: list[Span], d: Dossier, own: bool,
-                mint_into: Optional[Dossier] = None) -> tuple[str, list[tuple[int, int, str]]]:
+                mint_into: Optional[Dossier] = None, no_mint: frozenset = frozenset()
+                ) -> tuple[str, list[tuple[int, int, str]]]:
         """Replace canary hits of dossier ``d``. Returns (text, edits), edits = (start, end, replacement) in the
         input offsets, sorted.
 
         A hit of the dossier's own entity gets its code (``own``). Otherwise, with ``mint_into`` (the dossier
         the text belongs to), the value becomes a NEW entity of that dossier, so the code can be restored there
-        (R1 correction CL-26); without it, a generic placeholder ("[PERSONNE]") that nothing restores."""
+        (R1 correction CL-26); without it, a generic placeholder ("[PERSONNE]") that nothing restores. A hit whose
+        start is in ``no_mint`` gets the placeholder too (0.4.5 round 2, D5: an ordinary English word that only
+        has a capital because of its place is never made into a name of the text's dossier)."""
         edits: list[tuple[int, int, str]] = []
         last = len(text) + 1
         for s in sorted(hits, key=lambda s: s.start, reverse=True):
             if s.end > last:
                 continue
             ent = self._entity_for(d, s.kind, s.value) if own else None
-            if ent is None and mint_into is not None:
+            if ent is None and mint_into is not None and s.start not in no_mint:
                 # the same name may already be an entity of the text's own dossier: reuse its code
                 ent = (None if own else self._entity_for(mint_into, s.kind, s.value)) \
                     or self._mint(mint_into, s.kind, text[s.start:s.end])
@@ -1075,21 +1078,24 @@ class Service:
             log.warning("RAGbase Shield: %s: a canary value could not get a code; placeholder kept", d.code)
             return None
 
-    def _foreign_hit(self, d: Dossier, text: str, sp: Span) -> bool:
+    def _foreign_hit(self, d: Dossier, text: str, sp: Span, prose=None) -> bool:
         """A canary hit of dossier ``d`` in a text that belongs to ANOTHER dossier: True when it must still be
         replaced (R1 correction CL-26).
 
-        A whole registered value, or a name of several words, always is. A single word that is only PART of a
-        registered name of ``d`` is replaced only when it is a strong name word (in no word list) written with a
-        capital, or a social handle: a common word, a first name or a lower-case word of the other dossier stays
-        as it is in this dossier's text ("la dette financière nette")."""
+        A whole registered value, or a name of several words, always is, with one exception since 0.4.5 round 2
+        (B3): a one-word value written all in lower case that is an ordinary English word, in English prose
+        (``prose``, an :class:`~.engine.en_cross_guard.ProseJudge` of the input text). A single word that is only
+        PART of a registered name of ``d`` is replaced only when it is a strong name word (in no word list) written
+        with a capital, or a social handle: a common word, a first name or a lower-case word of the other dossier
+        stays as it is in this dossier's text ("la dette financière nette")."""
         if sp.kind not in ("PERSON", "ORG"):
             return True
         word = sp.value.strip()
         if not word or any(c.isspace() for c in word):
             return True
         if self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word))):
-            return True  # the whole registered value
+            # the whole registered value
+            return not self._lower_common_word(text, sp, prose)
         if sp.start > 0 and text[sp.start - 1] == "@":
             return True
         if not word[0].isupper():
@@ -1097,6 +1103,51 @@ class Service:
         from .engine.normalize import fold_word
 
         return _strong_name_word(fold_word(word))
+
+    @staticmethod
+    def _lower_common_word(text: str, sp: Span, prose) -> bool:
+        """0.4.5 round 2 (B3): a PERSON or ORG hit written as one lower-case ordinary English word ("base",
+        "premium", never "okonkwo"), not a handle ("@base"), in English prose. English writes a name with a capital,
+        so the canary leaves it: a word that a rule registered as a name by mistake ("Base salary") no longer
+        spreads to the dossiers read after it. A lower-case word that is no ordinary English word is a name written
+        informally and is still replaced."""
+        if prose is None or sp.kind not in ("PERSON", "ORG"):
+            return False
+        if sp.start > 0 and text[sp.start - 1] == "@":
+            return False
+        from .engine import en_cross_guard as cg
+
+        return prose() and cg.lower_common_word(text[sp.start:sp.end])
+
+    def _own_lower_word(self, d: Dossier, text: str, sp: Span, prose) -> bool:
+        """A canary hit of the text's own dossier ``d`` that is a whole one-word value of ``d`` written as a
+        lower-case ordinary English word in English prose (see :meth:`_lower_common_word`)."""
+        word = sp.value.strip()
+        return bool(word) and not any(c.isspace() for c in word) \
+            and bool(self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word)))) \
+            and self._lower_common_word(text, sp, prose)
+
+    def _prose_judge(self, text: str, primary: Optional[Dossier]):
+        """One English-prose judge per canary call, read from the INPUT text (round 2, D3 and D6): the dossier
+        setting "fr" keeps the 0.4.4 rule; otherwise the text itself decides."""
+        from .engine import en_cross_guard as cg
+
+        if primary is None:
+            return cg.ProseJudge(text)
+        return cg.ProseJudge(text, self._dossier_language(primary), primary.locale == "en")
+
+    @staticmethod
+    def _capital_only(text: str, hits: list[Span], prose) -> frozenset:
+        """Starts of foreign one-word hits that are ordinary English words with a capital only because of their
+        place (start of a sentence, a line or a cell, all capitals), in English text: replaced, never minted
+        (round 2, D5)."""
+        from .engine import en_cross_guard as cg
+
+        if not hits or not prose.english():
+            return frozenset()
+        return frozenset(h.start for h in hits if h.kind in ("PERSON", "ORG")
+                         and not any(c.isspace() for c in h.value.strip())
+                         and cg.capital_position(text, h.start, h.end))
 
     def _guard(self, text: str, primary: Optional[Dossier] = None) -> str:
         """Last canary on a model-facing string: no registered value of any dossier may remain."""
@@ -1121,6 +1172,7 @@ class Service:
         if nfc != text:
             text, steps = nfc, None
         prep: Optional[ScanPrep] = None
+        prose = self._prose_judge(text, primary)
         for d in self._open_dossiers():
             if not d.all():
                 continue
@@ -1128,11 +1180,15 @@ class Service:
                 prep = prepare_scan(text)
             hits = self._leftovers(d, text, prep)
             own = primary is not None and d.code == primary.code
+            no_mint: frozenset = frozenset()
             if hits and primary is not None and not own:
-                hits = [h for h in hits if self._foreign_hit(d, text, h)]
+                hits = [h for h in hits if self._foreign_hit(d, text, h, prose)]
+                no_mint = self._capital_only(text, hits, prose) if hits else no_mint
+            elif hits and own:
+                hits = [h for h in hits if not self._own_lower_word(d, text, h, prose)]
             if hits:
                 log.warning("RAGbase Shield: %d leftover value(s) of %s replaced in an output", len(hits), d.code)
-                text, edits = self._redact(text, hits, d, own=own, mint_into=primary)
+                text, edits = self._redact(text, hits, d, own=own, mint_into=primary, no_mint=no_mint)
                 replaced.update(h.kind for h in hits)
                 if steps is not None:
                     steps.append(_edits_alignment(edits))
@@ -1148,6 +1204,7 @@ class Service:
             primary = self._context_dossier()
         text = _nfc(text)
         prep: Optional[ScanPrep] = None
+        prose = self._prose_judge(text, primary)
         for d in self._open_dossiers():
             if not d.all():
                 continue
@@ -1155,7 +1212,9 @@ class Service:
                 prep = prepare_scan(text)
             hits = self._leftovers(d, text, prep)
             if hits and primary is not None and d.code != primary.code:
-                hits = [h for h in hits if self._foreign_hit(d, text, h)]
+                hits = [h for h in hits if self._foreign_hit(d, text, h, prose)]
+            elif hits and primary is not None:
+                hits = [h for h in hits if not self._own_lower_word(d, text, h, prose)]
             if hits:
                 return True
         return False

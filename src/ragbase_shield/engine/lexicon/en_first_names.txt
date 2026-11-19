@@ -10,7 +10,9 @@
 # Section [nicknames]: "short = full" pairs for diminutives that are not a prefix of the full name.
 # Loaded by ragbase_shield.engine.locale (bundle("en")). Rebuilt by the maintainer, never at run time.
 # A few entries (17) were dropped after the build because they coincide with strings of a private evaluation
-# corpus (found by the maintainer's audit of that corpus); the rules never depend on one name.
+# corpus (found by the maintainer's audit of that corpus); the rules never depend on one name. Hand-dropped names
+# go, as SHA-256 hashes only, into bench/tools/en_first_names_dropped.sha256, which the build script of [broad]
+# reads (the hashes of these 17 are not known any more: see that file).
 
 # [census]
 aaron	M
@@ -6858,7 +6860,9 @@ jano = jan
 # v0.4.5: first names from the Faker package person lists (MIT License), locales en, en_US, en_GB, en_IE, ga_IE, en_NZ, en_IN, hi_IN, ta_IN, pl_PL, es, es_ES, es_MX, es_CO, pt_PT, pt_BR, it_IT, ro_RO, lt_LT, lv_LV, tr_TR, tw_GH, de_DE, nl_NL, fr_FR, cs_CZ, hr_HR, hu_HU, sl_SI, fi_FI, sv_SE, no_NO, dk_DK, et_EE, id_ID.
 # Folded, Latin letters only, 4+ letters (3 letters when two national lists give the name), not already above;
 # ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped; surname-like
-# common words and metro, ties, indie dropped after the merge review (filter pass, same rule as the script).
+# common words and metro, ties, indie dropped after the merge review (filter pass, same rule as the script);
+# frequent surnames (bench/tools/en_frequent_surnames.txt) and the hand-dropped names of
+# bench/tools/en_first_names_dropped.sha256 dropped (round 2 of 0.4.5).
 # Rebuilt with bench/tools/build_en_first_names_broad.py.
 aada	F
 aaden	M
@@ -8169,7 +8173,6 @@ camillo	M
 camilo	M
 camisha	F
 camok	M
-campbell	U
 camren	M
 camron	M
 camryn	U
@@ -8393,7 +8396,6 @@ claes	M
 claiborne	M
 clarabelle	F
 clarance	M
-clarke	M
 clarnce	M
 claudiu	M
 claudius	M
@@ -8509,7 +8511,6 @@ costin	M
 coty	M
 courteney	F
 courtland	M
-crawford	M
 crenguta	F
 crescencia	F
 cressie	F
@@ -8596,7 +8597,6 @@ dandre	M
 daneen	F
 dangelo	M
 danielius	U
-daniels	U
 danijel	M
 danijela	F
 danique	F
@@ -8853,7 +8853,6 @@ dittmar	M
 divij	U
 divit	U
 divyansh	U
-dixon	M
 diya	F
 djuana	F
 djuna	F
@@ -9391,7 +9390,6 @@ evander	M
 evangelista	F
 evangelos	M
 evanghelina	F
-evans	M
 evaristo	M
 evcimen	M
 evde	F
@@ -9787,7 +9785,6 @@ gianmarco	M
 gianni	M
 gianpaolo	M
 gianpietro	M
-gibson	M
 gica	M
 gicu	M
 gideon	M
@@ -10180,7 +10177,6 @@ havard	M
 havse	F
 hayali	M
 hayel	F
-hayes	M
 haylee	F
 hayleigh	F
 haylie	F
@@ -10248,7 +10244,6 @@ heloisa	F
 helvi	F
 helyn	F
 hemi	M
-henderson	M
 hendri	M
 hendrik	M
 henery	M
@@ -10332,7 +10327,6 @@ hoani	M
 hobson	M
 hoke	M
 holger	M
-holland	M
 homero	U
 honora	F
 honore	M
@@ -10357,7 +10351,6 @@ hubbard	M
 hubertine	F
 hubertus	M
 hudavent	M
-hughes	M
 hughey	M
 hughie	M
 hugues	M
@@ -10894,7 +10887,6 @@ jolanthe	F
 jolette	F
 jolijn	F
 jonatan	M
-jones	M
 jonny	M
 jono	M
 joojo	M
@@ -12095,7 +12087,6 @@ mettie	F
 meveddet	F
 mevludiye	F
 mevlut	M
-meyer	M
 meyhanim	F
 mezide	F
 miah	F
@@ -12725,7 +12716,6 @@ orvokki	F
 oryurek	M
 osbaldo	M
 osborn	M
-osborne	M
 osie	U
 oskari	M
 oskars	U
@@ -12762,7 +12752,6 @@ ovidiu	M
 ovila	M
 ovli	M
 ovun	F
-owens	M
 oxana	F
 oymak	M
 oystein	M
@@ -12863,7 +12852,6 @@ paye	F
 payten	F
 peadar	M
 peader	M
-pearce	M
 pearla	F
 pearley	M
 pearse	M
@@ -12957,7 +12945,6 @@ poncio	M
 pontus	M
 poul	M
 povilas	U
-powell	M
 praba	M
 prabawa	M
 prabowo	M
@@ -13169,7 +13156,6 @@ revza	F
 rexford	M
 reyansh	U
 reynold	M
-reynolds	M
 rezin	F
 rezzak	M
 rheta	F
@@ -13212,8 +13198,6 @@ rizki	M
 robb	M
 robertas	U
 robertina	F
-roberts	U
-robinson	M
 robley	M
 roby	M
 rochus	M
@@ -13223,7 +13207,6 @@ roderich	M
 rodica	F
 roel	M
 roena	F
-rogers	M
 rohat	M
 roise	F
 rojnu	F
@@ -13690,7 +13673,6 @@ simmie	M
 simo	M
 simonas	U
 simonetta	F
-simpson	M
 simten	F
 sinaida	F
 sinasi	M
@@ -13820,7 +13802,6 @@ sula	F
 suleyla	F
 suleyman	M
 sulhi	M
-sullivan	M
 sumer	U
 sumerya	F
 sumeyye	M
@@ -14037,7 +14018,6 @@ thijmen	M
 thijn	M
 thilo	M
 thom	M
-thompson	M
 thoralf	M
 thorben	M
 thornton	M
@@ -14546,13 +14526,11 @@ warsita	M
 warta	M
 warwick	M
 wasis	M
-watson	M
 waverly	M
 wawan	M
 wayde	M
 wayland	M
 waymon	M
-webb	M
 weena	F
 welton	M
 wenche	F

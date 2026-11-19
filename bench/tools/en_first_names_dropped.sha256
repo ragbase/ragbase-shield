@@ -1,0 +1,7 @@
+# SHA-256 (hex) of folded first names that the maintainer dropped by hand from en_first_names.txt, one per line.
+# build_en_first_names_broad.py never writes a name of this list into the [broad] section, so a rebuild cannot add
+# such a name back (N3 of the 0.4.5 review). Only hashes are stored: the names must not be written in the
+# repository. Add a line with: python3 -c "import hashlib;print(hashlib.sha256('<folded name>'.encode()).hexdigest())"
+# The 17 names dropped from the [census] and [supplement] sections in 0.4.0 are not known any more (they were
+# dropped before the first commit of this repository); their hashes must be added by the maintainer who made that
+# audit.
