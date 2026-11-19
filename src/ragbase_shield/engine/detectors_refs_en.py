@@ -231,5 +231,42 @@ DETECTORS_REFS_EN: tuple[Callable[[str], Iterable["Candidate"]], ...] = (
     find_en_refs, find_en_dockets, find_en_court_numbers,
 )
 
+# ---------------------------------------------------------------------------
+# 4. One kind for one value (0.4.5 merge): a reference label names the kind
+# ---------------------------------------------------------------------------
+
+# The older id rules (``detectors_ids`` cue words, ``detectors._find_labelled_ids``) also read "client" as an
+# account word, and take a marker word into the value ("Client ID 4471" gave "ID 4471"). A client or matter label
+# of a law firm names a firm reference, so when ``find_en_refs`` found a value, an account or staff id candidate
+# on the same value (with at most a marker word before it) is dropped: the value gets one kind and one code, whole.
+_ID_KINDS = frozenset({"ACCOUNT_NUMBER", "EMPLOYEE_ID", "ID_CODE"})
+_MARKER_GAP_RE = re.compile(r"(?i)(?:(?:id|no\.?|nr\.?|num\.?|number|#)[  ]*:?[  ]*)?")
+
+
+def prefer_ref_labels(text: str, cands: list["Candidate"]) -> list["Candidate"]:
+    """``cands`` without the id candidates that only repeat an English reference label value (see above).
+    An id candidate that reaches past the reference value is kept, so no digit is ever left out of a mask."""
+    refs = [c for c in cands if c.detector == "en_ref_label"]
+    if not refs:
+        return cands
+    out = []
+    for c in cands:
+        if c.kind in _ID_KINDS and c.detector == "labelled_id":  # the 0.4.4 label rules only, not a shaped id
+            drop = False
+            for r in refs:
+                if not r.start < c.end <= r.end:
+                    continue
+                if c.start >= r.start:
+                    drop = True
+                else:
+                    gap = _MARKER_GAP_RE.match(text, c.start, r.start)
+                    drop = gap is not None and gap.end() == r.start
+                    if drop:
+                        break
+            if drop:
+                continue
+        out.append(c)
+    return out
+
 # Imported last: ``detectors`` imports this module at its end, so either module may be imported first.
 from . import detectors as det  # noqa: E402

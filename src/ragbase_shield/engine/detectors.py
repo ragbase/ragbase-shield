@@ -3264,6 +3264,8 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         out.extend(det(text))
     if shapes:
         out.extend(_find_shapes(text, shapes))
+    if lang == "en":
+        out = _prefer_ref_labels(text, out)  # 0.4.5 merge: a client or matter label names a reference
     return out
 
 
@@ -3407,4 +3409,5 @@ from .detectors_en_ids import DETECTORS_EN_IDS as _DETECTORS_EN_IDS  # noqa: E40
 DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_IDS
 # 0.4.5 (group refs): English matter references and court case numbers (English texts only, ``langs``).
 from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
+from .detectors_refs_en import prefer_ref_labels as _prefer_ref_labels  # noqa: E402  (English texts only)
 DETECTORS_EN = DETECTORS_EN + _DETECTORS_REFS_EN
