@@ -1,0 +1,185 @@
+"""English matter references and court case numbers (0.4.5, group "refs"). English texts only.
+
+Registered from ``detectors.py`` (two lines at its end, added to ``DETECTORS_EN``). Each function carries
+``langs = ("en",)``, so a text read as French never runs it: the French output stays byte for byte the same.
+Every rule comes from a public format or a general habit of English legal writing, never from a value of a data
+set. Examples are invented.
+
+1. ``en_ref_label``: a law-firm or court reference after an English label. Labels: "Our ref", "Your ref", "Ref.",
+   "Reference", "Matter", "Matter no.", "client-matter", "Client no.", "File no.", "UCC filing no.", "Case No.",
+   "Case:", "Claim No.", "claim number", "Index No.", "Docket No.", "Cause No.", "Charge No.", "Civil Action No.",
+   "Adv. Proc. No.", "Record No.", "quoting". Source: the reference line of English business and solicitors'
+   letters ("Our ref / Your ref", "please quote this reference"), the case number captions of US courts (Federal
+   and state forms: "Case No.", "Index No.", "Docket No.", "Cause No."), EEOC charge numbers, UCC filing numbers,
+   HMCTS claim forms ("Claim No."). The value is ONE span: groups of capital letters and digits joined by "/",
+   "-", "." or ":" ("QX/LIT/JKB/7731", "30417-0002", "Z26QP431"). A date, a year, a year range, an amount, a
+   section number ("12.3.4") or a word is not a value.
+2. ``en_docket``: a US federal docket number in the CM/ECF form, with no label: office digit, ":", two-digit
+   year, "-", case type, "-", serial, optional judge initials ("3:27-cv-04411-JKL", "2:27-bk-10234"). Source: the
+   CM/ECF case number format of the US federal courts (case types cv, cr, mj, mc, md, bk, ap, po, gj, sw...). A
+   docket number inside a citation of an unreported decision ("No. 1:19-cv-01234, 2020 WL 123456") is public law
+   (The Bluebook, rule 10.8.1) and stays readable.
+3. ``en_hmcts``: two England and Wales court numbers with a shape that ordinary text does not have, no label
+   needed: the High Court and Court of Appeal CE-File claim number ("KB-2027-000417", "BL-2027-000123",
+   "CA-2027-001234", "AC-2027-LON-000123": list letters, year, optional venue, six-digit serial; source: HMCTS
+   CE-File), and the family court case number of FamilyMan ("ZZ27P00417": two-letter court code, two-digit year,
+   case type letter, five-digit serial; source: HMCTS family court case numbering).
+
+Neutral citations ("[2018] UKSC 4"), law reports ("[1932] AC 562", "347 U.S. 483"), statute sections, rule
+numbers and form names have none of these labels or shapes and stay readable. EU court case numbers ("Case
+C-311/18") are public law and are refused after "Case".
+"""
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator
+
+if TYPE_CHECKING:
+    from .detectors import Candidate
+
+__all__ = ["DETECTORS_REFS_EN", "find_en_refs", "find_en_dockets", "find_en_court_numbers"]
+
+# ---------------------------------------------------------------------------
+# 1. Labelled references
+# ---------------------------------------------------------------------------
+
+# CM/ECF case types (lower case in the docket number; also written in capitals).
+_CASE_TYPES = r"(?:cv|cr|mj|mc|md|ml|bk|ap|po|gj|sw|dp|cb|tp|pt|adv)"
+
+# The label. Group "w" holds the label word; group "mk" a number marker or a colon after it.
+#   strong words: a reference label on its own ("ref", "reference", "our ref", "client-matter")
+#   other words:  a common noun that is a label only with a marker ("Case No.", "claim number", "Case:"); three
+#                 of them ("matter", "file", "quoting") also without a marker, before a value with a strong shape
+_EN_LABEL_RE = re.compile(
+    r"(?i)(?<![\w\-/])(?P<w>"
+    r"(?P<strong>(?:our|your|my|their|client|matter|file|court|claim|case|tribunal|counsel'?s?|solicitors?'?)"
+    r"[ \u00a0]+ref(?:erence)?s?\.?|ref(?:erence)?s?\.?|client[ \u00a0\-]matter)"
+    r"|case|claim|index|docket|cause|charge|client|file|record|appeal|petition|indictment|complaint|"
+    r"(?:ucc[ \u00a0]+)?filing|civil[ \u00a0]+action|criminal|misc\.?|miscellaneous|adversary|"
+    r"adv\.?[ \u00a0]*pro(?:c\.?|ceeding)?|bankruptcy|bankr\.|chapter[ \u00a0]+\d{1,2}[ \u00a0]+case|"
+    r"tribunal[ \u00a0]+case|matter|quoting|quote"
+    r")(?![A-Za-z])"
+    r"(?P<mk>(?:[ \u00a0]*(?:no\.?|nos\.?|number|num\.?|#)(?![A-Za-z]))?[ \u00a0]*:?)"
+)
+_BARE_WORDS = frozenset({"matter", "file", "quoting", "quote"})
+_EN_LABEL_STEMS = ("ref", "matter", "case", "claim", "index", "docket", "cause", "charge", "client", "file",
+                   "filing", "record", "appeal", "petition", "indictment", "complaint", "action", "criminal",
+                   "misc", "adversary", "adv", "bankr", "chapter", "tribunal", "quot")
+
+# The value: groups of capital letters and digits joined by "/", "-", "." or ":"; a lower-case group only for a
+# CM/ECF case type ("1:27-cv-00417").
+_GROUP = r"(?:[A-Z0-9]+|" + _CASE_TYPES + r"(?=[\-:]?\d))"
+_EN_VALUE_RE = re.compile(r"(?P<v>[A-Z0-9]+(?:[/\-.:]" + _GROUP + r"){0,7})(?![\w])")
+_GAP_RE = re.compile(r"[ \u00a0\t]{0,14}")
+
+_YEAR_RE = re.compile(r"(?:19|20)\d{2}")
+_YEAR_RANGE_RE = re.compile(r"(?:19|20)\d{2}[\-/](?:\d{2}|(?:19|20)\d{2})")
+_DOTTED_NUMBER_RE = re.compile(r"\d+(?:\.\d+)+")  # "12.3.4": a section or version number
+_DOTTED_MATTER_RE = re.compile(r"\d{4,}\.\d{4,}")  # "77310.0042": a client.matter number, not a section
+_TIME_RE = re.compile(r"\d{1,2}[:.]\d{2}")
+_EU_CASE_RE = re.compile(r"[CTF]-\d{1,4}/\d{2}")  # "C-311/18", "T-604/18": EU court case numbers (public law)
+_CITATION_AFTER_RE = re.compile(r",?[ \u00a0]+(?:(?:19|20)\d{2}[ \u00a0]+(?:WL|U\.S\.[ \u00a0]Dist\.|Bankr\.)|"
+                                r"slip[ \u00a0]op\.)")
+
+
+def _strong_value(value: str) -> bool:
+    """A value that can stand after a bare label word: two groups or more, or capitals and digits mixed, with at
+    least four digits."""
+    digits = sum(c.isdigit() for c in value)
+    multi = bool(re.search(r"[/\-.:]", value))
+    mixed = any(c.isalpha() for c in value) and digits > 0
+    return digits >= 4 and (multi or mixed)
+
+
+def _value_refused(text: str, s: int, e: int, value: str) -> bool:
+    digits = sum(c.isdigit() for c in value)
+    if digits < 3 or len(value) > 40:
+        return True
+    if digits == len(value) and digits < 4:
+        return True
+    if _YEAR_RE.fullmatch(value) or _YEAR_RANGE_RE.fullmatch(value) \
+            or (_DOTTED_NUMBER_RE.fullmatch(value) and not _DOTTED_MATTER_RE.fullmatch(value)):
+        return True
+    if det._DATE_SHAPE_RE.fullmatch(value) or _TIME_RE.fullmatch(value) or _EU_CASE_RE.fullmatch(value):
+        return True
+    if det._is_amount(text, s, e):
+        return True
+    return False
+
+
+def find_en_refs(text: str) -> Iterator["Candidate"]:
+    pr = det.PRIORITY["CASE_REF"]
+    for lab in det._scan_at_stems(_EN_LABEL_RE, text, _EN_LABEL_STEMS):
+        marked = bool(lab.group("mk").strip())
+        bare = lab.group("strong") is None and not marked
+        if bare and lab.group("w").lower() not in _BARE_WORDS:
+            continue  # "the case", "a claim": a common noun with no marker
+        g = _GAP_RE.match(text, lab.end())
+        v = _EN_VALUE_RE.match(text, g.end())
+        if v is None:
+            continue
+        s, e = v.start("v"), v.end("v")
+        while e > s and text[e - 1] in ".-/:":
+            e -= 1  # the full stop that ends the sentence, a dangling separator
+        value = text[s:e]
+        if _value_refused(text, s, e, value):
+            continue
+        if bare and not _strong_value(value):
+            continue  # "matter 1234", "file 2027": a bare noun needs a value that looks like a reference
+        if lab.group("w").lower().startswith("quot") and not re.search(r"[A-Z]", value):
+            continue  # "quoting" a plain number: an amount or a price is more likely
+        if _CITATION_AFTER_RE.match(text, e):
+            continue  # the docket number of a cited decision (The Bluebook 10.8.1)
+        yield det.Candidate(s, e, "CASE_REF", True, pr, "en_ref_label")
+
+
+# ---------------------------------------------------------------------------
+# 2. US federal dockets (CM/ECF)
+# ---------------------------------------------------------------------------
+
+_DOCKET_RE = re.compile(
+    r"(?<![\w:/\-])(?P<v>[1-9]:\d{2}-?(?i:" + _CASE_TYPES + r")-?\d{3,6}(?:-[A-Z]{2,4}){0,3})(?![\w\-])"
+)
+
+
+def find_en_dockets(text: str) -> Iterator["Candidate"]:
+    if ":" not in text:
+        return
+    pr = det.PRIORITY["CASE_REF"]
+    for m in _DOCKET_RE.finditer(text):
+        if _CITATION_AFTER_RE.match(text, m.end()):
+            continue
+        yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_docket")
+
+
+# ---------------------------------------------------------------------------
+# 3. England and Wales court numbers with a strong shape
+# ---------------------------------------------------------------------------
+
+# CE-File: list letters (2 or 3 capitals), year, optional venue (3 capitals), six-digit serial.
+_CEFILE_RE = re.compile(r"(?<![\w\-/])(?P<v>[A-Z]{2,3}-(?:19|20)\d{2}-(?:[A-Z]{3}-)?\d{6})(?![\w\-/])")
+# FamilyMan: court code (2 capitals), year (2 digits), case type letter, serial (5 digits).
+_FAMILY_RE = re.compile(r"(?<![\w\-/])(?P<v>[A-Z]{2}\d{2}[ACDFLPZ]\d{5})(?![\w\-/])")
+_FAMILY_CORE_RE = re.compile(r"(?<=[A-Z])\d{2}[ACDFLPZ]\d{5}(?![\w\-/])")
+
+
+def find_en_court_numbers(text: str) -> Iterator["Candidate"]:
+    pr = det.PRIORITY["CASE_REF"]
+    if "-19" in text or "-20" in text:  # a CE-File number holds "-" and a year
+        for m in _CEFILE_RE.finditer(text):
+            yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_cefile")
+    for c in _FAMILY_CORE_RE.finditer(text):  # the digit part first, then the court code before it
+        m = _FAMILY_RE.match(text, c.start() - 2) if c.start() >= 2 else None
+        if m:
+            yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_family")
+
+
+for _f in (find_en_refs, find_en_dockets, find_en_court_numbers):
+    _f.langs = ("en",)  # type: ignore[attr-defined]
+
+DETECTORS_REFS_EN: tuple[Callable[[str], Iterable["Candidate"]], ...] = (
+    find_en_refs, find_en_dockets, find_en_court_numbers,
+)
+
+# Imported last: ``detectors`` imports this module at its end, so either module may be imported first.
+from . import detectors as det  # noqa: E402

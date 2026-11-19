@@ -2798,3 +2798,6 @@ def structured_norm(kind: str, value: str) -> str:
 # S6 (owner: ids, 2026-10-20): account and staff identifier cue rules, in-text id layouts, column ids, street edges.
 from .detectors_ids import DETECTORS_IDS as _DETECTORS_IDS  # noqa: E402  (imports this module: keep it last)
 DETECTORS = DETECTORS + _DETECTORS_IDS
+# 0.4.5 (group refs): English matter references and court case numbers (English texts only, ``langs``).
+from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
+DETECTORS_EN = DETECTORS_EN + _DETECTORS_REFS_EN
