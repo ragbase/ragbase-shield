@@ -3826,11 +3826,39 @@ def _is_particle_text(word: str) -> bool:
 def _split_person(value: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """(first names, nicknames, surname words) of a person value, cached."""
     firsts, nicks, surname = _split_person_impl(value)
+    firsts, surname = _gaelic_surname_start(firsts, surname)
     if firsts and all(_is_particle_text(f) for f in firsts):
         # "Le Goff", "d'Orgeval", "DE LA ROCHÈRE": a particle is never a first name
         surname = list(firsts) + list(surname)
         firsts = []
     return tuple(firsts), tuple(nicks), tuple(surname)
+
+
+# v0.4.5 r2 (English names): the particles and inner words of Irish and Scottish Gaelic surnames ("Mac an tSaoir",
+# "Mac Giolla Phádraig", "Bean Uí Bhriain"). They belong to the surname, never to the given names.
+_GAELIC_PARTS = frozenset({"mac", "mag", "mc", "nic", "mhic", "ua", "bean", "giolla", "ghiolla", "gille", "ghille",
+                           "an", "na", "ó", "ní", "uí"})
+_GAELIC_MUTATED_RE = re.compile(r"(?:bh|[tnhmgbd])-?[A-ZÁÉÍÓÚ]")
+
+
+def _gaelic_surname_start(firsts, surname):
+    """Move the Gaelic particles that end the given names to the surname ("Ruaraidh Mac an | tSaoir" ->
+    "Ruaraidh | Mac an tSaoir"). Only for a shape French never writes: a surname word with a Gaelic initial mutation
+    ("tSaoir", "hAodha"), an accented particle (Ó, Ní, Uí) or an inner word (Giolla, Gille, "an" after Mac)."""
+    if not firsts or not surname:
+        return firsts, surname
+    k = len(firsts)
+    while k > 0 and firsts[k - 1].lower() in _GAELIC_PARTS:
+        k -= 1
+    if k == len(firsts):
+        return firsts, surname
+    moved = [w.lower() for w in firsts[k:]]
+    gaelic = bool(_GAELIC_MUTATED_RE.match(surname[0])) or any(w in ("ó", "ní", "uí", "giolla", "ghiolla", "gille",
+                                                                    "ghille") for w in moved) \
+        or (len(moved) >= 2 and moved[0] in ("mac", "mag", "nic", "mhic") and moved[1] in ("an", "na"))
+    if not gaelic or moved[0] in ("an", "na", "giolla", "ghiolla", "gille", "ghille"):
+        return firsts, surname
+    return list(firsts[:k]), list(firsts[k:]) + list(surname)
 
 
 # Quote and bracket pairs that mark a nickname inside a name: 'Christopher "Chris" Pellworth', "Raymond (Ray) Ashbury",

@@ -30,6 +30,7 @@ from typing import Callable, Iterable, Optional
 
 from . import locale as lc
 from . import names as nm
+from .en_people_r2 import LEGAL_DOC_NOUNS as _LEGAL_DOC_NOUNS, RANK_WORDS as _RANK_WORDS
 from .normalize import fold_word
 
 
@@ -151,6 +152,8 @@ def given_word_ok(word: str, b: lc.Bundle) -> bool:
         return False
     if low in lc._CITE_SIGNALS and not first:
         return False  # merge 0.4.5: a citation signal ("Compare", "Accord", "Contra"; The Bluebook rule 1.2)
+    if (low in _LEGAL_DOC_NOUNS or low in _RANK_WORDS) and not first:
+        return False  # r2: a noun of legal documents ("Codicil") or a police rank ("Trooper"), never a given name
     return first or not _MORPH_RE.search(low)
 
 
@@ -193,13 +196,22 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
         return True
     got = lower_seen.get(low)
     if got is None:
-        # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address
-        got = lower_seen[low] = bool(re.search(r"(?<![\w'’\-.@/])" + re.escape(word.lower())
-                                               + r"(?![\w'’\-@/]|\.\w)", text))
+        # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address; r2: nor a
+        # word of an informal message, where people write names in lower case ("also aga says")
+        zones = lower_seen.get("\0zones")
+        if zones is None:
+            zones = lower_seen["\0zones"] = _casual_zones(text)
+        got = False
+        for m in re.finditer(r"(?<![\w'’\-.@/])" + re.escape(word.lower()) + r"(?![\w'’\-@/]|\.\w)", text):
+            if not any(a <= m.start() < z for a, z in zones):
+                got = True
+                break
+        lower_seen[low] = got
     return got
 
 
 _WORD_BEFORE_RE = re.compile(r"([^\W\d_][\w'’\-]*)[ \t]+$")
+_COLUMN_GAP_RE = re.compile(r"\t|[ ]{2}")  # r2: the gap between two table cells, never inside a name
 _WORD_BEFORE_WINDOW = 120  # a longer "word" is no given name
 _NOT_BEFORE_WORD_RE = re.compile(r"[\w'’\-.@/]")
 
@@ -236,6 +248,8 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
         last = m.end()
         word = wm.group(1)
         s, e = wm.start(1), m.end()
+        if _COLUMN_GAP_RE.search(text, wm.end(1), m.start()):
+            continue  # r2: a tab or 2+ spaces: two cells of a table ("Witnesses to Codicil   Surname"), not one name
         sur = m.group(1)
         if word.isupper() != sur.isupper() or (not word.isupper() and sur.isupper()):
             continue
