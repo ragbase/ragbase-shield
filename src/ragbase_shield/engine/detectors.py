@@ -3084,7 +3084,16 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
             found = True
             pending = None
             start = ps + sb.start()
+            hard = lead
             lead = lead or sb.start() > 0
+            if sb.start() > 0 and not street:
+                # "155 Wacker Dr Ste 2200": the street before the unit in the same part joins the span
+                sm = _en_street_part(text, ps, ps + len(p[:sb.start()].rstrip()))
+                if sm:
+                    start = ps + sm.start()
+                    street = True
+                    nonum = False
+                    lead = hard or sm.start() > 0
         elif pending is not None:
             break  # the house name has no sub-building part before it
         elif (not street or nonum) and (sm := _en_street_part(text, ps, pe)):
