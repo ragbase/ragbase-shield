@@ -65,7 +65,7 @@ def test_edinburgh_flat_position_in_brackets_without_postcode() -> None:
     ("Send it to 1400 Ridge Road, Lot 12, Wheatfield, KS 99901.", "1400 Ridge Road, Lot 12, Wheatfield, KS 99901"),
     ("He rents 55 Sage Trail Trlr 7, Tumbleweed, NV 89999.", "55 Sage Trail Trlr 7, Tumbleweed, NV 89999"),
     ("Mail: 300 Harbor Way Slip 9, Port Edwin, ME 04999", "300 Harbor Way Slip 9, Port Edwin, ME 04999"),
-    ("at 4100 Desert Bloom Rd Spc 14, Mesa Verde, AZ 85999", "4100 Desert Bloom Rd Spc 14, Mesa Verde, AZ 85999"),
+    ("at 4275 Desert Bloom Rd Spc 14, Mesa Verde, AZ 85999", "4275 Desert Bloom Rd Spc 14, Mesa Verde, AZ 85999"),
     ("Office: 77 Grant Ave Ste 5.10, Orchard City, CA 95999", "77 Grant Ave Ste 5.10, Orchard City, CA 95999"),
 ])
 def test_usps_secondary_designators(text: str, value: str) -> None:
@@ -183,7 +183,7 @@ def test_long_prose_line_reads_the_unit_before_the_street() -> None:
 
 
 @pytest.mark.parametrize("text,kept", [
-    ("The property known as 9 Birch Way, Ridgeford, Folio No. 4471, is the subject.", "Folio No. 4471"),
+    ("The property known as 9 Birch Way, Ridgeford, Folio No. 6083, is the subject.", "Folio No. 6083"),
     ("The claim under 12 Main Street, Dingle, Monday was listed.", "Monday"),
     ("The 3 Next Steps for the board are listed below.", "3 Next Steps"),
     ("Clause 4 Gate Fees apply to every load.", "4 Gate Fees"),
@@ -217,7 +217,7 @@ def test_courts_and_citations_stay_readable_next_to_new_street_words() -> None:
     ("Bureau : 2e étage · 5 avenue Foch • 75016 Paris", "Bureau : 2e étage · ADRESSE_1 • 75016 Paris"),
     ("Le Housing Act, Kent et Clare sont cités par M. Durand, 12 rue Verte, Nantes, Code civil.",
      "Le Housing Act, Kent et Clare sont cités par M. PERSONNE_A, ADRESSE_1, Nantes, Code civil."),
-    ("Adresse : 1450 State Route 18, Millbury, OH 43999", "Adresse : 1450 State Route 18, Millbury, OH 43999"),
+    ("Adresse : 1675 State Route 18, Millbury, OH 43999", "Adresse : 1675 State Route 18, Millbury, OH 43999"),
     ("Le navire USNS Mercure (T-AH 3), FPO AP 96601 a accosté.",
      "Le navire IDENT_1 (T-AH 3), FPO AP 96601 a accosté."),
     ("Le cabinet Ardent Partners, LP 2 Holdings, a signé le 3 mai 2026.",

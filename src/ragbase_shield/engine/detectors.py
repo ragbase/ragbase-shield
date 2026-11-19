@@ -2948,7 +2948,7 @@ _EN_WORD_BEFORE_RE = re.compile(r"([A-Za-z][A-Za-z'’]*)\.?[ \u00a0]*$")
 _EN_YEAR_RE = re.compile(r"(?:1[89]|20)\d{2}")
 # No space run before the line end: the caller trims the spaces at the end of a part (linear on long space runs, D9)
 # v0.4.5 round 2 (addr): a bar with a space on each side is a line break of a one-line letterhead address
-# ("418 Pinecrest Ave | Suite 9 | Bend, OR 97999"); a bar with no space stays a hard stop (_EN_HARD_RE). The
+# ("418 Larkspur Ave | Suite 9 | Bend, OR 97999"); a bar with no space stays a hard stop (_EN_HARD_RE). The
 # match starts at the bar (look-behind for the space), so the scan stays linear on long space runs (D9).
 # Round 2 repair (B3): a middle dot or a bullet with a space on each side is the same letterhead line break
 # ("3 Ainslie Place · Edinburgh EH99 9ZZ", "Unit 7 • 31 Mill Wharf • Leeds LS99 9ZZ").

@@ -79,7 +79,7 @@ def test_a_second_place_that_is_no_county_stays_out(text: str) -> None:
 
 
 @pytest.mark.parametrize("text,value", [
-    ("URB VILLA ESPERANZA\n18 CALLE 7\nPONCE PR 00731", "URB VILLA ESPERANZA\n18 CALLE 7\nPONCE PR 00731"),
+    ("URB VILLA ESPERANZA\n18 CALLE 7\nPONCE PR 00698", "URB VILLA ESPERANZA\n18 CALLE 7\nPONCE PR 00698"),
     ("COND TORRE DEL SOL APT 804\n250 AVE LAS PALMAS\nSAN JUAN PR 00907",
      "COND TORRE DEL SOL APT 804\n250 AVE LAS PALMAS\nSAN JUAN PR 00907"),
 ])
@@ -88,8 +88,8 @@ def test_puerto_rico_three_lines(text: str, value: str) -> None:
 
 
 @pytest.mark.parametrize("text,value", [
-    ("Office: 1450 State Route 18, Millbury, OH 43999.", "1450 State Route 18, Millbury, OH 43999"),
-    ("Site: 2210 FM 2920 Rd E, Spring, TX 77999", "2210 FM 2920 Rd E, Spring, TX 77999"),
+    ("Office: 1675 State Route 18, Millbury, OH 43999.", "1675 State Route 18, Millbury, OH 43999"),
+    ("Site: 2385 FM 2920 Rd E, Spring, TX 77999", "2385 FM 2920 Rd E, Spring, TX 77999"),
     ("Mail to 640 US Highway 12, Lodi, WI 53999", "640 US Highway 12, Lodi, WI 53999"),
     ("Mail to 35 County Road 112, Fairview, AL 35999", "35 County Road 112, Fairview, AL 35999"),
     ("Yard: 88 Highway 61 N, Cleveland, MS 38999", "88 Highway 61 N, Cleveland, MS 38999"),

@@ -19,9 +19,9 @@ invented.
    coordinates ("40 N 111 W").
 4. ``en_pr_area``: a Puerto Rico urbanization or condominium before its street (Publication 28, section 29):
    "URB Las Gladiolas 150 Calle A, San Juan, PR 00926", "COND TORRE ALTA APT 4" then "220 AVE LUNA" and "PONCE
-   PR 00731" on the next lines (the Publication 28 capital form).
-5. ``en_highway``: a house number on a numbered highway or road (Publication 28, section 23): "1450 State Route
-   18", "640 US Highway 12", "2210 FM 2920 Rd E", always with the town and the state.
+   PR 00698" on the next lines (the Publication 28 capital form).
+5. ``en_highway``: a house number on a numbered highway or road (Publication 28, section 23): "1675 State Route
+   18", "640 US Highway 12", "2385 FM 2920 Rd E", always with the town and the state.
 
 Also here: the county names of the UK and Ireland (``EN_COUNTIES``) that end the chain of localities of
 ``detectors._en_town_chain``.
@@ -140,8 +140,8 @@ _PR_TAIL_RE = re.compile(
     + r"{1,3}(?:PR|Puerto" + _SP + r"Rico)" + _SP + r"{1,3}00[679]\d{2}(?:-\d{4})?(?![\w\-])"
 )
 
-# Highways and numbered roads after a house number (USPS Publication 28 section 23 and appendix C1): "1200 State
-# Route 9", "640 US Highway 12", "35 County Road 112", "2210 FM 2920 Rd E", "77 Interstate 80 Business". A route
+# Highways and numbered roads after a house number (USPS Publication 28 section 23 and appendix C1): "1675 State
+# Route 18", "640 US Highway 12", "35 County Road 112", "2385 FM 2920 Rd E", "77 Interstate 80 Business". A route
 # number is no name, so the US tail (town and state) is required.
 _HWY_RE = re.compile(
     r"(?<![\w\-/$#.,])(?P<num>\d{1,6}[A-Z]?)" + _SP + r"{1,2}"
