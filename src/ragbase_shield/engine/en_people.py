@@ -157,7 +157,7 @@ def given_word_ok(word: str, b: lc.Bundle) -> bool:
 def _given_before_word_surname(text: str, s: int, word: str, b: lc.Bundle) -> bool:
     """The word before a known surname that is also an English word ("Smith", "Holt"): a stricter test, because
     "Mark Smith as absent" or "Hill" after a heading word read as text. A first name of the lexicon that is no
-    English word ("Siobhan Holt") is accepted anywhere. A first name that is also an English word ("Grace Holt")
+    English word ("Niamh Holt") is accepted anywhere. A first name that is also an English word ("Grace Holt")
     and a capitalised word the lists do not know ("Fionnghuala Holt") are accepted only inside a sentence, where
     English capitalises them only as a name."""
     form = word[:1] + word[1:].lower() if word.isupper() else word

@@ -185,9 +185,9 @@ def test_party_label_with_a_company_is_not_a_person():
 
 
 def test_party_label_with_a_person_is_masked():
-    text = "Claimant: Siobhan Ellery\nDefendant: Bethan Rookwood\n"
+    text = "Claimant: Niamh Ellery\nDefendant: Bethan Rookwood\n"
     out, persons = _run([INTRO, text])
-    assert "Siobhan Ellery" not in out and "Bethan Rookwood" not in out
+    assert "Niamh Ellery" not in out and "Bethan Rookwood" not in out
 
 
 def test_more_initials_labels():
