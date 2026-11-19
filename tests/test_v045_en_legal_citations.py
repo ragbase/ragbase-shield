@@ -5,7 +5,10 @@ Rules tested (The Bluebook rule 10, OSCOLA 2.1 to 2.3):
 - "X v Y" or "X v. Y" followed by a US reporter cite with its year parenthetical, a UK neutral citation or a UK
   law report is published law: both parties stay readable, also a party with a legal form or a party that is a
   first name;
-- the short forms the same text uses later ("X v Y" again, a party of two words or more) stay readable;
+- the short forms the same text uses later stay readable: "X v Y" again anywhere, a party name alone only in
+  the shapes of The Bluebook rule 10.9 ("Garrowby, 512 U.S. at 305", "Garrowby, supra", "In Garrowby, the court");
+- a party name written alone elsewhere ("Our client Garrowby Mills was sued") is a party of the file: it stays
+  maskable, inside the citation too;
 - the title of the client's own matter (no report, a claim number, a date) stays maskable;
 - a party that the same text names outside the citation with a legal form or a courtesy title is a party of the
   file: it stays maskable inside the citation too;
@@ -32,12 +35,12 @@ def masked(text: str) -> str:
 
 @pytest.mark.parametrize("citation", [
     "Pellworth Mills, Inc. v. Garrowby, 512 U.S. 301 (1994)",
-    "Ostrander Supply Co. v. Vellacott Freight Corp., 134 S.W.3d 777 (Tex. 2004)",
+    "Ostrander Supply Co. v. Tamsworth Freight Corp., 134 S.W.3d 777 (Tex. 2004)",
     "Ormsby v. Q.R.T. Hous. Auth., 77 A.D.3d 410 (2d Dep't 2011)",
     "Daniel v. Brightwater Logistics LLC, 901 F.3d 55, 61 (7th Cir. 2018)",
     "Arkwell v Fenmoor Ltd [2019] UKSC 41",
     "Caldmere Estates plc v Tollin [1998] 2 AC 117",
-    "Harriet v Strandmore [2003] EWCA Civ 1234",
+    "Wilhelmina v Strandmore [2003] EWCA Civ 1234",
     "Dunmore v Strand (1871) 6 QB 220",
 ])
 def test_published_citation_stays_whole(citation):
@@ -48,7 +51,7 @@ def test_published_citation_stays_whole(citation):
 
 def test_short_forms_in_the_same_text_stay_readable():
     text = ("In Pellworth Mills, Inc. v. Garrowby, 512 U.S. 301 (1994), the claim failed. "
-            "Pellworth Mills is binding here. See also Dunmore v Strand (1871) 6 QB 220; "
+            "Pellworth Mills, 512 U.S. at 305, is binding here. See also Dunmore v Strand (1871) 6 QB 220; "
             "Dunmore v Strand was later doubted.")
     out = masked(text)
     assert out.count("Pellworth Mills") == 2 and out.count("Dunmore v Strand") == 2
@@ -79,9 +82,9 @@ def test_person_party_of_the_file_is_masked_inside_the_citation():
 
 def test_dossier_company_is_masked_inside_a_citation():
     m = Masker(MemoryStore(locale="en"), locale="en", language="en", use_ner=False)
-    m.mask("Our client is Vellacott Freight Corp. of Dallas.")
-    out = m.mask("See Ostrander Supply Co. v. Vellacott Freight Corp., 134 S.W.3d 777 (Tex. 2004).").text
-    assert "Vellacott" not in out and "Ostrander" in out
+    m.mask("Our client is Tamsworth Freight Corp. of Dallas.")
+    out = m.mask("See Ostrander Supply Co. v. Tamsworth Freight Corp., 134 S.W.3d 777 (Tex. 2004).").text
+    assert "Tamsworth" not in out and "Ostrander" in out
 
 
 def test_v_without_citation_is_not_protected():
@@ -94,6 +97,22 @@ def test_long_text_with_many_v_is_fast():
     t = time.perf_counter()
     protected(text)
     assert time.perf_counter() - t < 2.0
+
+
+def test_thousand_distinct_citations_are_fast():
+    """1,000 distinct invented cites in about 200,000 characters: one pass, not one scan per party."""
+    import time
+    parts = []
+    for i in range(1000):
+        parts.append("The panel weighed the record and the duty owed at length in note %d of this memo. " % i)
+        parts.append("See Arlow%d Quarry v. Benthe%d Mills, Inc., %d F.3d %d (2d Cir. %d). " % (
+            i, i, i % 900 + 1, i % 990 + 1, 1990 + i % 30))
+    text = "".join(parts)
+    assert 150_000 < len(text) < 260_000
+    t = time.perf_counter()
+    spans = protected(text)
+    assert time.perf_counter() - t < 2.0
+    assert "Arlow999 Quarry v. Benthe999 Mills, Inc., 100 F.3d 10 (2d Cir. 1999)" in " ".join(spans)
 
 
 def test_french_text_never_calls_the_citation_rule(monkeypatch):

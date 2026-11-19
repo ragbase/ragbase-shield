@@ -5,8 +5,8 @@ Rules tested:
   term after it ("Licensee") is never linked to a company;
 - a company suffix word followed by a document word, with no distinctive word, is a contract title ("Master Hosting
   and Support Services Agreement"); a title word such as "Master" before it is not a person title there;
-- capital headings: words of the language in capitals, or a clause number and capital words alone on a line
-  ("12. GOVERNING LAW"); standard privilege markings ("WITHOUT PREJUDICE SAVE AS TO COSTS", "ATTORNEY WORK
+- capital headings: a clause number and capital words alone on a line ("12. GOVERNING LAW"), or a line of
+  capital dictionary words when the next line opens with a clause number; standard privilege markings ("WITHOUT PREJUDICE SAVE AS TO COSTS", "ATTORNEY WORK
   PRODUCT") are whitelisted; a two-letter legal form before a preposition in capitals ("AS TO") is a word;
 - a class or collective a pleading defines ('(the "Ohio Class")', FRCP 23, 29 U.S.C. 216(b)) is a defined term;
 - "HM ..." Crown bodies (gov.uk names) are public bodies;
@@ -56,7 +56,7 @@ def test_company_named_in_a_contract_title_is_still_masked():
     ("12. GOVERNING LAW\nThis agreement is governed by the law of Oregon.", "GOVERNING LAW"),
     ("WITHOUT PREJUDICE SAVE AS TO COSTS\nDear Sirs,", "WITHOUT PREJUDICE SAVE AS TO COSTS"),
     ("PRIVILEGED: ATTORNEY WORK PRODUCT\nClient: file note.", "ATTORNEY WORK PRODUCT"),
-    ("GLOBAL CAPITAL SERVICES, 1 October 2026 to 31 October 2026", "GLOBAL CAPITAL SERVICES"),
+    ("CONSULTING SERVICES\n7.1 The Supplier shall act with care.", "CONSULTING SERVICES"),
 ])
 def test_headings_are_not_companies(text, heading):
     assert heading in masked(text)

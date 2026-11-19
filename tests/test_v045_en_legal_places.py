@@ -64,7 +64,7 @@ def test_company_named_after_a_place_is_still_masked():
     ("The motion is pending in the Northern District of Ohio this term.", "Northern District of Ohio"),
     ("UNITED STATES DISTRICT COURT\nSOUTHERN DISTRICT OF OHIO", "SOUTHERN DISTRICT OF OHIO"),
     ("STATE OF NEW MEXICO ) ss.:", "STATE OF NEW MEXICO"),
-    ("COUNTY OF KINGS )", "COUNTY OF KINGS"),
+    ("COUNTY OF ORANGE )", "COUNTY OF ORANGE"),
     ("She works at Kettlewick Teaching Hospitals NHS Foundation Trust as a nurse.",
      "Kettlewick Teaching Hospitals NHS Foundation Trust"),
     ("He was treated by Glanmor University Health Board last year.", "Glanmor University Health Board"),

@@ -550,10 +550,22 @@ _OFFICE_WORDS = frozenset({"officer", "officers", "director", "directors", "mana
 _DOCUMENT_WORDS = frozenset({"agreement", "agreements", "contract", "deed", "terms", "policy", "schedule",
                              "addendum", "statement", "licence", "license", "memorandum", "plan", "letter", "notice",
                              "order", "exhibit", "annex", "appendix", "protocol", "charter", "rules"})
-# Words of contract titles that the vocabulary lacks: "Master", "Framework" agreements, and common nouns made with
-# an English noun ending ("Hosting", "Processing", "Implementation", "Partnership").
-_DOC_TITLE_WORDS = frozenset({"master", "framework", "umbrella", "standard", "general", "global", "mutual"})
-_NOUN_ENDINGS = ("ing", "ion", "ment", "ance", "ence", "ity", "ship")
+# Words of contract titles and job titles that the vocabulary lacks: the usual names of commercial contract types
+# ("Master Services Agreement", "Data Processing Agreement" (GDPR art. 28), "Share Purchase Agreement",
+# "Professional Services Agreement"; SEC Regulation S-K item 601(b)(10) exhibit titles) and of company officers
+# ("Chief Executive Officer", "Vice President"). A fixed list: a word that is not here and not a dictionary word is
+# distinctive, so "Orion Logistics Agreement" stays a company (an English noun ending is no proof).
+_DOC_TITLE_WORDS = frozenset((
+    "master framework umbrella standard general global mutual professional hosting processing implementation "
+    "partnership consulting consultancy maintenance subscription distribution supply purchase sale sales lease "
+    "loan settlement employment confidentiality non-disclosure nondisclosure shareholders shareholder share "
+    "asset stock licensing franchise agency reseller outsourcing development marketing transfer collaboration "
+    "cooperation co-operation engagement retainer indemnity guarantee security pledge facility credit separation "
+    "severance release assignment novation amendment variation termination transition operating managed cloud "
+    "technical technology construction installation escrow subcontract teaming services service support "
+    "chief executive senior deputy assistant vice associate principal managing regional operating operations "
+    "information compliance commercial human resources people product legal finance accounting procurement "
+    "corporate company").split())
 # Titles that are also adjectives or nouns of contract titles ("Master Services Agreement", "General Terms").
 _TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
 _PREPOSITIONS = frozenset({"to", "of", "for", "at", "in", "on", "by", "from", "with", "per", "into", "upon"})
@@ -561,6 +573,8 @@ _HEADING_LINE_RE = re.compile(
     r"[ \t]*(?P<num>(?:\d{1,3}(?:\.\d{1,3})*\.?|[A-Z]\.|[IVXivx]{1,5}\.|\(?[a-zA-Z0-9]{1,3}\))[ \t]+)?"
     r"(?P<h>[A-Z][A-Z'’\-&]*(?:[ \t]+(?:[A-Z][A-Z'’\-&]*|&)){0,7})[ \t]*:?[ \t]*"
 )
+# The next non-empty line opens with a clause number ("4.1 ", "4. ", "(a) ").
+_NEXT_CLAUSE_LINE_RE = re.compile(r"(?:[ \t]*\r?\n){1,3}[ \t]*(?:\d{1,3}\.(?:\d{1,3}\.?)*|\([a-z0-9]{1,3}\))[ \t]")
 # Words right after a sentence-initial first name that make it an imperative verb ("Ping me", "Bill them").
 _IMPERATIVE_OBJECTS = frozenset({"me", "him", "her", "them", "us", "it", "the", "a", "an", "this", "that", "these",
                                  "those", "my", "your", "our", "his", "their", "its", "everyone", "everybody",
@@ -1246,24 +1260,46 @@ class _Rules:
           clause number and these words in capitals ("12. GOVERNING LAW")."""
         n = len(run)
         nxt = run[i + 1] if i + 1 < n and not (run[i + 1].comma or run[i + 1].newline or run[i + 1].column) else None
-        if nxt is not None and nxt.cap and (nxt.low in _COMPANY_OFFICES or nxt.low in _OFFICE_WORDS):
-            return True
-        if nxt is not None and nxt.cap and nxt.low in _DOCUMENT_WORDS \
-                and not any(self.distinctive(run[k]) and run[k].low not in _DOC_TITLE_WORDS
-                            and not run[k].low.endswith(_NOUN_ENDINGS) for k in range(s, i)):
-            return True
+        plain = all(self.title_word(run[k]) for k in range(s, i))  # no distinctive word before the suffix
+        if nxt is not None and nxt.cap and plain and (nxt.low in _COMPANY_OFFICES or nxt.low in _OFFICE_WORDS):
+            return True  # "Chief Financial Officer"; not "the Brasford Systems Director"
+        if nxt is not None and nxt.cap and nxt.low in _DOCUMENT_WORDS and plain:
+            return True  # "Professional Services Agreement"; not "Orion Logistics Agreement"
         if not all(run[k].upper or run[k].amp or run[k].low in _NAME_CONNECT for k in range(s, i + 1)):
             return False
-        if all(run[k].amp or self.dict_word(run[k].low) for k in range(s, i + 1)):
-            return True  # "PROFESSIONAL SERVICES, October 2026": words of the language in capitals
         text = self.text
-        ls = text.rfind("\n", 0, run[s].start) + 1
-        le = text.find("\n", run[i].end)
-        le = len(text) if le < 0 else le
+        # a heading line is short: look at most 120 characters each way (no scan to the text start or end)
+        lo = max(0, run[s].start - 120)
+        ls = text.rfind("\n", lo, run[s].start) + 1
+        if ls == 0 and lo > 0:
+            return False
+        hi = min(len(text), run[i].end + 120)
+        le = text.find("\n", run[i].end, hi)
+        if le < 0:
+            if hi < len(text):
+                return False
+            le = len(text)
         m = _HEADING_LINE_RE.fullmatch(text, ls, le)
         if m is None or m.start("h") != run[s].start:
             return False
-        return bool(m.group("num"))
+        if m.group("num"):
+            return True  # "12. GOVERNING LAW"
+        # A bare line of capitals is a heading only when the next non-empty line opens with a clause number
+        # ("PROFESSIONAL SERVICES" then "4.1 The Supplier ..."); a letterhead ("BLUE RIVER CONSULTING") is a name.
+        if not all(run[k].amp or self.dict_word(run[k].low) or run[k].low in _DOC_TITLE_WORDS
+                   for k in range(s, i + 1)):
+            return False
+        return bool(_NEXT_CLAUSE_LINE_RE.match(text, le))
+
+    def title_word(self, t: _Tok) -> bool:
+        """v0.4.5 (legal): a word that may stand in a contract title or a job title: a connector, a word of
+        _DOC_TITLE_WORDS, or a dictionary word that is not also a first name or a place."""
+        low = t.low
+        if t.amp or low in _NAME_CONNECT or low in _DOC_TITLE_WORDS:
+            return True
+        b = self.b
+        return (low in b.vocab or low in b.legal_terms or low in b.org_generic or low in b.org_suffixes) \
+            and low not in b.all_first_names and low not in b.places
 
     def dict_word(self, low: str) -> bool:
         b = self.b
@@ -1624,6 +1660,35 @@ _NHS_RE = re.compile(
     r"(?<![\w])(?:" + _CAPW + r"[  ](?:and[  ])?){1,7}(?:NHS[  ](?:Foundation[  ])?Trust|University[  ]Health[  ]Board|"
     r"Health[  ]Board)(?![\w])"
 )
+
+
+def _nhs_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """v0.4.5 (legal): NHS bodies without the words that are not part of their name. Leading stop words, roles and
+    titles go ("Between", "Claimant"); words before an "and" stay only when all are places or dictionary words
+    that are not first names, titles or roles ("Barnsley and Rotherham NHS Trust" keeps both towns; "Margery
+    Toller and Dunsford Community NHS Trust" keeps only the trust)."""
+    out: list[tuple[int, int]] = []
+    if "NHS" not in text and "Health Board" not in text:
+        return out
+    for m in _NHS_RE.finditer(text):
+        words = [(w.start(), w.end(), _low(w.group())) for w in _WORD_SPLIT_RE.finditer(text, m.start(), m.end())]
+        k = 0
+        while k < len(words) - 2 and (words[k][2] in b.stopwords or words[k][2] in b.roles
+                                      or words[k][2] in b.titles):
+            k += 1
+        ands = [j for j in range(k, len(words)) if words[j][2] == "and" and text[words[j][0]] == "a"]
+        if ands:
+            before = [w for _s, _e, w in words[k:ands[-1]] if w != "and"]
+            # NHS names joined by "and" join places ("Barnsley and Rotherham"); a person name is not a place
+            if not all(w in b.places or ((w in b.vocab or w in b.org_generic or w in b.stopwords)
+                                         and w not in b.all_first_names and w not in b.titles
+                                         and w not in b.roles) for w in before):
+                if not any((w in b.all_first_names and w not in b.places) or w in b.titles for w in before):
+                    continue  # unknown words before "and": maybe a person the name rules miss; keep 0.4.4
+                k = ands[-1] + 1  # a person the name rules find, then the body
+        if k < len(words):
+            out.append((words[k][0], m.end()))
+    return out
 # v0.4.5 (legal): UK Crown bodies named "HM ..." (gov.uk organisation names: "HM Land Registry", "HM Revenue and
 # Customs", "HM Courts & Tribunals Service", "HM Prison and Probation Service").
 _HM_BODY_RE = re.compile(
@@ -1634,9 +1699,12 @@ _HM_BODY_RE = re.compile(
 # v0.4.5 (legal): a class or a collective a pleading defines ('(the "Ohio Class")', '(the "FLSA Collective")'):
 # Federal Rule of Civil Procedure 23 classes and 29 U.S.C. 216(b) collectives are defined terms, never companies.
 _CLASS_TERM_RE = re.compile(
-    r"\((?:the|each[  ]a|a)[  ][\"“](?P<t>(?:[A-Z][\w'’\-]*[  ]){0,4}(?:Class|Subclass|Sub-Class|Collective|"
+    r"\((?:collectively,?[  ]|hereinafter[  ])?(?:the|each[  ]a|a)[  ][\"“](?P<t>(?:[A-Z][\w'’\-]*[  ]){0,4}(?:Class|Subclass|Sub-Class|Collective|"
     r"Class[  ]Members|Collective[  ]Members|Settlement[  ]Class|Class[  ]Period|Collective[  ]Period))[\"”]\)"
 )
+# Words that give the scope of a class or a collective (FRCP 23 practice: "Nationwide Class", "Statewide
+# Subclass", "Multistate Class"); the vocabulary lacks them.
+_CLASS_SCOPE_WORDS = frozenset({"nationwide", "statewide", "multistate", "multi-state", "countrywide"})
 # v0.4.5 (legal): a UK statutory instrument named "Order" needs its year ("The Civil Procedure (Amendment) Order
 # 2026", legislation.gov.uk titles); without a year "Order" is too common ("Purchase Order", "Court Order").
 _ORDER_RE = re.compile(
@@ -1678,7 +1746,14 @@ _STATUTE_SUBJECTS = frozenset((
     "international federal national constitutional administrative arbitration evidence contract contracts sale "
     "goods carriage hague geneva vienna warsaw montreal rome refugees child children genocide torture "
     "discrimination disabilities persons women collection payment practices fair standards hours leave sick "
-    "medical safe whistleblower retaliation overtime benefits unemployment disability accommodation").split())
+    "medical safe whistleblower retaliation overtime benefits unemployment disability accommodation "
+    # words of the titles of the main treaties (UN treaty collection, Hague Conference, Council of Europe):
+    # "Convention for the Protection of Human Rights and Fundamental Freedoms", "Convention on the Recognition and
+    # Enforcement of Foreign Arbitral Awards", "Treaty on the Functioning of the European Union"
+    "freedom freedoms liberties political economic cultural status abduction aspects elimination forms racial "
+    "prevention punishment recognition enforcement foreign arbitral awards abroad judicial extrajudicial "
+    "documents treaties sea union functioning jurisdiction judgments matters applicable law cruel inhuman "
+    "degrading treatment").split())
 # Section references: "Section 230", "§ 1983", "Rule 12(b)(6)", "Title VII", "Article 6(1)(f)".
 _SECTION_REF_RE = re.compile(
     r"(?<![\w])(?:Section|Sections|Sec\.|§§?|Article|Articles|Art\.|Rule|Rules|Title|Chapter|Part|Paragraph|"
@@ -1690,6 +1765,9 @@ _WORD_SPLIT_RE = re.compile(r"[\w'’\-]+")
 # What may follow a statute name: a section sign or a section word ("Labor Law § 740", "Penal Law section 70").
 _AFTER_STATUTE_RE = re.compile(r"[  ]+[A-Z&]")
 _SECTION_WORD_AFTER_RE = re.compile(r"[  ]+(?:Section|Sections|Article|Articles|Art\.|Part|Chapter|Title|Rule)\b")
+# A statute title that goes on after "Law" with "Against" ("<State> Law Against Discrimination"; New Jersey and
+# Washington statute titles): the words after it must read as a statute subject.
+_LAW_TAIL_RE = re.compile(r"[  ]+Against[  ]+(?P<w>[A-Z][\w'’\-]*(?:(?:[  ]+(?:and|of|in|the)){0,2}[  ]+[A-Z][\w'’\-]*){0,3})")
 # A short name the text declares right after a statute: 'Fair Labor Standards Act ("FLSA")', '(the "NYLL")'.
 _STATUTE_ALIAS_RE = re.compile(r"[  ]*\((?:the[  ]+)?[\"“']?(?P<a>[A-Z][A-Za-z0-9.\-]{1,9})[\"”']?\)")
 
@@ -1703,7 +1781,9 @@ def _jurisdiction_at(words: list[str], i: int) -> int:
 
 
 def _statute_words_ok(words: list[str], b: Bundle) -> bool:
-    """Every word before "Law" or "Convention" is a dictionary word, a subject word or part of a jurisdiction."""
+    """Every word before "Law" or "Convention" is a dictionary word, a subject word or part of a jurisdiction.
+    A town is not enough: statutes are named after a state or a country ("New York City" passes as a
+    jurisdiction plus the subject word "city"); "Leeds Employment Law" is a law firm."""
     i = 0
     while i < len(words):
         n = _jurisdiction_at(words, i)
@@ -1711,10 +1791,11 @@ def _statute_words_ok(words: list[str], b: Bundle) -> bool:
             i += n
             continue
         w = words[i]
-        if not (w in _STATUTE_SUBJECTS or w in b.vocab or w in b.legal_terms or w in b.stopwords
-                or w in b.places):
+        if not (w in _STATUTE_SUBJECTS or w in b.vocab or w in b.legal_terms or w in b.stopwords):
             return False
-        if w in b.all_first_names and w not in _STATUTE_SUBJECTS and w not in b.places:
+        if w in b.places and w not in _STATUTE_SUBJECTS:
+            return False  # "Chester Family Law": a firm named after a town
+        if w in b.all_first_names and w not in _STATUTE_SUBJECTS:
             return False  # "Jordan Law", "Harper Law": a law firm named after a person
         i += 1
     return True
@@ -1726,9 +1807,16 @@ def _statute_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     if "Law" in text:
         for m in _LAW_RE.finditer(text):
-            after = text[m.end():m.end() + 24]
+            end = m.end()
+            tail = False
+            after = text[end:end + 24]
             if _AFTER_STATUTE_RE.match(after) and not _SECTION_WORD_AFTER_RE.match(after):
-                continue  # "Labor Law Group", "Employment Law LLP": a firm name goes on
+                ext = _LAW_TAIL_RE.match(text, end)
+                if ext is None or not _statute_words_ok(
+                        [_low(w) for w in _WORD_SPLIT_RE.findall(ext.group("w"))], b):
+                    continue  # "Labor Law Group", "Employment Law LLP": a firm name goes on
+                end = ext.end()  # "New Jersey Law Against Discrimination": the title goes on
+                tail = True
             found = [(w.start(1), _low(w.group())) for w in re.finditer(r"([\w'’\-]+)", m.group(1))]
             for k in range(len(found)):  # the longest tail that reads as a statute title
                 words = [w for _p, w in found[k:]]
@@ -1740,14 +1828,19 @@ def _statute_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
                         break  # "Brasklin Employment Law": a name opens the phrase, a firm, not a statute
                     continue
                 j = _jurisdiction_at(words, 0)
-                if words[-1] not in _STATUTE_SUBJECTS and not (j and j < len(words)):
+                if words[-1] not in _STATUTE_SUBJECTS and not (j and j < len(words)) and not tail:
                     continue  # "Texas Law" (a school, a firm), "Summit Law": no subject word
-                out.append((m.start() + found[k][0], m.end()))
+                out.append((m.start() + found[k][0], end))
                 break
     if "Con" in text or "Cha" in text or "Tre" in text or "Cov" in text or "Pro" in text:
         for m in _TREATY_OF_RE.finditer(text):
+            raw = _WORD_SPLIT_RE.findall(m.group(1))
             if any(legal_form(w, b) for w in m.group(1).split()):
                 continue  # "Charter of Quentavo Holdings Inc.": a company's own charter
+            if any(w.endswith(("'s", "’s")) or _low(w) in b.titles for w in raw):
+                continue  # "Protocol for Mr Daniel Ashworth's return": a person, not a treaty
+            if not _statute_words_ok([_low(w) for w in raw], b):
+                continue  # "Constitution of the Elmfield Bowls Club": a club's own rules
             out.append((m.start(), m.end()))
         for m in _TREATY_BEFORE_RE.finditer(text):
             found = [(w.start(1), _low(w.group())) for w in re.finditer(r"([\w'’\-]+)", m.group(1))]
@@ -1760,7 +1853,20 @@ def _statute_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
                     out.append((m.start() + found[k][0], m.end()))
                     break
     if "Order" in text:
-        out.extend((m.start(), m.end()) for m in _ORDER_RE.finditer(text))
+        for m in _ORDER_RE.finditer(text):
+            # every capital word before "Order", outside the brackets, must read as a statute title; leading
+            # stop words go; a name that opens the phrase stops it ("The Quellwick Services Order 2026")
+            head = re.sub(r"\([^()\n]*\)", lambda x: " " * len(x.group()), text[m.start():m.end()])
+            found = [(w.start(), _low(w.group())) for w in _WORD_SPLIT_RE.finditer(head[:head.rfind("Order")])]
+            for k in range(len(found)):
+                words = [w for _p, w in found[k:]]
+                if words[0] in b.stopwords and len(words) > 1:
+                    continue
+                if _statute_words_ok(words, b):
+                    out.append((m.start() + found[k][0], m.end()))
+                    break
+                if found[k][1] not in b.vocab and found[k][1] not in b.legal_terms:
+                    break
     if "C." in text or "USC" in text or "CFR" in text:
         out.extend((m.start(), m.end()) for m in _CODE_CITE_RE.finditer(text))
     if "Restatement" in text:
@@ -1816,6 +1922,9 @@ _CITE_AFTER_RE = re.compile(
     r"|,?[  ]?\[(?:1[6-9]|20)\d{2}\][  ](?:\d{1,3}[  ])?[A-Z][A-Za-z]{0,6}(?:[  ][A-Z][A-Za-z]{0,6}){0,2}"
     r"[  ]\d{1,5}(?:[  ]\([A-Za-z ]{1,12}\))?"
     r"|,?[  ]\((?:1[6-9]|20)\d{2}\)[  ]\d{1,4}[  ][A-Z][A-Za-z.]{0,8}(?:[  ][A-Z][A-Za-z.]{0,8}){0,2}[  ]\d{1,5}"
+    # Westlaw and Lexis cites of unreported cases: ", 2019 WL 1234567", ", 2019 U.S. Dist. LEXIS 12345"
+    # (The Bluebook rule 18.3.1)
+    r"|,?[  ](?:19|20)\d{2}[  ](?:WL|U\.S\.[  ]Dist\.[  ]LEXIS|U\.S\.[  ]App\.[  ]LEXIS|LEXIS)[  ]\d{1,8}"
 )
 # Words that open a citation sentence and are not part of a party name ("See", "In", "Following").
 _CITE_SIGNALS = frozenset({"see", "in", "cf", "but", "also", "following", "under", "applying", "per", "after",
@@ -1833,13 +1942,27 @@ def _party_core(party: str) -> str:
     return re.sub(r"(?:,?[  ]" + _FORM_TOK + r")+$", "", party).strip(" ,")
 
 
+# Helpers of _citation_spans (v0.4.5, legal). A legal form followed by a capital word that is not a form; a legal
+# form right after a name; the word before a form; a courtesy title and the word after it; the rule 10.9 short
+# cite after a party name (", 577 U.S. at 455", ", supra").
+_FORM_THEN_CAP_RE = re.compile(r"(?<![\w])" + _FORM_TOK + r"[ \u00a0]+(?=[A-Z])(?!" + _FORM_TOK + r"(?:[\s,]|$))")
+_FORM_AFTER_RE = re.compile(r",?[ \u00a0]" + _FORM_TOK + r"(?![\w])")
+_LAST_WORD_RE = re.compile(r"([\w'\u2019\-&]+)\.?$")
+_KEY_WORD_RE = re.compile(r"[\w'\u2019\-&]+")
+_TITLE_THEN_WORD_RE = re.compile(r"(?<![\w])(?:Mr|Mrs|Ms|Mx|Miss|Dr|Sir|Dame|Lord|Lady)\.?[ \u00a0](?P<w>[\w'\u2019\-&]+)")
+_WORDCH_RE = re.compile(r"[\w\-]")
+_WORD_START_RE = re.compile(r"(?<![\w\-])[\w&]")
+_SHORT_CITE_AFTER_RE = re.compile(r",[ \u00a0](?:supra\b|\d{1,4}[ \u00a0]" + _REPORT_TOK + r"(?:[ \u00a0]" + _REPORT_TOK
+                                  + r"){0,3},?[ \u00a0]at[ \u00a0]\*{0,2}\d)")
+
+
 def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     """v0.4.5 (legal): published case citations, from the first party to the end of the report, and the short
-    forms the same text uses later: the "X v Y" title again, or a party name of two words or more written without
-    its legal form ("Pellworth Mills" after "Pellworth Mills, Inc. v. Garrowby, 512 U.S. 301 (1994)"). A dossier
-    company or person with exactly that name is still masked by the masker's dictionary pass."""
+    forms the same text uses later: the "X v Y" title again anywhere, and a party name alone only in the short
+    form shapes of The Bluebook rule 10.9 ("Garrowby, 512 U.S. at 305", "Garrowby, supra", "In Garrowby, the
+    court"). A bare mention of a party elsewhere ("Our client Garrowby Mills was sued") stays maskable.
+    Speed: one pass over the text for each kind of evidence, then set and dictionary lookups (no scan per party)."""
     out: list[tuple[int, int]] = []
-    shorts: set[str] = set()
     found: list[tuple[int, int, int, int, int]] = []
     for vm in _V_RE.finditer(text):
         # party Y and the citation after it
@@ -1862,14 +1985,20 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
         if cite is None:
             continue
         # party X before " v "
-        ls = max(text.rfind("\n", 0, vm.start()) + 1, vm.start() - 120)
+        ls = max(0, vm.start() - 120)  # a bounded window: rfind from 0 would be quadratic on a text with no line end
+        ls = text.rfind("\n", ls, vm.start()) + 1 or ls
         xm = _PARTY_X_RE.search(text, ls, vm.start())
         if xm is None:
             continue
         xs = xm.start()
-        for tok in re.finditer(r"[\w.'’\-&]+", text[xs:vm.start()]):
+        # a legal form followed by a capital word that is not a form ends a sentence or a list: party X starts
+        # after it ("... sues Brennick Tools, Inc. Compare Sokolova v. ...")
+        for fm in _FORM_THEN_CAP_RE.finditer(text, xs, vm.start()):
+            xs = fm.end()
+        x0 = xs
+        for tok in re.finditer(r"[\w.'’\-&]+", text[x0:vm.start()]):
             if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&":
-                xs = xm.start() + tok.end()
+                xs = x0 + tok.end()
                 continue
             break
         while xs < vm.start() and not text[xs].isalnum():
@@ -1883,38 +2012,107 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     for xs, vs, ve, ye, ce in found:
         cites.add(xs, ce)
 
+    # Evidence that a name belongs to this file, collected once: a legal form right after it, or a courtesy title
+    # right before it, outside any citation. Keyed by the last word (form) or the first word (title).
+    form_ends: dict[str, list[int]] = {}
+    for fm in _FORM_AFTER_RE.finditer(text):
+        if cites.overlaps(fm.start() - 1, fm.start()):
+            continue  # inside a citation: no evidence (keeps each list short, so own() stays linear)
+        wm = _LAST_WORD_RE.search(text, max(0, fm.start() - 40), fm.start())
+        if wm is not None:
+            form_ends.setdefault(wm.group(1), []).append(fm.start())
+    title_starts: dict[str, list[int]] = {}
+    for tm in _TITLE_THEN_WORD_RE.finditer(text):
+        if not cites.overlaps(tm.start("w"), tm.end("w")):
+            title_starts.setdefault(tm.group("w"), []).append(tm.start("w"))
+
     def own(core: str) -> bool:
         """The party is named in this text outside any citation with a legal form after it or a courtesy title
         before it: a party of this file (the client's own reported case), so it stays maskable."""
-        if not core:
+        words = _KEY_WORD_RE.findall(core)
+        if not words:
             return False
-        rx = re.compile(r"(?<![\w\-])" + re.escape(core) + r"(?![\w\-])")
-        for m in rx.finditer(text):
-            if cites.overlaps(m.start(), m.end()):
-                continue
-            if re.match(r",?[  ]" + _FORM_TOK + r"(?![\w])", text[m.end():m.end() + 12]) \
-                    or _OWN_TITLE_BEFORE_RE.search(text[max(0, m.start() - 8):m.start()]):
+        n = len(core)
+        for e in form_ends.get(words[-1], ()):
+            s = e - n
+            if s >= 0 and text.startswith(core, s) and (s == 0 or not _WORDCH_RE.match(text, s - 1)) \
+                    and not cites.overlaps(s, e):
+                return True
+        for s in title_starts.get(words[0], ()):
+            e = s + n
+            if text.startswith(core, s) and not _WORDCH_RE.match(text, e) and not cites.overlaps(s, e):
                 return True
         return False
 
+    # Short forms and bare mentions: one pass over the word starts of the text, candidates looked up by their first
+    # 3 characters. A "X v Y" title again is a short form anywhere; a party name alone is a short form only in the
+    # rule 10.9 shapes; elsewhere, outside any citation, it is a bare mention: the party is then treated as a party
+    # of this file ("Our client Northgate Foods was sued ... Garcia v. Northgate Foods, Inc., 512 F.3d 1") and
+    # stays maskable everywhere.
+    title_of: list[str] = []
+    cores: list[tuple[str, str]] = []
     for xs, vs, ve, ye, ce in found:
-        x_party, y_party = text[xs:vs], text[ve:ye]
-        x_own, y_own = own(_party_core(x_party)), own(_party_core(y_party))
+        xc, yc = _party_core(text[xs:vs]), _party_core(text[ve:ye])
+        cores.append((xc, yc))
+        title_of.append(text[xs:vs] + text[vs:ve] + yc)
+    # index: first 3 characters -> length -> candidate -> is a title. At a word start the work is one set lookup
+    # per distinct length, whatever the number of citations.
+    index: dict[str, dict[int, dict[str, bool]]] = {}
+    for short in {c for pair in cores for c in pair if len(c) >= 3}:
+        index.setdefault(short[:3], {}).setdefault(len(short), {})[short] = False
+    for short in set(title_of):
+        index.setdefault(short[:3], {}).setdefault(len(short), {})[short] = True
+    lengths = {k: sorted(v, reverse=True) for k, v in index.items()}
+    title_hits: list[tuple[int, int, str]] = []
+    shape_hits: list[tuple[int, int, str]] = []
+    bare: set[str] = set()
+    skip_to = -1
+    for wm in _WORD_START_RE.finditer(text):
+        s = wm.start()
+        if s < skip_to:
+            continue
+        key = text[s:s + 3]
+        by_len = index.get(key)
+        if not by_len:
+            continue
+        for n in lengths[key]:
+            short = text[s:s + n]
+            is_title = by_len[n].get(short)
+            if is_title is None:
+                continue
+            e = s + n
+            if _WORDCH_RE.match(text, e) or _FORM_AFTER_RE.match(text, e):
+                continue
+            if is_title:
+                title_hits.append((s, e, short))
+                skip_to = e
+                break
+            if cites.overlaps(s, e):
+                break
+            if _SHORT_CITE_AFTER_RE.match(text, e) or (
+                    text[max(0, s - 3):s] in ("In ", "in ") and text.startswith(",", e)):
+                shape_hits.append((s, e, short))
+            else:
+                bare.add(short)
+            break
+
+    titles: set[str] = set()
+    parties: set[str] = set()
+    for (xs, vs, ve, ye, ce), (xc, yc), title in zip(found, cores, title_of):
+        x_own = xc in bare or own(xc)
+        y_own = yc in bare or own(yc)
         if not x_own:
             out.append((xs, vs))
+            parties.add(xc)
         out.append((vs, ve))
         if not y_own:
             out.append((ve, ye))
+            parties.add(yc)
         out.append((ye, ce))
         if not (x_own or y_own):
-            shorts.add(x_party + text[vs:ve] + _party_core(y_party))
-        for party, is_own in ((x_party, x_own), (y_party, y_own)):
-            core = _party_core(party)
-            if not is_own and len(re.findall(r"[A-Z][\w'’\-]*", core)) >= 2:
-                shorts.add(core)
-    for short in shorts:
-        rx = re.compile(r"(?<![\w\-])" + re.escape(short) + r"(?![\w\-])(?!,?[  ]" + _FORM_TOK + r")")
-        out.extend((m.start(), m.end()) for m in rx.finditer(text))
+            titles.add(title)
+    out.extend((s, e) for s, e, short in title_hits if short in titles)
+    out.extend((s, e) for s, e, short in shape_hits if short in parties)
     return out
 
 
@@ -1941,17 +2139,18 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         if released and phrase in released:
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
-    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _NHS_RE,
-               _HM_BODY_RE):
+    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE):
         for m in rx.finditer(text):
             spans.append((m.start(), m.end()))
     b = bundle("en")
-    spans.extend(_statute_spans(text, b))  # v0.4.5 (legal)
+    spans.extend(_nhs_spans(text, b))  # v0.4.5 (legal)
+    spans.extend(_statute_spans(text, b))
     spans.extend(_place_spans(text, b))
     spans.extend(_citation_spans(text, b))
     if "(" in text:
         terms = {m.group("t") for m in _CLASS_TERM_RE.finditer(text)
-                 if not any(is_distinctive(w, b) for w in m.group("t").split())}  # not "the Brasklin Class"
+                 if not any(is_distinctive(w, b) and _low(w) not in _CLASS_SCOPE_WORDS
+                            for w in m.group("t").split())}  # not "the Brasklin Class"
         for term in terms:
             for m in re.finditer(r"(?<![\w\-])" + re.escape(term) + r"(?![\w\-])", text):
                 spans.append((m.start(), m.end()))
