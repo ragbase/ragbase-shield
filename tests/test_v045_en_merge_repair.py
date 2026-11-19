@@ -35,3 +35,29 @@ def test_b1_unit_after_street_keeps_the_whole_address(text, addr):
 def test_b1_unit_alone_still_masked():
     _, spans = _spans("Deliver to Suite 400, Dallas, TX 75201 by noon.")
     assert spans == [("ADDRESS", "Suite 400, Dallas, TX 75201")]
+
+
+# --- B2: "<number> <court word> Court" inside a postcode address ---------------------------------------------------
+
+@pytest.mark.parametrize("text, addr", [
+    ("Write to 22 Chancery Court, Leeds LS1 4ZZ please.", "22 Chancery Court, Leeds LS1 4ZZ"),
+    ("Write to 5 Crown Court, Wakefield WF1 2ZZ please.", "5 Crown Court, Wakefield WF1 2ZZ"),
+    ("Write to 3 Appeal Court, Bath BA1 1ZZ please.", "3 Appeal Court, Bath BA1 1ZZ"),
+])
+def test_b2_numbered_court_building_in_a_postcode_address(text, addr):
+    _, spans = _spans(text)
+    assert spans == [("ADDRESS", addr)]
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("Following [2014] UKSC 13 Crown Court, Leeds LS1 4ZZ heard it.", "UKSC 13 Crown Court"),
+    ("See Schedule 2 Crown Court, Leeds LS1 4ZZ for the list.", "Schedule 2 Crown Court"),
+])
+def test_b2_citation_and_legal_unit_still_refused(text, kept):
+    r, _ = _spans(text)
+    assert kept in r.text
+
+
+def test_b2_court_outside_an_address_stays_readable():
+    r, spans = _spans("The appeal was heard by 3 High Court judges in May.")
+    assert spans == []

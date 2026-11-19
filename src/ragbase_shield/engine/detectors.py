@@ -2868,12 +2868,14 @@ def _en_folded_words(s: str) -> list[str]:
 
 
 def _en_court_or_citation(text: str, start: int, name: str, type_: str, end: Optional[int] = None,
-                          units: frozenset = _EN_LEGAL_UNITS) -> bool:
+                          units: frozenset = _EN_LEGAL_UNITS, in_address: bool = False) -> bool:
     """True when "number + words + street word" is a court or a citation: a court name ("12 High Court", "12 The
     Court of Appeal"), the number of an OSCOLA neutral citation ("[2020] UKSC 9 ..."), or a number after a legal
-    unit word ("Schedule 2", "Rule 12"). English text only: the French path never calls it (D1 of the review)."""
+    unit word ("Schedule 2", "Rule 12"). English text only: the French path never calls it (D1 of the review).
+    ``in_address``: the part stands inside an address that ends in a postcode, so a court word before "Court"
+    names a building ("22 Chancery Court, Leeds LS1 4ZZ"); the citation and legal-unit tests still apply."""
     words = name.split()
-    if fold_word(type_).rstrip(".") in ("court", "ct"):
+    if not in_address and fold_word(type_).rstrip(".") in ("court", "ct"):
         if words and _en_folded_words(words[-1])[-1].removesuffix("s") in {w.removesuffix("s") for w in _EN_COURT_LEVEL}:
             return True
         if end is not None and re.match(r"[ \u00a0]+of[ \u00a0]", text[end:end + 5]):
@@ -2885,14 +2887,15 @@ def _en_court_or_citation(text: str, start: int, name: str, type_: str, end: Opt
     return bool(w and w.group(1).lower() in units)
 
 
-def _en_street_refused(text: str, start: int, name: str, type_: str = "", end: Optional[int] = None) -> bool:
+def _en_street_refused(text: str, start: int, name: str, type_: str = "", end: Optional[int] = None,
+                       in_address: bool = False) -> bool:
     """True when "number + words" at ``start`` is legal text, not a street (see :func:`_en_court_or_citation`,
     with the wider list of legal and document units of English text: "Section 21", "Part 1", "page 12"), or a
     name that starts with "the", "of" or "and" ("9 the Supreme Court")."""
     words = name.split()
     if words and words[0] in ("the", "of", "and"):
         return True
-    return _en_court_or_citation(text, start, name, type_, end, _EN_LEGAL_UNITS)
+    return _en_court_or_citation(text, start, name, type_, end, _EN_LEGAL_UNITS, in_address)
 
 
 _EN_CAP_BEFORE_RE = re.compile(r"([A-Za-z][A-Za-z'’]*)\.?[ \u00a0]*\Z")  # same line only: \Z, not $
@@ -2937,7 +2940,7 @@ def _us_addr_matches(text: str) -> tuple:
     return tuple(_US_ADDR_RE.finditer(text))
 
 
-def _en_street_part(text: str, ps: int, pe: int) -> Optional["re.Match[str]"]:
+def _en_street_part(text: str, ps: int, pe: int, in_address: bool = False) -> Optional["re.Match[str]"]:
     """The house number and street at the end of the part ``text[ps:pe]`` ("19 Kilnworth Road", "4 Lon
     Glasfryn", "77 Saltmarsh Reach"), or None. A street with no street word is read only inside an address that ends
     in a postcode: it needs a name with no company word and a number that is not a year."""
@@ -2962,7 +2965,8 @@ def _en_street_part(text: str, ps: int, pe: int) -> Optional["re.Match[str]"]:
         # no street word at all: the street must start its part, or follow an address cue ("at", "address:")
         if not _US_TYPES_FULL_RE.fullmatch(last) and m.start() > 0 and not _en_addr_cue(text, ps + m.start()):
             return None  # "The meeting of the 3 Directors, Leeds ...", "The 12 Days Notice, Bristol ..."
-    if _en_street_refused(text, ps + m.start(), " ".join(name.split()[:-1]), name.split()[-1], ps + m.end("name")):
+    if _en_street_refused(text, ps + m.start(), " ".join(name.split()[:-1]), name.split()[-1], ps + m.end("name"),
+                          in_address):
         return None
     return m
 
@@ -3088,7 +3092,7 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
             lead = lead or sb.start() > 0
             if sb.start() > 0 and not street:
                 # "155 Wacker Dr Ste 2200": the street before the unit in the same part joins the span
-                sm = _en_street_part(text, ps, ps + len(p[:sb.start()].rstrip()))
+                sm = _en_street_part(text, ps, ps + len(p[:sb.start()].rstrip()), in_address=True)
                 if sm:
                     start = ps + sm.start()
                     street = True
@@ -3096,7 +3100,7 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
                     lead = hard or sm.start() > 0
         elif pending is not None:
             break  # the house name has no sub-building part before it
-        elif (not street or nonum) and (sm := _en_street_part(text, ps, pe)):
+        elif (not street or nonum) and (sm := _en_street_part(text, ps, pe, in_address=True)):
             found = street = True
             nonum = False
             start = ps + sm.start()
