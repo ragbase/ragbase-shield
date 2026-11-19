@@ -2797,4 +2797,6 @@ def structured_norm(kind: str, value: str) -> str:
 
 # S6 (owner: ids, 2026-10-20): account and staff identifier cue rules, in-text id layouts, column ids, street edges.
 from .detectors_ids import DETECTORS_IDS as _DETECTORS_IDS  # noqa: E402  (imports this module: keep it last)
-DETECTORS = DETECTORS + _DETECTORS_IDS
+# 0.4.5 (owner: ids): English identifiers named by a label (company, title, vehicle, passport, licence, bar numbers...)
+from .detectors_en_ids import DETECTORS_EN_IDS as _DETECTORS_EN_IDS  # noqa: E402  (English texts only)
+DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_IDS
