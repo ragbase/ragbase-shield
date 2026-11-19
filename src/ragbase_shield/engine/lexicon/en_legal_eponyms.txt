@@ -34,7 +34,7 @@ Denton | weak | test, relief, criteria, principles | Denton v TH White Ltd [2014
 Mitchell | weak | relief, principles, test | Mitchell v News Group Newspapers [2013] EWCA Civ 1537
 Henderson | weak | abuse, rule, principle | Henderson v Henderson (1843) 3 Hare 100
 Arkin | weak | cap | Arkin v Borchard Lines Ltd [2005] EWCA Civ 655
-Hadley | weak | rule, test, principle | Hadley v Baxendale (1854) 9 Exch 341
+Hadley | weak | rule, test, principle | Hadley v Baxendale, 1854 (Court of Exchequer)
 Ghosh | weak | test | R v Ghosh [1982] QB 1053
 Ivey | weak | test | Ivey v Genting Casinos [2017] UKSC 67
 Salomon | weak | principle, doctrine | Salomon v A Salomon & Co Ltd [1897] AC 22
@@ -52,7 +52,7 @@ Xydhias | weak | agreement | Xydhias v Xydhias [1999] 2 All ER 386
 Gillick | strong | competence, competent, test | Gillick v West Norfolk and Wisbech AHA [1986] AC 112
 Fraser | weak | guidelines, competence, competent | Gillick v West Norfolk and Wisbech AHA [1986] AC 112 (Lord Fraser)
 # ---- clinical negligence
-Bolam | strong | test, principle, standard | Bolam v Friern Hospital Management Committee [1957] 1 WLR 582
+Bolam | strong | test, principle, standard | Bolam v Friern HMC, 1957 (QBD)
 Bolitho | strong | test, principle, gloss | Bolitho v City and Hackney HA [1998] AC 232
 Montgomery | weak | test, duty, consent | Montgomery v Lanarkshire Health Board [2015] UKSC 11
 # ---- United States: civil procedure, evidence, remedies

@@ -343,7 +343,7 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
         if wb and (fold_word(wb.group(1)) in _LETTER_LABELS or wb.group(1).isdigit()):
             continue
         if len(letters) > 2 and lc.legal_form(letters, b) and (wb or re.search(r",[ \t]*$", text[max(0, s - 3):s])):
-            continue  # "Hollins Ward, P.C. Denver": a legal form after a company
+            continue  # "Hollins Ward, P.C. Boise": a legal form after a company
         if letters in ("I.",) and wb:
             continue  # the pronoun or a Roman numeral after a word
         sur = re.sub(r"['’]s$", "", m.group("sur"))

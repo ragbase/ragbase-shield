@@ -50,8 +50,8 @@ def test_first_names_spelled_like_a_document_noun_stay_given_names():
 def test_headings_labels_citations_and_courts_stay_readable():
     text = ("C. Remedies sought\nE. QUANTUM (s.12 ABC Act 2004)\nSee Schedule D. Hillcrest Lane is named there.\n"
             "Under Fed. R. Civ. P. 23 and N.Y. Gen. Bus. Law § 349 the court ruled.\n"
-            "Hollins Ward, P.C. Denver office.\nThe E.D. Tex. rules and the D.C. Circuit's view differ.\n")
+            "Hollins Ward, P.C. Boise office.\nThe E.D. Tex. rules and the D.C. Circuit's view differ.\n")
     out, persons = _run(text)
-    assert not any(p in ("C. Remedies", "E. QUANTUM", "D. Hillcrest", "R. Civ", "P.C. Denver", "D. Tex",
+    assert not any(p in ("C. Remedies", "E. QUANTUM", "D. Hillcrest", "R. Civ", "P.C. Boise", "D. Tex",
                          "D.C. Circuit") for p in persons)
     assert "Fed. R. Civ. P. 23" in out and "E.D. Tex. rules" in out and "D.C. Circuit's view" in out
