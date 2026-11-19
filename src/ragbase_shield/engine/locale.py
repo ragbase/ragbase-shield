@@ -1160,6 +1160,17 @@ class _Rules:
             s += 1
         return s if s < i else None
 
+    def jurisdiction_only(self, run: list[_Tok], s: int, i: int) -> bool:
+        """v0.4.5 (legal): the words ``run[s:i]`` before a legal form are only the name of a jurisdiction, and the
+        form is spelled out in lower case or comes after "a" or "an": the place of incorporation ("Quentavo LLC,
+        a Delaware limited liability company"; US and UK drafting usage), never the company's own name."""
+        words = [run[k].low for k in range(s, i)]
+        if not words or _jurisdiction_at(words, 0) != len(words):
+            return False
+        spelled = not run[i].cap
+        article = s > 0 and run[s - 1].low in ("a", "an") and not run[s - 1].cap
+        return spelled or article
+
     def rule_legal_forms(self, run: list[_Tok]) -> None:
         n = len(run)
         i = 0
@@ -1182,6 +1193,8 @@ class _Rules:
                 i += 1
                 continue
             s = self.org_back(run, i)
+            if s is not None and self.jurisdiction_only(run, s, i):
+                s = None  # v0.4.5 (legal): "a Delaware corporation", "an Ontario limited partnership"
             if s is not None and self.org_meaningful(run, s, i, strong=strength == "strong"):
                 words = sum(1 for k in range(s, i) if not run[k].amp and run[k].low not in _NAME_CONNECT)
                 if strength == "strong" or words >= 2:
@@ -1488,6 +1501,26 @@ _ACT_RE = re.compile(
     r"(?<![\w])(?:" + _CAPW + r" ){1,6}(?:Act|Acts|Regulations?|Code|Rules|Directive|Ordinance|Statute|Amendment)"
     r"(?:,? (?:of )?(?:19|20)\d{2})?(?![\w])"
 )
+# v0.4.5 (legal): places that are part of a court or a public body. "the Family Court sitting at Leeds" (HMCTS
+# court names), the US judicial districts ("Northern District of Ohio", 28 U.S.C. ch. 5), and the caption lines
+# written in capitals ("SOUTHERN DISTRICT OF OHIO", "STATE OF OHIO ) ss.:", "COUNTY OF KINGS").
+_CAPS_W = r"[A-Z][A-Z'’\-]+"
+_COURT_SEAT_RE = re.compile(
+    r"(?<![\w])(?:Court|COURT|Tribunal|TRIBUNAL)[  ](?:sitting|SITTING)[  ](?:at|in|AT|IN)[  ](?:the[  ]|THE[  ])?"
+    + _CAPW + r"(?:[  ]" + _CAPW + r"){0,2}"
+)
+_DISTRICT_RE = re.compile(
+    r"(?<![\w])(?:(?:Northern|Southern|Eastern|Western|Central|Middle)[  ])?District[  ]of[  ](?:the[  ])?"
+    + _CAPW + r"(?:[  ]" + _CAPW + r"){0,2}"
+    r"|(?<![\w])(?:(?:NORTHERN|SOUTHERN|EASTERN|WESTERN|CENTRAL|MIDDLE)[  ])?(?:DISTRICT|STATE|COMMONWEALTH|COUNTY|"
+    r"PARISH)[  ]OF[  ](?:THE[  ])?" + _CAPS_W + r"(?:[  ]" + _CAPS_W + r"){0,2}"
+)
+# NHS bodies: every NHS trust is named "<place or service> NHS Trust" or "NHS Foundation Trust" (NHS England
+# organisation names); Welsh and Scottish boards end with "Health Board".
+_NHS_RE = re.compile(
+    r"(?<![\w])(?:" + _CAPW + r"[  ](?:and[  ])?){1,7}(?:NHS[  ](?:Foundation[  ])?Trust|University[  ]Health[  ]Board|"
+    r"Health[  ]Board)(?![\w])"
+)
 # v0.4.5 (legal): a UK statutory instrument named "Order" needs its year ("The Civil Procedure (Amendment) Order
 # 2026", legislation.gov.uk titles); without a year "Order" is too common ("Purchase Order", "Court Order").
 _ORDER_RE = re.compile(
@@ -1671,7 +1704,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         if released and phrase in released:
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
-    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE):
+    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _COURT_SEAT_RE, _DISTRICT_RE, _NHS_RE):
         for m in rx.finditer(text):
             spans.append((m.start(), m.end()))
     b = bundle("en")
