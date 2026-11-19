@@ -522,6 +522,12 @@ def lowercase_mentions(text: str, persons: list[Person], *,
         if tok in b.stopwords or tok in b.months_days or tok in b.greetings or tok in b.titles:
             continue
         exact = [p for p, ex in lst if ex]
+        alone = [p for p in exact if not p.surname and fold_word(p.value) == tok]
+        if alone:
+            # "jonah" in lower case is the person "Jonah" of this dossier when "Jonah" alone has its own code: one
+            # name, one code (S3 of the review)
+            pick[tok] = sorted(alone, key=lambda p: not p.stored)[0]
+            continue
         who = _pick(exact) if exact else None
         if who is None and not exact:
             who = _pick([p for p, _ in lst])

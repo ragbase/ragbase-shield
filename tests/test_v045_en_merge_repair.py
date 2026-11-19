@@ -134,3 +134,19 @@ def test_b5_quote_ends_an_initial_of_a_known_person():
     vals2 = [t2[s.start:s.end] for s in r2.spans]
     assert "T' Ashworth-Pell" not in vals2
     assert "Ashworth-Pell" in vals2
+
+
+def test_s3_lower_case_first_name_gets_the_code_of_the_same_first_name_alone():
+    text = ("From: Ezra Quellwood-Barnes <eqb@firm.example>\nTo: client\n\nThanks for the call.\n\nEzra\n"
+            "Ezra Quellwood-Barnes\n\n-----Forwarded message-----\nTo: Ezra <eqb@firm.example>\nSubject: question\n\n"
+            "hi ezra - quick one. can you call me tomorrow?\n")
+    r = _masker().mask(text)
+    codes = {}
+    out, shift = r.text, 0
+    import re
+    for s in sorted(r.spans, key=lambda s: s.start):
+        m = re.compile(r"[A-Z]+_[A-Z0-9]+").match(out, s.start + shift)
+        shift += len(m.group()) - (s.end - s.start)
+        codes.setdefault(text[s.start:s.end], set()).add(m.group())
+    assert codes["ezra"] == codes["Ezra"]
+    assert len(codes["Ezra"]) == 1

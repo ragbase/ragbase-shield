@@ -1847,6 +1847,9 @@ class Masker:
         items = [(e.value, e, True) for e in ents if e.kind == "PERSON" and e.source != "ner"]
         items += [(p.value, p, False) for p in pendings.values()
                   if p.kind == "PERSON" and not p.mint and (p.source == "rule" or p.signals)]
+        # a first name alone with its own code in this text ("Jonah"): its lower-case form takes that code (S3)
+        items += [(p.value, p, False) for p in pendings.values()
+                  if p.kind == "PERSON" and p.mint and len(p.value.split()) == 1]
         persons = enp.people(items)
         if not persons:
             return []
