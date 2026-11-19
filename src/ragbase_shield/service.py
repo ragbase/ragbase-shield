@@ -78,28 +78,43 @@ def _touches(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return any(a < end and start < b for a, b in spans)
 
 
-def _outside_english_law(text: str, hits: list, primary: Optional["Dossier"]) -> list:
-    """0.4.5 round 2 (refs): the last canary leaves alone a value word that lies wholly inside a court name, a
-    county, a statute, a rule or a cited case of an English text (the intervals the English masker never masks):
-    "in and for Pinellas County" stays readable when a client company is "Pinellas Bay Awning LLC". Only for a
-    dossier whose locale is English and a text read as English, so French outputs never change."""
+def _outside_english_law(text: str, hits: list, primary: Optional["Dossier"],
+                         cache: Optional[dict] = None) -> list:
+    """0.4.5 round 2 (refs): the last canary leaves alone a ONE-WORD COMPANY value that lies wholly inside the name
+    of the law in an English text: a court, a county, a public body, a statute, a section or a rule
+    (``locale.law_name_intervals_en``): "in and for Pinellas County" stays readable when a client company is
+    "Pinellas Bay Awning LLC". Never a person value, never a value of two words or more, never a cited-case party:
+    those are always replaced. Only for a dossier whose locale is English and a text read as English, so French
+    outputs never change. ``cache`` holds the intervals of ``text``, built once for all dossiers."""
     if primary is None or str(getattr(primary, "locale", "")).lower()[:2] != "en":
         return hits
-    from .engine import locale as _lc
-    from .engine.normalize import fold, tokens
-
-    if _lc.detect_language(text, default="fr") != "en":
+    cand = [h for h in hits if getattr(h, "kind", None) == "ORG" and 0 <= h.start < h.end <= len(text)
+            and _ONE_WORD_RE.fullmatch(text, h.start, h.end)]
+    if not cand:
         return hits
-    folded = fold(text)
-    iv = _lc.protected_intervals_en(text, folded, tokens(folded.text))
-    starts, ends = iv._starts, iv._ends
-    out = []
-    for h in hits:
-        i = bisect.bisect_right(starts, h.start) - 1
-        if i >= 0 and ends[i] >= h.end:
-            continue  # inside a legal reference: public law, not a value of the file
-        out.append(h)
-    return out
+    if cache is None:
+        cache = {}
+    iv = cache.get(text)
+    if iv is None:
+        from .engine import locale as _lc
+
+        if _lc.detect_language(text, default="fr") != "en":
+            iv = False
+        else:
+            iv = _lc.law_name_intervals_en(text)
+        cache.clear()
+        cache[text] = iv
+    if iv is False:
+        return hits
+    skip = set()
+    for h in cand:
+        i = bisect.bisect_right(iv._starts, h.start) - 1
+        if i >= 0 and iv._ends[i] >= h.end:
+            skip.add(id(h))  # inside the name of a court, county, statute or rule: public law
+    return [h for h in hits if id(h) not in skip] if skip else hits
+
+
+_ONE_WORD_RE = re.compile(r"[^\W_][\w'’\-]*")
 
 
 __all__ = [
@@ -1145,6 +1160,7 @@ class Service:
         if nfc != text:
             text, steps = nfc, None
         prep: Optional[ScanPrep] = None
+        law_cache: dict = {}  # round 2 (refs): the law-name intervals of the current text, built once
         for d in self._open_dossiers():
             if not d.all():
                 continue
@@ -1152,7 +1168,7 @@ class Service:
                 prep = prepare_scan(text)
             hits = self._leftovers(d, text, prep)
             if hits:
-                hits = _outside_english_law(text, hits, primary)
+                hits = _outside_english_law(text, hits, primary, law_cache)
             own = primary is not None and d.code == primary.code
             if hits and primary is not None and not own:
                 hits = [h for h in hits if self._foreign_hit(d, text, h)]

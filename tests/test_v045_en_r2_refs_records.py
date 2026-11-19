@@ -31,10 +31,10 @@ def masked(text: str, lang: str = "en") -> str:
     ("She lodged a caveat (caveat no. 2027/PB/0412) in the registry.", "2027/PB/0412"),
     ("Caveator (no. 2027/PB/0412): her brother.", "2027/PB/0412"),
     ("The equipment loan (loan GCAP-21-70415) is secured on the stock.", "GCAP-21-70415"),
-    ("Loan No. 8812047731 is in arrears.", "8812047731"),
+    ("Loan No. 8812047740 is in arrears.", "8812047740"),
     ("Policy No.: HOX-4471-0098 renews in June.", "HOX-4471-0098"),
     ("Incident number: INC-2027-004418 was logged.", "INC-2027-004418"),
-    ("Booking ref: QX7731 and booking no. 55120-AB were cancelled.", "55120-AB"),
+    ("Booking ref: QX7740 and booking no. 55120-AB were cancelled.", "55120-AB"),
     ("Tracking #: 1Z99A0770312447 shows delivery.", "1Z99A0770312447"),
 ])
 def test_reference_is_masked_whole(text, value):
@@ -51,7 +51,7 @@ def test_reference_is_masked_whole(text, value):
     "Order 14 of the Rules of the Court of Judicature (NI) applies.",
     "The order was made on 12 March 2026 and the claim was struck out.",
     "The claim is worth 2,500 units and the policy runs to 2027.",
-    "The loan of $250,000 was repaid in 2019-2020.",
+    "The loan of $310,000 was repaid in 2019-2020.",
     "Under the order 2026 the judge sat alone.",
     "Rule 1.442 governs proposals; see the policy at section 12.3.4.",
     "The escrow closed on 5/29/2026 and the order 1234 units were shipped.",
@@ -61,7 +61,7 @@ def test_ordinary_text_and_public_orders_stay_readable(text):
 
 
 def test_french_text_never_runs_the_reference_rule():
-    text = "Commande n° KQT-2711-440218 et prêt n° 8812047731 de Mme Odile Ferrand."
+    text = "Commande n° KQT-2711-440218 et prêt n° 8812047740 de Mme Odile Ferrand."
     cands = [c for c in det.detect_candidates(text, lang="fr") if c.detector == "en_ref_label"]
     assert cands == []
 

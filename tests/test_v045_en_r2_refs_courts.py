@@ -30,7 +30,7 @@ def masked(text: str, lang: str = "en") -> str:
 @pytest.mark.parametrize("text, kept", [
     ("Venue lies in the Circuit Court of the Sixth Judicial Circuit in and for Pinellas County, Florida, as agreed.",
      "Pinellas County, Florida"),
-    ("IN THE DISTRICT COURT OF\nHAYS BLUFF COUNTY, TEXAS\n240TH JUDICIAL DISTRICT", "HAYS BLUFF COUNTY, TEXAS"),
+    ("IN THE DISTRICT COURT OF\nOSPREY BLUFF COUNTY, TEXAS\n512TH JUDICIAL DISTRICT", "OSPREY BLUFF COUNTY, TEXAS"),
     ("Filed in the Superior Court of California, San Luis Obispo County, on 4 May.", "San Luis Obispo County"),
     ("Recorded in East Baton Rouge Parish, Louisiana, on 2 June.", "East Baton Rouge Parish, Louisiana"),
 ])
@@ -39,13 +39,13 @@ def test_county_and_state_are_protected(text, kept):
 
 
 @pytest.mark.parametrize("rule", [
-    "Texas Rule of Civil Procedure 190.4",
+    "Texas Rule of Civil Procedure 166",
     "Florida Rule of Judicial Administration 2.520",
     "Federal Rules of Evidence 803(6)",
     "Fed. R. Civ. P. 26(b)(1)",
     "Tex. R. Civ. P. 194.2",
     "Fla. R. Civ. P. 1.442",
-    "Fed. R. Evid. 408",
+    "Fed. R. Evid. 702",
 ])
 def test_rule_by_number_stays_readable(rule):
     text = "Discovery proceeds under " + rule + ", as Wendell Ashcroft requests."

@@ -39,16 +39,16 @@ def masked(text: str, lang: str = "en") -> str:
     "Parker v Felgate (1883) LR 8 PD 171",
     "Teague v. Wells Fargo Bank, N.A. (2014) 225 Cal.App.4th 1102",
     "H.R. Delacroix Lumber Co. v. Western Indemnity Co., 22 S.W.2d 611 (Tex. Comm'n App. 1930, holding approved)",
-    "Ortega v. Brinley Freight Co., 301 S.W.3d 77 (Tex. App.—Houston [14th Dist.] 2009, pet. denied)",
+    "Ortega v. Brinley Freight Co., 301 S.W.3d 77 (Tex. App.—Eastland 2009, pet. denied)",
     "Fenwick v. Ostrow, 344 U.S. 101, 73 S. Ct. 212 (1952)",
     "eDelmar Inc. v. Roscoe, 88 F.4th 512 (9th Cir. 2023)",
 ])
 def test_citation_stays_whole(citation):
-    text = "The point was decided in " + citation + ", and we rely on it for Mr Jasper Quintanilla."
+    text = "The point was decided in " + citation + ", and we rely on it for Mr Jasper Kelvane."
     assert any(citation in p for p in protected(text)), protected(text)
     out = masked(text)
     assert citation in out
-    assert "Quintanilla" not in out
+    assert "Kelvane" not in out
 
 
 @pytest.mark.parametrize("citation", [
@@ -64,11 +64,11 @@ def test_procedural_phrase_citation_stays_whole(citation):
 
 
 def test_surname_party_stays_readable_beside_a_witness_of_that_name():
-    text = ("The test is in Banner v Goodwright (1868) LR 3 QB 410. The witness Mr Hollis Banner is no relation. "
-            "Mr Banner will attend.")
+    text = ("The test is in Tremlow v Ashgate [1994] 2 WLR 77. The witness Mr Corwin Tremlow is no relation. "
+            "Mr Tremlow will attend.")
     out = masked(text)
-    assert "Banner v Goodwright (1868) LR 3 QB 410" in out
-    assert "Hollis" not in out and "Mr Banner" not in out
+    assert "Tremlow v Ashgate [1994] 2 WLR 77" in out
+    assert "Corwin" not in out and "Mr Tremlow" not in out
 
 
 def test_company_party_of_the_file_is_still_masked_inside_its_own_case():

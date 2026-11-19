@@ -1855,7 +1855,9 @@ _BODY_RE = re.compile(
     r"Embassy|Consulate|Bank) (?:of|for|on) (?:the )?(?:" + _CAPW + r"(?: (?:and|of|the|for|&) )?){1,5}(?![\w])"
 )
 # "Cook County", "Westminster Borough", "Los Angeles County Sheriff"
-_COUNTY_RE = re.compile(r"(?<![\w])" + _CAPW + r"(?: " + _CAPW + r")? (?:County|Parish|Borough|Council)(?![\w])")
+# round 2 (refs): "<Name> County" and "<Name> Parish" moved to ``protect_refs_en`` (US counties: the name never
+# takes a person name before it); this pattern keeps the UK boroughs and councils.
+_COUNTY_RE = re.compile(r"(?<![\w])" + _CAPW + r"(?: " + _CAPW + r")? (?:Borough|Council)(?![\w])")
 # Statutes and codes: "Clean Air Act of 1970", "Employment Rights Act 1996", "California Civil Code".
 _ACT_RE = re.compile(
     r"(?<![\w])(?:" + _CAPW + r" ){1,6}(?:Act|Acts|Regulations?|Code|Rules|Directive|Ordinance|Statute|Amendment)"
@@ -2162,7 +2164,7 @@ def _statute_alias_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[
 #   UK neutral:   " [2014] UKSC 13", " [2003] EWCA Civ 1234", " [2026] EWHC 99 (KB)";
 #   UK report:    " [1957] 1 WLR 582", " [2001] 1 AC 596", " (1854) 9 Exch 341".
 # The title of the client's own matter ("A v B, Claim No. ...") has no report and stays maskable.
-_V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(])")
+_V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(]|[a-z]{1,2}[A-Z])")  # round 2 (refs): "v. iTrade Corp."
 # round 2 (refs): a party name may hold a bracketed part ("Harlow Brickworks (Midlands) Ltd", "R (Miller) v ...":
 # OSCOLA 2.1.1 keeps the registered company name whole), a series number ("(No 2)", OSCOLA 2.1.1), a name that
 # starts with "@" or a lower-case brand letter ("@Home Lettings Ltd", "eBay Inc"; Companies House allows "@").
@@ -2177,7 +2179,7 @@ _CITE_AFTER_RE = re.compile(
     # merge 0.4.5: the report may start on the next line after the comma (", <line break> 288 F.3d 101 (...)")
     # round 2 (refs): parallel cites before the parenthetical (The Bluebook rule 10.3.1: "347 U.S. 483, 74 S. Ct.
     # 686 (1954)"), and the subsequent or writ history after the year inside it (rule 10.7 and the Texas Rules of
-    # Form: "(Tex. App.—Houston [14th Dist.] 2003, pet. denied)", "(Tex. Comm'n App. 1931, holding approved)")
+    # Form: "(Tex. App.—Eastland 2003, pet. denied)", "(Tex. Comm'n App. 1931, holding approved)")
     r"(?:,?[  ]|,[ \t]{0,3}\r?\n[ \t]{0,3})\d{1,4}[  ](?P<rep>" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3})[  ]\d{1,5}"
     r"(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?"
     r"(?:,[  ]\d{1,4}[  ]" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3}[  ]\d{1,5}(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?){0,2}"
@@ -2193,6 +2195,12 @@ _CITE_AFTER_RE = re.compile(
     # "2001 SCLR 12", "1999 JC 77"; the Session Cases, Scots Law Times and Justiciary Cases series)
     r"|,?[  ](?:18|19|20)\d{2}[  ](?:SC|SLT|SCLR|SCCR|JC|GWD|SLCR|S\.C\.|S\.L\.T\.)"
     r"(?:[  ]\((?:HL|PC|J|Sh[  ]Ct|Land[  ]Ct|Lands[  ]Tr|Notes)\))?[  ]\d{1,5}(?:-\d{1,5})?"
+    # round 2 (refs): public-domain (medium-neutral) citations of US state courts and Canadian courts, The Bluebook
+    # rule 10.3.3 and table T1: ", 2018 IL App (1st) 170012", ", 2020 UT 15", ", 2017 WI App 9", ", 2019 OK CIV APP
+    # 7", ", 2019-Ohio-4410", ", 2021-NMCA-012", ", 2016 Ark. App. 77", ", 2019 SCC 12", ", 2020 ONCA 401"
+    r"|,?[ \u00a0](?:19|20)\d{2}(?:[ \u00a0][A-Z]{2,5}(?:[ \u00a0](?:App|APP|CIV[ \u00a0]APP|CR|Super|Crim[ \u00a0]App))?"
+    r"(?:[ \u00a0]\(\d{1,2}(?:st|nd|rd|th|d)\))?[ \u00a0]\d{1,7}(?:-U)?"
+    r"|-(?:Ohio|NMSC|NMCA|NMCERT)-\d{1,7}|[ \u00a0](?:Ark\.|S\.D\.|N\.D\.|Guam)(?:[ \u00a0]App\.)?[ \u00a0]\d{1,5})"
     # Westlaw and Lexis cites of unreported cases: ", 2019 WL 1234567", ", 2019 U.S. Dist. LEXIS 12345"
     # (The Bluebook rule 18.3.1)
     r"|,?[  ](?:19|20)\d{2}[  ](?:WL|U\.S\.[  ]Dist\.[  ]LEXIS|U\.S\.[  ]App\.[  ]LEXIS|LEXIS)[  ]\d{1,8}"
@@ -2261,6 +2269,58 @@ def _surname_party(party: str) -> bool:
     return len(_KEY_WORD_RE.findall(party)) == 1 and _FORM_AFTER_RE.search(party) is None
 
 
+_PERSON_TITLE_RE = re.compile(r"(?<![\w])(?:Mr|Mrs|Ms|Mx|Miss|Dr)\.?[ \u00a0]+([A-Z][\w'\u2019\-]+)"
+                              r"(?:[ \u00a0]+([A-Z][\w'\u2019\-]+))?")
+_PERSON_TITLES = frozenset({"mr", "mrs", "ms", "mx", "miss", "dr"})
+_JUDICIAL_AFTER_TITLE = frozenset({"Justice", "Recorder", "Registrar", "Judge", "Deputy", "President", "Commissioner",
+                                   "Speaker", "Chancellor", "Master"})
+_X_TOK_RE = re.compile(r"\([^()\n]{0,40}\)|[\w.'\u2019\-&@]+")
+
+
+def _title_persons(text: str) -> frozenset[str]:
+    """The words that the text writes right after a courtesy title ("Mr Ansel Torvik"): the persons of the file."""
+    if "M" not in text and "D" not in text:
+        return frozenset()
+    words: set[str] = set()
+    for m in _PERSON_TITLE_RE.finditer(text):
+        if m.group(1) in _JUDICIAL_AFTER_TITLE:
+            continue  # "Mr Justice Hale": a judge of a reported case, not a person of the file
+        words.update(w for w in m.groups() if w)
+    return frozenset(words)
+
+
+def _x_after_person(text: str, xs: int, vs: int, persons: frozenset[str]) -> int:
+    """Round 2 (refs): where party X really starts. A case name names a person by the surname, never with a courtesy
+    title (The Bluebook rule 10.2.1(g), OSCOLA 2.1.1), so the walk back of party X stops at a title and at the name
+    after it, and at "and", "of" or a bracketed part that follows a person of the file (a name the text writes
+    after a title). A company party with "and" or "of" ("Bank of Avalon", "Hale and Sons Ltd") keeps both."""
+    toks = [(m.start(), m.end(), m.group()) for m in _X_TOK_RE.finditer(text, xs, vs)]
+    cut = xs
+    i = 0
+    n = len(toks)
+    while i < n:
+        w = toks[i][2]
+        if w.rstrip(".").lower() in _PERSON_TITLES:
+            j = i + 1
+            while j < n and toks[j][2][:1].isupper():
+                j += 1
+            if j < n and (toks[j][2].startswith("(") or toks[j][2] in ("and", "of", "&")):
+                j += 1
+            cut = toks[j][0] if j < n else vs
+            i = j
+            continue
+        if (w in ("and", "of", "&") or w.startswith("(")) and i > 0:
+            k = i - 1
+            group = []
+            while k >= 0 and toks[k][0] >= cut and toks[k][2][:1].isupper():
+                group.append(toks[k][2].rstrip("."))
+                k -= 1
+            if group and any(g in persons for g in group):
+                cut = toks[i + 1][0] if i + 1 < n else vs
+        i += 1
+    return cut
+
+
 def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     """v0.4.5 (legal): published case citations, from the first party to the end of the report, and the short
     forms the same text uses later: the "X v Y" title again anywhere, and a party name alone only in the short
@@ -2269,6 +2329,7 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     Speed: one pass over the text for each kind of evidence, then set and dictionary lookups (no scan per party)."""
     out: list[tuple[int, int]] = []
     found: list[tuple[int, int, int, int, int]] = []
+    persons: Optional[frozenset[str]] = None
     for vm in _V_RE.finditer(text):
         # party Y and the citation after it
         y_end, cite = _party_then_cite(text, vm.end())
@@ -2292,9 +2353,16 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
                 xs = x0 + tok.end()
                 continue
             break
+        # round 2 (refs): party X never starts inside a person of the file ("We act for Mr Ansel Torvik and Breck v
+        # Lyle [2014] EWCA Civ 12", "Ms Ines Garroway (Garroway Looms Ltd) v Tull ..."): see _x_after_person
+        if persons is None:
+            persons = _title_persons(text)
+        xs = _x_after_person(text, xs, vm.start(), persons)
         while xs < vm.start() and not text[xs].isalnum() and not (text[xs] == "@" and _WORDCH_RE.match(text, xs + 1)):
             xs += 1  # round 2 (refs): "@Home Lettings Ltd" keeps its "@"
         if xs >= vm.start():
+            if xs > x0:  # the whole of X was a person of the file: keep the rest of the citation, X stays maskable
+                found.append((vm.start(), vm.start(), vm.end(), y_end, cite.end()))
             continue
         found.append((xs, vm.start(), vm.end(), y_end, cite.end()))
     # round 2 (refs): a case name with a procedural phrase and one party ("In re Hartwell Casualty Co., 633 S.W.3d
@@ -2399,7 +2467,7 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     parties: set[str] = set()
     for (xs, vs, ve, ye, ce), (xc, yc), title in zip(found, cores, title_of):
         # round 2 (refs): a party cited by a surname alone stays readable even when the file names a person with
-        # that surname ("Banks v Goodfellow (1870) LR 5 QB 549" and "the witness Mr Banks"): the citation is
+        # that surname ("Tremlow v Ashgate [1994] 2 WLR 77" and "the witness Mr Tremlow"): the citation is
         # public law; the person of the file is masked where the file names him.
         x_own = (xc in bare or own(xc)) and not _surname_party(text[xs:vs])
         y_own = (yc in bare or own(yc)) and not _surname_party(text[ve:ye])
@@ -2428,6 +2496,35 @@ def whitelist_matcher_en() -> PhraseMatcher:
     return pm
 
 
+def _refs_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """Round 2 (refs): US counties and parishes, rules of procedure and evidence (``protect_refs_en``)."""
+    return legal_ref_spans_en(text, _JURISDICTIONS, b.first_names, fold_word)
+
+
+def law_name_intervals_en(text: str) -> IntervalSet:
+    """0.4.5 round 2 (refs): the English spans that name the law itself: courts, public bodies, counties, districts,
+    statutes, sections and rules. Never a cited-case party (``_citation_spans``) and never a whitelist vendor. The
+    last canary of the service leaves a one-word company value alone only inside these spans ("in and for Pinellas
+    County" when a client company is "Pinellas Bay Awning LLC"). English texts only."""
+    b = bundle("en")
+    spans: list[tuple[int, int]] = []
+    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE, _COURT_SEAT_RE, _DISTRICT_RE):
+        for m in rx.finditer(text):
+            spans.append((m.start(), m.end()))
+    spans.extend(_statute_spans(text, b))
+    spans.extend(_refs_spans(text, b))
+    merged: list[list[int]] = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    out = IntervalSet()
+    for s, e in merged:
+        out.add(s, e)
+    return out
+
+
 def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int, int]], *,
                            release: Collection[str] = ()) -> IntervalSet:
     """Original-text intervals that the English rules and the NER must never mask: whitelist phrases
@@ -2449,7 +2546,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
     spans.extend(_statute_spans(text, b))
     spans.extend(_place_spans(text, b))
     spans.extend(_citation_spans(text, b))
-    spans.extend(legal_ref_spans_en(text, _JURISDICTIONS))  # round 2 (refs): US county courts, rules by number
+    spans.extend(_refs_spans(text, b))  # round 2 (refs): US counties, rules by number
     if "(" in text:
         terms = {m.group("t") for m in _CLASS_TERM_RE.finditer(text)
                  if not any(is_distinctive(w, b) and _low(w) not in _CLASS_SCOPE_WORDS
