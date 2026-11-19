@@ -3093,6 +3093,8 @@ def _extend_org(text: str, s: int, e: int, lw: _LangWords, get_protected, blocke
             continue
         if not tok[0].isupper():
             break
+        if lw.lang == "en" and tok[-2:] in ("'s", "’s"):
+            break  # v0.4.5 r2 (review S3): "Acme Ltd's Finance Director": a possessive ends the name
         tok, cut = _strip_dot(tok, lw)
         te -= cut
         if lw.excluded(tok) or lw.form(tok) or lw.title(tok) or not lw.org_word(tok):
@@ -3105,6 +3107,8 @@ def _extend_org(text: str, s: int, e: int, lw: _LangWords, get_protected, blocke
         if lw.head(tok) or (lw.lang == "en" and en_orgs.extension_head(low)):  # v0.4.5 r2: "... Chambers"
             if get_protected().overlaps(e, te):
                 break
+            if lw.lang == "en" and en_orgs.role_follows(text, te, lw.b):
+                break  # v0.4.5 r2 (review S3): "Finance Director", "Care Manager": a job title starts here
             new_e = te
         pos, steps = te, steps + 1
         if cut:

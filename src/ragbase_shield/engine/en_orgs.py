@@ -15,7 +15,7 @@ move.
    forms (P.C., P.A., Chtd., PBC, LLLP, L3C, RLLP, N.A., F.S.B.), the Scottish firm suffix "WS" (Writers to the
    Signet) and "Company" written out as the last word of a name. Source: the ISO 20275 Entity Legal Forms code
    list (GLEIF) for Ireland, the United Kingdom and the US states; Companies House and CRO naming rules. These forms
-   are masked with the name ("COMPANY_A" for "Kilbarron Data Systems DAC").
+   are masked with the name ("COMPANY_A" for "Quenby Data Systems DAC").
 2. Sector head nouns (:data:`HEAD_PHRASES`): an organisation with no legal form often ends with the noun of its
    trade ("... Surveyors", "... Credit Union", "... Physical Therapy & Rehab", "... Funeral Directors"). Source: the
    industry titles of NAICS 2022 (US) and UK SIC 2007, and the names the regulators give to regulated bodies (FCA
@@ -32,7 +32,7 @@ move.
    terms of an asset or share purchase (closing, closing date, purchase price, purchased assets, excluded assets,
    assumed liabilities, excluded liabilities, effective date).
 4. The 50 US state names (and the District of Columbia) are never a person on their own (:func:`state_not_person`):
-   "Tampa, Florida", "Florida law", "a Texas corporation". A person span that opens with a state name followed by a
+   "Dayton, Ohio", "Ohio law", "a Texas corporation". A person span that opens with a state name followed by a
    common noun ("Florida Department ...") is a public body, not a person.
 5. Company names and places: a company named after a county keeps its whole name (:func:`county_led`), and a
    one-word short form of a known company right before "County" names the county, not the company
@@ -55,16 +55,25 @@ from .normalize import fold_word
 #: every non-English form.
 COVERED_FORMS = frozenset({
     # Ireland (Companies Act 2014; ISO 20275 IE)
-    "dac", "clg", "uc", "ulc", "puc", "pulc", "icav", "teoranta",
+    "dac", "clg", "uc", "ulc", "puc", "pulc", "icav", "teoranta", "teo",
+    # the Irish-language abbreviations of the same forms (ELF v1.6, IE): DAC, CLG, unlimited, PLC, ILP
+    "cga", "ctr", "cn", "cpt", "cti", "ilp",
     # Wales and the UK (Companies Act 2006 s.58-59; CIC Regulations 2005; Charities Act 2011 CIO)
     "cyf", "cyfyngedig", "cic", "cio", "ccc",
+    # ELF v1.6 GB: community benefit society, private fund LP, Welsh LLP, UK EIG; Welsh CIC (cwmni buddiant
+    # cymunedol); Scottish CIO (Charities and Trustee Investment (Scotland) Act 2005)
+    "bencom", "pflp", "pac", "ukeig", "cbc", "scio",
     # EU (Regulation 2157/2001 art. 11)
     "se",
     # United States (state business entity statutes; OCC and OTS bank names)
     "pc", "pa", "chtd", "pbc", "lllp", "l3c", "rllp", "na", "fsb",
+    # ELF v1.6 US and the state statutes: professional service corporation, professional LLP, state savings bank,
+    # limited cooperative association, "Chartered" (DC, Illinois, Kansas...), California and Louisiana APC and APLC,
+    # Wisconsin S.C., Washington P.S.
+    "psc", "pllp", "ssb", "lca", "chartered", "apc", "aplc", "sc", "ps", "rlllp", "spbllc",
     # Scotland: the post-nominal of the Society of Writers to His Majesty's Signet, used as a firm suffix
     "ws",
-    # the written-out word at the end of a name ("Redwater Title Insurance Company")
+    # the written-out word at the end of a name ("Ostravel Title Insurance Company")
     "company", "companies",
 })
 #: Spelled-out forms masked with the name when they follow it directly (no comma): the folded words.
@@ -77,7 +86,21 @@ COVERED_SPELLED = (
     ("professional", "association"), ("benefit", "corporation"), ("public", "benefit", "corporation"),
     ("credit", "union"), ("federal", "credit", "union"), ("savings", "and", "loan", "association"),
     ("savings", "bank"), ("national", "association"),
+    ("a", "professional", "corporation"), ("a", "professional", "law", "corporation"),
+    ("professional", "law", "corporation"), ("professional", "service", "corporation"),
+    ("a", "benefit", "corporation"), ("low-profit", "limited", "liability", "company"),
+    ("registered", "society"),
 )
+#: Spelled-out forms that a comma may come before (the way the statutes and the banks write them: "X, National
+#: Association" (12 U.S.C. 22), "X, A Professional Corporation" (Cal. Corp. Code s.13409)).
+_COMMA_SPELLED = frozenset({
+    ("national", "association"), ("a", "professional", "corporation"), ("a", "professional", "law", "corporation"),
+    ("professional", "corporation"), ("professional", "law", "corporation"), ("professional", "association"),
+    ("professional", "service", "corporation"), ("a", "benefit", "corporation"),
+})
+#: Covered forms of two letters that are also a state code or a common abbreviation ("Columbia, SC", "P.S."):
+#: only with dots.
+_DOTS_ONLY = frozenset({"sc", "ps", "cn"})
 _FORM_TOKEN_RE = re.compile(r"[^\W\d_][\w\-]*(?:\.[^\W\d_]{1,2})*\.?|&")
 _GAP_RE = re.compile(r"[   ]{1,2}|,[   ]{1,2}")
 
@@ -102,7 +125,7 @@ def cover_form_end(text: str, end: int) -> Optional[int]:
     """End of a covered legal form written right after a company name that ends at ``end`` (same line), or None.
 
     "X DAC", "X, P.C.", "X WS", "X Company", "X Building Society", "X Federal Credit Union". A comma may come before
-    an abbreviated form ("Hartwell Ossory, P.C."), never before a word form ("X, Company representative"). The form
+    an abbreviated form ("Vardock Pellmore, P.C."), never before a word form ("X, Company representative"). The form
     must end the name: a capitalised word right after it (not a legal form) means the form word is part of a longer
     phrase, and nothing is covered."""
     m = _GAP_RE.match(text, end)
@@ -117,7 +140,7 @@ def cover_form_end(text: str, end: int) -> Optional[int]:
     # spelled-out forms first (longest first)
     words: list[tuple[str, int]] = []
     p = pos
-    for _ in range(4):
+    for _ in range(5):
         w = _FORM_TOKEN_RE.match(text, p)
         if w is None:
             break
@@ -126,15 +149,21 @@ def cover_form_end(text: str, end: int) -> Optional[int]:
         if g is None:
             break
         p = g.end()
-    if not comma and tok[:1].isupper():
+    if tok[:1].isupper():
         for phrase in sorted(COVERED_SPELLED, key=len, reverse=True):
             n = len(phrase)
+            if comma and phrase not in _COMMA_SPELLED:
+                continue
             if len(words) >= n and tuple(w for w, _ in words[:n]) == phrase:
                 e = words[n - 1][1]
                 return e if _ends_name(text, e) else None
     key = _key(tok)
     if key not in COVERED_FORMS or not _letters_ok(tok):
         return None
+    if key in _DOTS_ONLY and "." not in tok:
+        return None
+    if key == "chartered" and not comma:
+        return None  # "X Chartered Surveyors": a qualifier; the US form is written ", Chartered"
     word_form = key in ("company", "companies")
     if word_form and comma:
         return None
@@ -163,7 +192,8 @@ HEAD_PHRASES: tuple[tuple[str, ...], ...] = tuple(tuple(p.split()) for p in (
     "lettings", "realtors", "appraisals", "appraisers", "escrow", "title", "barristers", "chambers", "notaries",
     "accountancy", "bookkeeping", "actuaries", "underwriters", "insurers", "brokerage",
     # health and care (NAICS 621-623; UK SIC 86-88)
-    "practice", "medical practice", "dental practice", "veterinary practice", "surgery", "medical centre",
+    "practice", "medical practice", "dental practice", "veterinary practice", "surgery", "dental surgery",
+    "doctors surgery", "medical centre",
     "health centre", "physiotherapy", "physical therapy", "occupational therapy", "speech therapy", "therapy",
     "rehab", "rehabilitation", "chiropractic", "orthopaedics", "orthopedics", "imaging", "radiology", "pathology",
     "pharmacy", "chemists", "opticians", "optometry", "dentistry", "veterinary", "vets", "hospice", "care",
@@ -178,7 +208,21 @@ HEAD_PHRASES: tuple[tuple[str, ...], ...] = tuple(tuple(p.split()) for p in (
     "kennels", "nursery", "nurseries", "stables",
     # charities and member bodies (Charity Commission, OSCR, FCA mutuals)
     "sanctuary", "society", "association", "guild", "club", "mutual",
+    # registered societies of the FCA mutuals register (Co-operative and Community Benefit Societies Act 2014,
+    # Friendly Societies Act 1992, Building Societies Act 1986): the spelled form alone makes the name
+    "community benefit society", "co-operative society", "cooperative society", "registered society",
+    "friendly society", "building society",
 ))
+#: Trade nouns that only come second, after "&" or "and" and a first head ("Plumbing and Heating"): the words of
+#: the paired activities of UK SIC 2007 division 43 (43.21 electrical installation, 43.22 plumbing, heat and
+#: air-conditioning installation, 43.33 floor and wall covering, 43.34 painting and glazing, 43.91 roofing) and of
+#: NAICS 2022 238 (specialty trade contractors).
+_SECOND_TRADES = frozenset({
+    "heating", "electrical", "electrics", "drainage", "gas", "glazing", "decorating", "building", "ventilation",
+    "cooling", "refrigeration", "air-conditioning", "maintenance", "repairs", "renovations", "installations",
+    "fencing", "paving", "groundworks", "tiling", "flooring", "plastering", "painting", "cladding", "insulation",
+    "guttering", "locksmiths", "demolition", "excavation", "storage", "recovery", "restoration",
+})
 _HEAD_FIRST: dict[str, list[tuple[str, ...]]] = {}
 for _p in sorted(HEAD_PHRASES, key=len, reverse=True):
     _HEAD_FIRST.setdefault(_p[0], []).append(_p)
@@ -186,7 +230,26 @@ for _p in sorted(HEAD_PHRASES, key=len, reverse=True):
 _EXTENSION_HEADS = frozenset(p[-1] for p in HEAD_PHRASES) | frozenset({"union", "loan", "directors", "home"})
 #: Heads that may only extend a found name, never make one: too often a surname, a room or a common noun alone.
 _EXTEND_ONLY = frozenset({"title", "care", "finance", "club", "society", "association", "mutual", "therapy",
-                          "lending", "loans", "imaging", "garage", "nursery", "chambers"})
+                          "lending", "loans", "imaging", "garage", "nursery", "chambers",
+                          # review B3: a court practice ("the Chancery Practice") and a named operation ("Mohs
+                          # Surgery") end in these words as often as a firm does; the two-word heads ("Dental
+                          # Practice", "Dental Surgery") still make a name
+                          "practice", "surgery"})
+#: Words that are never the name word of a sector head (review B3): divisions of the courts and fields of law
+#: ("the Chancery Practice", "Admiralty Practice"; CPR Part 2 and the court guides), and public health programmes
+#: ("Medicaid Home Care", "Medicare Urgent Care"; Social Security Act titles XVIII, XIX, XXI; 10 U.S.C. ch. 55; NHS).
+_NOT_NAME_WORDS = frozenset({
+    "chancery", "admiralty", "probate", "equity", "patents", "patent", "family", "commercial", "criminal", "civil",
+    "tax", "employment", "insolvency", "bankruptcy", "technology", "construction", "maritime", "immigration",
+    "planning", "competition", "arbitration", "mediation", "litigation", "corporate", "regulatory", "chambers",
+    "medicaid", "medicare", "tricare", "nhs", "chip", "schip", "va", "champva", "cobra",
+})
+#: Verbs of treatment: a capitalised phrase right after them is a treatment ("underwent Bankart Surgery"), never the
+#: place of care (one goes "to" or "at" a clinic).
+_TREATMENT_VERBS = frozenset({"underwent", "undergo", "undergoes", "undergoing", "had", "has", "have", "having",
+                              "needed", "needs", "need", "require", "requires", "required", "received", "receive",
+                              "receives", "prescribed", "recommended", "performed", "booked"})
+_PREV_WORD_RE = re.compile(r"([A-Za-z]+)[ \u00a0]+$")
 
 
 #: Words that qualify a trade and name nobody ("Chartered Surveyors", "Licensed Conveyancers", "Registered Nursing
@@ -197,6 +260,23 @@ _QUALIFIERS = frozenset({
     "regional", "county", "district", "community", "mobile", "emergency", "residential", "commercial",
     "domestic", "specialist", "consultant", "senior", "junior", "associate", "royal", "federal", "state",
 })
+
+
+_ROLE_NEXT_RE = re.compile(r"[ \u00a0]{1,2}([A-Za-z][a-z]+)")
+#: Job title nouns that make a department of the word before them ("Finance Director", "Care Manager").
+_ROLE_NOUNS = frozenset({"director", "directors", "manager", "managers", "officer", "officers", "partner",
+                         "partners", "controller", "head", "lead", "assistant", "administrator", "coordinator",
+                         "co-ordinator", "secretary", "clerk", "supervisor", "team", "department", "dept", "desk"})
+
+
+def role_follows(text: str, e: int, b=None) -> bool:
+    """A job title noun follows at ``e`` on the same line ("... Finance Director"): the word before it names a
+    department, not the end of a company name (review S3)."""
+    m = _ROLE_NEXT_RE.match(text, e)
+    if m is None:
+        return False
+    low = m.group(1).lower()
+    return low in _ROLE_NOUNS or (b is not None and low in b.roles)
 
 
 def extension_head(low: str) -> bool:
@@ -232,8 +312,8 @@ def _head_at(run, i: int) -> int:
 
 
 def rule_sector_heads(rules, run) -> None:
-    """English rule: capitalised name words, then a sector head phrase that ends the name ("Calder Vale Surveyors",
-    "Westbury Thrift & Loan", "Penhallow Tree Care", "Ardlow Physical Therapy & Rehab"). The name words follow the
+    """English rule: capitalised name words, then a sector head phrase that ends the name ("Trevassa Vale Surveyors",
+    "Hollenby Thrift & Loan", "Marrisk Tree Care", "Quenby Physical Therapy & Rehab"). The name words follow the
     walk of the suffix rule (at most four, no comma, line break or column gap, no title or role word); one of them
     must be a word that is not a dictionary word (a coined name, a surname or a place name), and the phrase is not a
     job title, a document title or a clause heading (``rules.suffix_not_a_name``)."""
@@ -252,6 +332,8 @@ def rule_sector_heads(rules, run) -> None:
             w2 = _head_at(run, e + 2)
             if w2:
                 e = e + 1 + w2
+            elif run[e + 2].cap and run[e + 2].low in _SECOND_TRADES:
+                e = e + 2  # "Plumbing and Heating", "Painting & Decorating" (review S3)
         if e + 1 < n and run[e + 1].cap and not (run[e + 1].comma or run[e + 1].newline or run[e + 1].column) \
                 and not rules.form(run[e + 1]) and _head_at(run, e + 1) == 0:
             i += 1  # the head word goes on into a longer phrase ("Practice Direction", "Surgery Hours")
@@ -268,7 +350,7 @@ def rule_sector_heads(rules, run) -> None:
                     continue
                 break
             if _head_at(run, k):
-                break  # "Royal Institution of Chartered Surveyors": the head phrase is not a name word
+                break  # "Royal Society of Licensed Valuers": the head phrase is not a name word
             if not w.cap or not rules.org_word(w) or rules.title(w) or w.low in b.titles \
                     or (w.low in b.stopwords and w.low not in b.org_generic):
                 break
@@ -283,7 +365,11 @@ def rule_sector_heads(rules, run) -> None:
             i += 1
             continue
         heads = [run[j] for j in range(s, i) if run[j].cap and not run[j].amp]
-        strong = [h for h in heads if h.low not in _QUALIFIERS and (
+        pw = _PREV_WORD_RE.search(rules.text, max(0, run[s].start - 30), run[s].start)
+        if pw is not None and pw.group(1).lower() in _TREATMENT_VERBS:
+            i += 1
+            continue  # "underwent Bankart Surgery", "scheduled for Tommy John Surgery": a treatment
+        strong = [h for h in heads if h.low not in _QUALIFIERS and h.low not in _NOT_NAME_WORDS and (
             rules.distinctive(h) or h.low in b.common_words or h.low in b.places
             or (h.low in b.all_first_names and h.low not in b.vocab))]
         if not strong or all(h.low in b.places for h in strong) and len(heads) == len(strong) == 1 \
@@ -313,13 +399,17 @@ CONTRACT_TERMS = frozenset({
 # Definition patterns: '(the "X")', '("X")', '(each a "X")', '(together, the "X")', '(collectively, the "X")',
 # '(hereinafter "X")', '(hereinafter referred to as the "X")', 'the "X"', '"X" means', '"X" shall mean'.
 _QUOTE_OPEN = "\"“'‘"
-_TERM = r"(?P<q>[\"“'‘])(?P<t>[A-Z][\w&'’\-]*(?:[  ][A-Za-z&][\w&'’\-]*){0,5})[\"”'’]"
+#: A quote right before a capital letter: no definition pattern matches without one (a quick skip).
+_QUOTE_CAP_RE = re.compile(r"[\"“'‘][A-Z]")
+_TERM = r"(?P<q>[\"“'‘])(?P<t>[A-Z][\w&'’\-]{0,40}(?:[  ][A-Za-z&][\w&'’\-]{0,40}){0,5})[\"”'’]"
 _DEF_BRACKET_RE = re.compile(
-    r"\([  ]*(?:(?:each|any|either|together|collectively|jointly|severally|individually|all)"
+    r"\([  ]{0,4}(?:(?:each|any|either|together|collectively|jointly|severally|individually|all)"
     r"(?:[  ]+(?:and|or|with|of|them|the|such|other)){0,3}[  ]*,?[  ]*)?"
     r"(?:(?i:hereinafter|hereafter)(?:[  ]+(?i:referred[  ]+to[  ]+as|called|known[  ]+as))?"
     r"[  ]*,?[  ]*)?(?:(?:the|a|an|this|each|any)[  ]+)?" + _TERM)
-_DEF_MEANS_RE = re.compile(r"(?:^|(?<=[\n.;:(]))[ \t ]*(?:\d+(?:\.\d+)*[ \t]+)?" + _TERM +
+# Every repeat is bounded (a clause number such as "1.12" has at most six parts of at most four digits), so the
+# time stays linear on a long run of digits and dots (review B1: the unbounded prefix was quadratic).
+_DEF_MEANS_RE = re.compile(r"(?:^|(?<=[\n.;:(]))[ \t ]{0,8}(?:\d{1,4}(?:\.\d{1,4}){0,5}\.?[ \t]{1,4})?" + _TERM +
                            r"[  ]+(?:means|shall[  ]+mean|has[  ]+the[  ]+meaning|"
                            r"includes|shall[  ]+have[  ]+the[  ]+meaning)\b")
 _WORD_RE = re.compile(r"[^\W\d_][\w'’\-]*")
@@ -327,48 +417,166 @@ _SENT_STOP_RE = re.compile(r"[.;:!?\n]\s|\n")
 _SMALL = frozenset({"the", "a", "an", "of", "and", "or", "&", "for", "to", "in", "on", "at", "by", "with"})
 
 
-def _party_words(text: str, start: int) -> set[str]:
-    """Folded capitalised words of the clause before a definition at ``start`` (back to the previous sentence end,
-    a semicolon or the previous definition, at most 200 characters)."""
+def _party_segment(text: str, start: int) -> str:
+    """The clause before a definition at ``start``: back to the previous sentence end, a semicolon, a line break or
+    the previous bracket, at most 200 characters."""
     lo = max(0, start - 200)
     seg = text[lo:start]
     cut = max(seg.rfind(". "), seg.rfind(";"), seg.rfind("\n"), seg.rfind(")"))
-    if cut >= 0:
-        seg = seg[cut + 1:]
-    return {fold_word(w) for w in _WORD_RE.findall(seg) if w[0].isupper()}
+    return seg[cut + 1:] if cut >= 0 else seg
+
+
+def _party_words(text: str, start: int) -> set[str]:
+    """Folded capitalised words of the clause before a definition at ``start``."""
+    return {fold_word(w) for w in _WORD_RE.findall(_party_segment(text, start)) if w[0].isupper()}
+
+
+def _initials_of_party(term: str, text: str, start: int) -> bool:
+    """An all-capital term made of the initials of the capitalised words before it, in order ("NFS" after
+    "Northern Freight Solutions Limited"): the short name of that party, never a defined term (review S5)."""
+    letters = term.replace(".", "").replace("&", "")
+    if not (2 <= len(letters) <= 8 and letters.isalpha() and letters.isupper()):
+        return False
+    initials = "".join(w[0].upper() for w in _WORD_RE.findall(_party_segment(text, start))
+                       if w[0].isupper() and fold_word(w) not in _SMALL)
+    it = iter(initials)
+    return all(c in it for c in letters)  # the term's letters appear in the initials, in order
+
+
+#: English derivational endings of common nouns and adjectives (closing, completion, agreement, collateral,
+#: premises, effective, guaranty...): a general property of English words, used only when the small vocabulary of
+#: the bundle does not know a word of a bracket term. Six letters at least.
+_PLAIN_ENDINGS = ("ing", "ion", "ment", "ance", "ence", "ity", "ness", "ship", "ive", "ure", "ary", "ory", "ery",
+                  "al", "ee", "ty", "ises", "ments", "ings", "ions", "ances", "ences")
+_LOWER_WORD_RE = re.compile(r"(?<![\w'’\-])[a-z][a-z'’\-]*")
+
+
+class _WordKinds:
+    """Is a word of a bracket term a plain word of the language, or a name word (a first name, a nickname, a
+    surname-like word, a coined word)? Built once per text."""
+
+    def __init__(self, text: str, b):
+        self.b = b
+        self._lower: Optional[frozenset] = None
+        self.text = text
+        nick: set[str] = set()
+        if b is not None:
+            for k, v in getattr(b, "nicknames", {}).items():
+                nick.add(k)
+                nick.update(v)
+        self.nick = nick
+
+    def lower_words(self) -> frozenset:
+        if self._lower is None:
+            self._lower = frozenset(_LOWER_WORD_RE.findall(self.text))
+        return self._lower
+
+    def plain(self, w: str) -> bool:
+        b = self.b
+        if b is None:
+            return True  # no word lists: keep the round 2 reading
+        if w in b.legal_terms or w in b.roles or w in b.org_generic or w in b.org_suffixes:
+            return True
+        if w in b.vocab and w not in b.all_first_names and w not in b.common_words:
+            return True
+        if w in b.all_first_names or w in b.common_words or w in self.nick:
+            return False  # "Peggy", "Bobby", "Will": a nickname, not a defined term
+        stem = w[:-1] if w.endswith("s") and len(w) > 4 else w
+        if w in self.lower_words() or stem in self.lower_words():
+            return True  # the text also writes the word in lower case: an ordinary word
+        return len(w) >= 6 and w.endswith(_PLAIN_ENDINGS)
 
 
 class DefinedTerms:
-    """The defined terms of one English text, folded: the quoted terms a definition pattern introduces and that do
-    not repeat a word of the party name they follow."""
+    """The defined terms of one English text, folded: the quoted terms a definition pattern introduces.
 
-    def __init__(self, text: str):
+    A bracket term ('(the "Purchased Assets")') is a defined term only when it does not repeat a word of the party
+    name it follows ('Ostravel Capital ("Ostravel")'), is not the initials of that name ('("NFS")'), and every
+    significant word of it is a plain word of the language. A term that holds a first name, a nickname, a
+    surname-like word or a coined word is a short name of a person or a company ('("Peggy")', '(the "Tolvane
+    Group")') and is left to the alias rules (review B2). The contract role and deal words of :data:`CONTRACT_TERMS`
+    always count. ``b`` is the English word bundle (``locale.bundle("en")``)."""
+
+    def __init__(self, text: str, b=None):
         terms: set[str] = set()
-        if any(q in text for q in _QUOTE_OPEN):
+        self.has_definition = False
+        if _QUOTE_CAP_RE.search(text):
+            kinds = _WordKinds(text, b)
             for rx in (_DEF_BRACKET_RE, _DEF_MEANS_RE):
                 for m in rx.finditer(text):
                     term = m.group("t")
                     words = [fold_word(w) for w in _WORD_RE.findall(term)]
                     if not words:
                         continue
-                    if rx is _DEF_BRACKET_RE:
+                    self.has_definition = True
+                    key = " ".join(words)
+                    if rx is _DEF_BRACKET_RE and key not in CONTRACT_TERMS:
                         party = _party_words(text, m.start())
                         sig = [w for w in words if w not in _SMALL and len(w) >= 3]
                         if any(w in party for w in sig):
-                            continue  # 'Brightwater Capital ("Brightwater")': the short name of that party
-                    terms.add(" ".join(words))
+                            continue  # 'Ostravel Capital ("Ostravel")': the short name of that party
+                        if _initials_of_party(term, text, m.start()):
+                            continue  # 'Northern Freight Solutions Limited ("NFS")'
+                        if not all(kinds.plain(w) for w in sig or words):
+                            continue  # '("Peggy")', '(the "Tolvane Group")': a short name, not a term
+                    terms.add(key)
         self.terms = frozenset(terms)
+        #: the text reads like a contract: a definition, a drafting word ("Agreement", "hereby", "shall"), or two
+        #: different capitalised role or deal words ("The Holder ... at Closing")
+        self.contract = self.has_definition or _CONTRACT_CUE_RE.search(text) is not None \
+            or _two_contract_words(text)
 
-    def covers(self, surface: str) -> bool:
-        """``surface`` (a name candidate, "the" before it allowed) is a defined term of this text or a contract role
-        or deal word."""
+    @staticmethod
+    def _key(surface: str) -> str:
         words = [fold_word(w) for w in _WORD_RE.findall(surface)]
         while words and words[0] in ("the", "a", "an", "this", "such"):
             words = words[1:]
-        if not words:
+        return " ".join(words)
+
+    def covers(self, surface: str) -> bool:
+        """``surface`` (a name candidate, "the" before it allowed) is a defined term of this text, or a contract
+        role or deal word in a text that reads like a contract (review S1: "Holder" alone in a letter is a
+        surname)."""
+        key = self._key(surface)
+        if not key:
             return False
-        key = " ".join(words)
-        return key in self.terms or key in CONTRACT_TERMS
+        return key in self.terms or (self.contract and key in CONTRACT_TERMS)
+
+
+_CAP_WORD_RE = re.compile(r"\b[A-Z][A-Za-z\-]+")
+
+
+def _two_contract_words(text: str) -> bool:
+    seen = set()
+    for m in _CAP_WORD_RE.finditer(text):
+        w = m.group().lower()
+        if w in CONTRACT_TERMS:
+            seen.add(w.rstrip("s"))
+            if len(seen) >= 2:
+                return True
+    return False
+
+
+_CONTRACT_CUE_RE = re.compile(r"\b(?:Agreement|AGREEMENT|hereby|hereinafter|hereto|hereunder|shall|SHALL)\b")
+
+
+def surnames_of(text: str, spans) -> frozenset:
+    """Folded last words of the person readings of two words or more (``spans`` have start, end and kind): a
+    contract word that is also the surname of a person of the text ("Daniel Holder ... Holder left") stays a name
+    (review S1)."""
+    out = set()
+    for sp in spans:
+        if sp.kind != "PERSON":
+            continue
+        ws = _WORD_RE.findall(text[sp.start:sp.end])
+        if len(ws) >= 2:
+            out.add(fold_word(ws[-1]))
+    return frozenset(out)
+
+
+def is_surname_mention(surface: str, surnames: frozenset) -> bool:
+    ws = _WORD_RE.findall(surface)
+    return len(ws) == 1 and fold_word(ws[0]) in surnames
 
 
 _NEXT_CAP_RE = re.compile(r"[ \u00a0][A-Z][\w'’\-]*")
@@ -376,25 +584,40 @@ _STRONG_RULES = frozenset({"legal_form", "legal_form_after", "partnership", "fie
                            "acronym", "party_definition"})
 
 
-def drop_contract_terms(text: str, spans: list, title_before, vocab_word=None) -> list:
+def drop_contract_terms(text: str, spans: list, title_before, vocab_word=None, b=None) -> list:
     """The English rule spans (``names.RuleSpan``) without the company and person readings of a defined term or a
     contract word ("at Closing", "Holder's account", "Purchased Assets"). A span found by a strong company rule (a
     legal form, a partnership, a form field, a domain) stays; a person span after a civility title stays ("Mr
-    Holder"). ``title_before(text, start)`` tells whether a title stands right before ``start``."""
+    Holder"), and so does a one-word mention of the surname of a person of the text ("Daniel Holder ... Holder").
+    ``title_before(text, start)`` tells whether a title stands right before ``start``; ``b`` is the English word
+    bundle."""
     if not spans:
         return spans
     dt = None
+    surnames = surnames_of(text, spans)
+    # "Kessler Brennan, S.C.": a company read by its legal form, and the last name word with the dotted form read as
+    # "Surname, Initials". The form wins: the person reading ends exactly where the covered form ends.
+    form_ends = {}
+    for sp in spans:
+        if sp.kind == "ORG" and sp.rule in _STRONG_RULES:
+            fe = cover_form_end(text, sp.end)
+            if fe is not None:
+                form_ends[fe] = sp.start
     out = []
     for sp in spans:
+        if sp.kind == "PERSON" and sp.end in form_ends and form_ends[sp.end] < sp.start:
+            continue
         if sp.kind == "PERSON" and vocab_word is not None and (
                 state_not_person(text[sp.start:sp.end], vocab_word)
                 or (_state_prefix([fold_word(w) for w in _WORD_RE.findall(text[sp.start:sp.end])])
                     and _NEXT_CAP_RE.match(text, sp.end))):
-            continue  # "Florida law", "the Georgia Secured Records Registry": a state, not a person
+            continue  # "Florida law", "the Ohio Secured Records Office": a state, not a person
         if sp.kind in ("ORG", "PERSON") and sp.rule not in _STRONG_RULES:
             if dt is None:
-                dt = DefinedTerms(text)
-            if dt.covers(text[sp.start:sp.end]) and not (sp.kind == "PERSON" and title_before(text, sp.start)):
+                dt = DefinedTerms(text, b)
+            surface = text[sp.start:sp.end]
+            if dt.covers(surface) and not (sp.kind == "PERSON" and title_before(text, sp.start)) \
+                    and not is_surname_mention(surface, surnames):
                 continue
         out.append(sp)
     return out
@@ -420,16 +643,16 @@ def _state_prefix(words: list[str]) -> int:
 
 def state_not_person(surface: str, vocab_word) -> bool:
     """True when the person reading ``surface`` is a US state: the state name alone ("Florida", "NEW MEXICO"), or a
-    state name followed by a common word that is no surname ("Florida Secured Transaction Registry", "Texas
+    state name followed by a common word that is no surname ("Ohio Secured Records Office", "Texas
     Workforce Commission"). ``vocab_word(folded)`` tells whether a word is a plain dictionary word (not a surname,
-    not a first name). "Georgia Whitcombe" or "Virginia Ashby" stay persons."""
+    not a first name). "Georgia Pellmore" or "Virginia Quenby" stay persons."""
     words = [fold_word(w) for w in _WORD_RE.findall(surface)]
     n = _state_prefix(words)
     if not n:
         return False
     rest = words[n:]
-    # a given name, at most a middle name and a surname follow a state-like given name ("Georgia Mae Whitcombe");
-    # three or more words, or a dictionary word, make a public body ("Florida Secured Transaction Registry")
+    # a given name, at most a middle name and a surname follow a state-like given name ("Georgia Mae Pellmore");
+    # three or more words, or a dictionary word, make a public body ("Ohio Secured Records Office")
     return not rest or len(rest) >= 3 or any(vocab_word(w) for w in rest)
 
 
@@ -448,7 +671,7 @@ _COUNTY_LED_RE = re.compile(r"(?:[A-Z][\w'’\-]*[  ]){1,3}(?:County|Parish|Bor
 
 
 def county_led(text: str, s: int, e: int, rule: str) -> bool:
-    """A company named after a county ("Harlan Ridge County Mutual Insurance Company", "Marlow County Federal Credit
+    """A company named after a county ("Thornby Ridge County Mutual Insurance Company", "Marlow County Federal Credit
     Union"; Texas Insurance Code ch. 912 county mutual insurance companies): the county words open the span and
     capitalised company words follow up to a legal form or a sector head. The county name alone stays a place."""
     if rule not in ("legal_form", "sector_head"):
@@ -461,8 +684,8 @@ _PLACE_NOUN_AFTER_RE = re.compile(r"[  ](?:County|COUNTY|Parish|PARISH|Borough|
 
 
 def place_after_short_form(text: str, s: int, e: int) -> bool:
-    """A one-word mention of a known company that is the name of a county or borough here ("Sarasota County",
-    "in and for Kestrel County"): a company named after a place ("Kestrel Bay Canvas") shares its first word with
+    """A one-word mention of a known company that is the name of a county or borough here ("Marrisk County",
+    "in and for Marrisk County"): a company named after a place ("Marrisk Point Boatworks") shares its first word with
     the place, and the place noun right after it shows the place."""
     if not _WORD_RE.fullmatch(text, s, e):
         return False
@@ -470,8 +693,8 @@ def place_after_short_form(text: str, s: int, e: int) -> bool:
 
 
 def join_crossing_orgs(text: str, spans: list, make) -> list:
-    """Two company spans that cross on one line ("Cheviot & Tweed Building Society" and "Tweed Building Society of
-    Berwick") are one name: the union replaces both, so that no part of the name is left readable between two
+    """Two company spans that cross on one line ("Vardock & Lune Building Society" and "Lune Building Society of
+    Kendal") are one name: the union replaces both, so that no part of the name is left readable between two
     readings. Only when one of them comes from a strong company rule (a legal form, a partnership). ``make(s, e,
     prio, rule)`` builds the new span. One sweep over the company spans sorted by start."""
     orgs = sorted((sp for sp in spans if sp.kind == "ORG"), key=lambda x: (x.start, x.end))

@@ -1716,7 +1716,7 @@ class Masker:
                 continue
             if protected.overlaps(r.start, r.end) and not (
                     lang == "en" and r.kind == "ORG" and en_orgs.county_led(text, r.start, r.end, r.rule)):
-                continue  # v0.4.5 r2: "Pecos Vale County Mutual Insurance Company" is a company, not the county
+                continue  # v0.4.5 r2: "Hollenby County Farm Mutual Insurance Company" is a company, not the county
             if r.rule == "domain_form" and self._dir_person_surface(text[r.start:r.end]):
                 continue  # v0.4 (T4): a person of the dossier named like a domain ("Jane Doe" of janedoe.example)
             rule_cands.append(_Cand(r.start, r.end, r.kind, "rule", r.priority, rule=r.rule))
@@ -1726,8 +1726,10 @@ class Masker:
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
-        en_terms = en_orgs.DefinedTerms(text) if lang == "en" else None
+        en_terms = en_orgs.DefinedTerms(text, lc.bundle("en")) if lang == "en" else None
         if en_terms is not None:
+            # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name
+            en_terms.surnames = en_orgs.surnames_of(text, [*rule_cands, *ner_cands])
             ner_cands = [c for c in ner_cands if not self._en_contract_word(text, c, en_terms)]  # v0.4.5 r2
         cands.extend(ner_cands)
 
@@ -1819,7 +1821,7 @@ class Masker:
     def _en_contract_word(self, text: str, c: _Cand, terms: "en_orgs.DefinedTerms") -> bool:
         """A person or company find of the model or of the dossier's known names that is a defined term of this
         text, a contract role or deal word ("Closing", "Holder", "Purchased Assets"), a US state read as a person
-        ("Florida"), or a one-word short form of a known company that names a county here ("Kestrel County"). A
+        ("Florida"), or a one-word short form of a known company that names a county here ("Marrisk County"). A
         person after a civility title stays ("Mr Holder")."""
         if c.kind not in ("PERSON", "ORG"):
             return False
@@ -1830,6 +1832,12 @@ class Masker:
             return True
         if not terms.covers(surface):
             return False
+        if c.kind == "PERSON" and en_orgs.is_surname_mention(surface, getattr(terms, "surnames", frozenset())):
+            return False  # "Daniel Holder ... Holder then left": the surname of a person of the text
+        full = getattr(c, "full_text", None)
+        if c.kind == "PERSON" and full and len(full.split()) >= 2 and en_orgs.is_surname_mention(
+                surface, frozenset({en_orgs.fold_word(full.split()[-1])})):
+            return False  # a known person of the dossier named by the surname alone
         return not (c.kind == "PERSON" and self._title_re().search(text[max(0, c.start - 24):c.start]))
 
     # ------------------------------------------------------------------

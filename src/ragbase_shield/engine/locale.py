@@ -1779,7 +1779,7 @@ def detect_names_en(text: str, b: Optional[Bundle] = None) -> list:
     # v0.4.5 r2: a defined term or a contract word ("at Closing", "Holder's account") is not a name
     title_re = title_before_re("en")
     return en_orgs.drop_contract_terms(text, spans, lambda t, s: title_re.search(t, max(0, s - 24), s) is not None,
-                                       lambda low: plain_vocab_word(low, b))
+                                       lambda low: plain_vocab_word(low, b), b)
 
 
 def plain_vocab_word(low: str, b: Optional[Bundle] = None) -> bool:

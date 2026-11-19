@@ -111,6 +111,36 @@ l3c	strong
 rllp	strong
 f.s.b.	strong
 ws	weak
+# v0.4.5 r2 (review B4): the other abbreviations of the ISO 20275 ELF code list v1.6 (GLEIF, 2026-02-19) for GB, IE
+# and the US states that name one form only. GB: BenCom (community benefit society), PFLP (private fund limited
+# partnership), PAC (Welsh LLP, partneriaeth atebolrwydd cyfyngedig), UKEIG, CCC. IE: cga (DAC, Irish), ctr (CLG,
+# Irish), cpt (PLC, Irish), cti and ilp (investment limited partnership), teo. US: PSC (professional service
+# corporation), PLLP and P.L.L.P. (Minnesota and Delaware professional LLP), SSB (state savings bank), LCA (limited
+# cooperative association), S.P.B.L.L.C. Not in the ELF file but set by the state statutes: APC and APLC
+# (California Corporations Code s.13409, Louisiana R.S. 12:1090), S.C. (Wisconsin service corporation, Wis. Stat.
+# s.180.1903), P.S. (Washington professional service corporation, RCW 18.100.120); SCIO (Scottish CIO, Charities
+# and Trustee Investment (Scotland) Act 2005 s.49). Short or ambiguous ones are weak (two name words before them)
+# or written with dots only ("S.C.", "P.S.", never "SC" or "PS": a state code and a postscript).
+apc	strong
+a.p.c.	strong
+aplc	strong
+a.p.l.c.	strong
+psc	weak
+p.s.c.	strong
+pllp	strong
+p.l.l.p.	strong
+s.c.	weak
+p.s.	weak
+scio	strong
+bencom	strong
+pflp	strong
+ukeig	strong
+cga	weak
+ssb	weak
+s.s.b.	strong
+lca	weak
+teo.	strong
+cbc	weak
 # spelled-out forms: never a name word, the company name ends before them
 limited liability company
 limited liability partnership
@@ -144,6 +174,16 @@ professional limited liability company
 limited liability limited partnership
 public benefit corporation
 building society
+a professional corporation
+a professional law corporation
+professional law corporation
+professional service corporation
+low-profit limited liability company
+registered limited liability partnership
+community benefit society
+co-operative society
+registered society
+friendly society
 
 # [suffix]
 group
