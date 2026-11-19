@@ -218,3 +218,10 @@ def test_b4_surname_first_search_gives_the_same_pairs_as_the_old_pattern():
             assert seen == expect, text
     finally:
         enp.given_word_ok = enp_given_ok
+
+
+def test_s2_a_given_name_in_an_email_address_is_no_lower_case_word():
+    text = ("Please send the forms to Ms Quellwood.\n\nKind regards,\nPerpetua Quellwood\n"
+            "perpetua.quellwood@example.test\n")
+    _, spans = _spans(text)
+    assert ("PERSON", "Perpetua Quellwood") in spans

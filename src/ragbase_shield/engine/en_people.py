@@ -193,7 +193,9 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
         return True
     got = lower_seen.get(low)
     if got is None:
-        got = lower_seen[low] = bool(re.search(r"(?<![\w'’\-])" + re.escape(word.lower()) + r"(?![\w'’\-])", text))
+        # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address
+        got = lower_seen[low] = bool(re.search(r"(?<![\w'’\-.@/])" + re.escape(word.lower())
+                                               + r"(?![\w'’\-@/]|\.\w)", text))
     return got
 
 
