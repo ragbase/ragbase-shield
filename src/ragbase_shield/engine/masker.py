@@ -1690,12 +1690,14 @@ class Masker:
         ftoks = tokens(folded.text)
         split = split_windows(folded, ftoks)
         legal_names = det.IntervalSet()  # v0.4.5 r2 (English): term days and legal eponyms ("Calderbank offer")
+        weak_legal = det.IntervalSet()  # v0.4.5 r2: eponyms that are also ordinary names ("Tomlin order")
         if lang == "en":
             protected = lc.protected_intervals_en(text, folded, ftoks, release=self._vendor_release())
-            for s, e in enr2.legal_name_intervals(text):  # v0.4.5 r2: term days and legal eponyms stay readable
-                legal_names.add(s, e)
-                if not protected.overlaps(s, e):  # the set holds intervals that never overlap
-                    protected.add(s, e)
+            for s, e, weak in enr2.legal_name_spans(text):  # v0.4.5 r2: term days and legal eponyms stay readable
+                if protected.overlaps(s, e):  # the set holds intervals that never overlap
+                    continue
+                protected.add(s, e)
+                (weak_legal if weak else legal_names).add(s, e)
         else:
             protected = nm.protected_intervals(text, folded, ftoks)
         code_like = det.IntervalSet()
@@ -1789,7 +1791,9 @@ class Masker:
             if code_like.overlaps(d.start, d.end):
                 d.dropped = True
             elif protected.overlaps(d.start, d.end) and (d.entity is None or normalize(text[d.start:d.end]) != normalize(d.full_text)) \
-                    and not (d.entity is not None and d.kind == "BIRTHDATE"):  # "1er mars 1979": a month is clear text
+                    and not (d.entity is not None and d.kind == "BIRTHDATE") \
+                    and not weak_legal.overlaps(d.start, d.end):  # "1er mars 1979": a month is clear text
+                # v0.4.5 r2: a weak eponym ("the Mitchell relief") never hides a known person of that name
                 d.dropped = True
             elif lang == "en" and d.kind in ("EMAIL", "URL") and _written_as_words(text[d.start:d.end], d.kind):
                 # v0.4 (T4): the words of a known address or host written as prose ("Hexlo AI" for hexlo.ai,
@@ -1797,7 +1801,7 @@ class Masker:
                 # read the company name there
                 d.dropped = True
             elif legal_names.overlaps(d.start, d.end):
-                d.dropped = True  # v0.4.5 r2: "a Stowers demand" stays readable, also when a party has that name
+                d.dropped = True  # v0.4.5 r2: "a Calderbank offer" stays readable (strong eponyms and term days only)
             elif lang == "en" and d.kind == "PERSON" and _EN_QUOTE_INITIAL_RE.search(text, d.start, d.end):
                 d.dropped = True  # v0.4.5: "'Dan T' Pell": a nickname in quotes, not "T. Pell"
             elif lang == "en" and self._en_name_misread(text, d):
@@ -1924,8 +1928,12 @@ class Masker:
                     givens.setdefault(w0, []).append(p)
             if p.surname:
                 surnames.setdefault(fold_word(" ".join(p.surname)), []).append(p)
-        # the given name of a mention of a known person in this text ("Aga Quillane" linked to "Agnieszka Quillane")
+        # the given name of a mention of a known person in this text ("Zbyszek Tarrant" linked to "Zbigniew Tarrant")
+        seen_surfaces: set = set()
         for surface, p in mentions:
+            if (surface, id(p)) in seen_surfaces:
+                continue
+            seen_surfaces.add((surface, id(p)))
             words = surface.split()
             w0 = words[0] if len(words) >= 2 else ""
             if len(w0) >= 3 and w0[:1].isupper() and not w0.isupper() and fold_word(w0) not in b.all_first_names \
@@ -1936,7 +1944,10 @@ class Masker:
             lst = owners.get(g.upper())
             return bool(lst) and enp._pick(lst) is None
 
-        for s, e, g, _slot in enr2.staff_initials(text, lambda g: enp._abbrev(g, b), shared):
+        def known(g: str) -> bool:  # the initials of a person of the file
+            return bool(owners.get(g.upper()))
+
+        for s, e, g, _slot in enr2.staff_initials(text, lambda g: enp._abbrev(g, b), shared, known):
             lst = owners.get(g.upper())
             who = enp._pick(lst) if lst else None
             out.append(cand(s, e, who, "inits_en"))
@@ -1996,17 +2007,22 @@ class Masker:
         for p in persons:
             if p.surname:
                 by_key.setdefault(p.key, []).append(p)
+        seen_mentions: set = set()  # one entry per distinct surface and owner: odd texts repeat a name many times
         for d in dict_cands:
             if d.kind != "PERSON" or d.dropped:
                 continue
+            surface = text[d.start:d.end]
             owner = d.entity if d.entity is not None else d.pending
+            key = (surface, id(owner) if owner is not None else None, d.source == "rule")
+            if key in seen_mentions:
+                continue
+            seen_mentions.add(key)
             if owner is not None:
-                mentions.extend((text[d.start:d.end], p)
-                                for p in enp.people([(owner.value, owner, d.entity is not None)]))
-            elif d.source == "rule":  # "Aga Quillane" found by a rule: the known person of that surname
-                who = enp._pick(by_key.get(nm.surname_key(text[d.start:d.end]) or "", []))
+                mentions.extend((surface, p) for p in enp.people([(owner.value, owner, d.entity is not None)]))
+            elif d.source == "rule":  # "Zbyszek Tarrant" found by a rule: the known person of that surname
+                who = enp._pick(by_key.get(nm.surname_key(surface) or "", []))
                 if who is not None:
-                    mentions.append((text[d.start:d.end], who))
+                    mentions.append((surface, who))
         out += [c for c in self._en_r2_person_forms(text, persons, cand, mentions) if (c.start, c.end) not in taken]
         return [c for c in out if c is not None]
 

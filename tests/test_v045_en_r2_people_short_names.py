@@ -1,10 +1,10 @@
 """v0.4.5 round 2, English person names, kind K02: short, informal and lower-case names.
 
 Rules: once a full name is in the text, its given name used alone is that person, also in lower case inside an
-informal message; a first name that is also an English word ("Sunny", "Grace") is a name inside a sentence after a
-verb of address ("told Sunny", "please tell grace") or as the subject after a comma (", Sunny is"); a lower-case
-first name followed by a word that is no English word is a full name in a chat ("bill vantreske from accounts"); in a
-"Subject:" line "Surname / Surname", the other side of a known person is a person. Invented data only.
+informal message; a first name that is also an English word ("Rusty", "Hazel") is a name inside a sentence after a
+verb of address ("told Rusty") or as the subject after a comma (", Rusty is"); a lower-case first name followed by a
+word that is no English word is a full name in a chat; in a "Subject:" line "Surname / Surname" or "Surname/Surname",
+the other side of a known person is a person. Invented data only.
 """
 from __future__ import annotations
 
@@ -21,36 +21,39 @@ def _run(texts: list[str]) -> tuple[str, list[str]]:
 
 
 def test_short_given_name_of_a_known_person_used_alone():
-    # the dossier knows the full given name; this text writes a short form with the surname, then the short form alone
-    texts = ["Our manager, Ms Agnieszka Wrozlewska, reported the leak.\n",
-             "Present: Aga Wrozlewska (manager).\nAga says it leaks. Aga will sign.\n\nhi. also aga says it is wet.\n"]
+    # the file knows the full given name; this text writes a short form with the surname, then the short form alone
+    texts = ["The landlord, Mr Zbigniew Tarrant, served the notice.\n",
+             "Copy to: Zbyszek Tarrant (landlord).\nZbyszek wants a reply. Zbyszek will call.\n\n"
+             "hi. then zbyszek rang again.\n"]
     out, persons = _run(texts)
-    assert persons.count("Aga") == 2 and "aga" in persons
+    assert persons.count("Zbyszek") == 2 and "zbyszek" in persons
 
 
 def test_common_word_first_name_after_a_verb_of_address():
-    out, persons = _run(["hi quill sorry late email. the neighbour told Sunny we have to move the car, "
-                         "my cell is 555-0100, Sunny is 555-0101.\n"])
-    assert persons.count("Sunny") == 2
+    out, persons = _run(["hey wren, quick one. the agent rang Rusty about the keys, "
+                         "my number is 555-0142, Rusty is on 555-0143.\n"])
+    assert persons.count("Rusty") == 2
 
 
 def test_known_first_name_after_tell_outside_a_chat():
-    out, persons = _run(["We act for Ms Grace Pellowe.", "Thanks for the update.\nPlease tell grace i never agreed.\n"])
-    assert "grace" in persons
+    out, persons = _run(["We act for Ms Hazel Ormerley.", "Noted.\nPlease ask hazel to sign the form.\n"])
+    assert "hazel" in persons
 
 
 def test_lower_case_full_name_in_a_chat():
-    out, persons = _run(["hi jonah - here again. bill vantreske from accounts called me.\n"])
-    assert "bill vantreske" in persons
+    out, persons = _run(["hi all - dave kettlewick from the depot has the van keys.\n"])
+    assert "dave kettlewick" in persons
 
 
-def test_subject_line_pair():
-    out, persons = _run(["Subject: Pellowe / Okonjo-Vantreske - holiday arrangements\n\nWe act for Mrs Imelda Pellowe.\n"])
-    assert "Okonjo-Vantreske" in persons
+def test_subject_line_pairs_with_and_without_spaces():
+    out, persons = _run(["Subject: Brennock / Halloway-Stirk - contact arrangements\n\nWe act for Mrs Una Brennock.\n"])
+    assert "Halloway-Stirk" in persons
+    out2, persons2 = _run(["Subject: RE: FW: Wolstenholme/Tarrant\n\nWe act for Mr Ewan Tarrant.\n"])
+    assert "Wolstenholme" in persons2
 
 
 def test_ordinary_words_stay_readable():
-    out, persons = _run(["We act for Ms Grace Pellowe.",
-                         "The grace period ends in May. It was a sunny day. Hope this helps. "
-                         "Subject: Sales / Marketing - plan\nthe bill payment is due.\n"])
+    out, persons = _run(["We act for Ms Hazel Ormerley.",
+                         "The hazel hedge was cut. It was a rusty gate. Hope this helps. "
+                         "Subject: Lettings / Accounts - rota\nthe dave system is down.\n"])
     assert not persons

@@ -18,11 +18,16 @@ ODD = {
     "dots": "Children " + "." * N + " z",
     "underscores": "Signature " + "_" * N,
     "capitals": " ".join(["QW"] * (N // 3)),
-    "initials": "A. " * (N // 3) + "Quillon",
-    "slashes": "Subject: " + " / ".join(["Quillon"] * (N // 10)),
+    "header": "From: qv <" + "q" * (N * 3),
+    "present_lines": "Those present:\n" + "QW (partner)\n" * (N // 13),
+    "ledger": "Date  Tkpr  Hours\n" + "01-Jan-2026  QW  " * (N // 17),
+    "initials": "A. " * (N // 3) + "Brennock",
+    "slashes": "Subject: " + "/".join(["Brennock"] * (N // 9)),
     "pipes": "|".join(["Attending: QW"] * (N // 14)),
-    "gaelic": "Mac an " * (N // 7) + "tSaoir",
-    "chat": "hi " + "tell grace " * (N // 11),
+    "dashes": "In attendance - " + "QW and " * (N // 7),
+    "gaelic": "Mac an " * (N // 7) + "tSealgair",
+    "gaelic_article": "Nic a' " * (N // 7) + "Ghobhainn",
+    "chat": "hi " + "tell hazel " * (N // 11),
 }
 
 
@@ -42,7 +47,7 @@ def test_round_2_rules_are_linear_on_odd_text(name):
 
 
 def test_whole_masker_on_a_long_space_run():
-    text = "Print name:" + " " * 20_000 + "Corvina Strand\nAttending: QW" + " " * 20_000 + "(partner)\n"
+    text = "Print name:" + " " * 20_000 + "Ansel Varga\nAttending: QW" + " " * 20_000 + "(partner)\n"
     t0 = time.perf_counter()
     Masker(MemoryStore(locale="en"), locale="en", use_ner=False).mask(text)
     assert time.perf_counter() - t0 < 10.0

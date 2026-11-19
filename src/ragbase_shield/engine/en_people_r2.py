@@ -9,9 +9,9 @@ characters), and every check reads a bounded window, so a long text costs linear
    days of Scotland and England, the law terms, and the eponyms of legal glossaries: "Calderbank offer", "Mareva
    injunction", "Tomlin order", "Stowers demand"). They are added to the protected text.
 2. :func:`gaelic_names`: Irish and Scottish Gaelic surnames with their particles and mutated name words ("Mac an
-   tSaoir", "Mac Giolla Phádraig", "Ó hAodha", "Nic an tSaoir", "Bean Uí Bhriain").
-3. :func:`dotted_initial_names`: dotted initials before a surname ("F. J. R. Quillane", "P.J. Ormsby") and a middle
-   initial after a given name the lexicon does not know ("Chibuzo K. Adaeze").
+   tSealgair", "Mac Giolla Chríost", "Ó hEadhra", "Nic a' Phì", "Bean Uí Chathasaigh").
+3. :func:`dotted_initial_names`: dotted initials before a surname ("T. W. H. Brennock", "K.L. Ormsby") and a middle
+   initial after a given name the lexicon does not know ("Chukwunonso V. Tarrant").
 4. :func:`label_names`: a name after a form label whose value is a person ("Print name:", "Name of spouse",
    "Children ......") and after a police or sheriff rank ("Deputy", "Trooper", "Inspector", "PC").
 5. :func:`staff_initials`: initials of staff in the slots of file notes, attendance notes, action lists, time
@@ -38,7 +38,7 @@ from .normalize import fold_word
 
 # Nouns of legal documents and probate that are never given names (Law Society and GOV.UK probate glossaries,
 # Black's Law Dictionary headwords). A capitalised one before a surname is a heading or a table label ("Witnesses to
-# Codicil  <surname>"), never "Given Surname".
+# Affidavit  <surname>"), never "Given Surname".
 LEGAL_DOC_NOUNS = frozenset("""
     codicil codicils testament probate intestacy intestate caveat caveator affidavit affidavits deposition
     covenant covenants easement easements indenture conveyance debenture indemnity bequest bequests devise devisee
@@ -65,7 +65,7 @@ def _english_word(low: str, b) -> bool:
 
 def _surname_like(word: str, b, *, first_ok: bool = True, common_ok: bool = False) -> bool:
     """A capitalised word that can be a surname: a name word of the English rules, no English word of the lists, no
-    legal form and no company word. A first name of the lexicon ("Morgan", "Grace") is accepted when
+    legal form and no company word. A first name of the lexicon ("Morgan", "Hazel") is accepted when
     ``first_ok``."""
     core = word.rstrip(".,;:")
     if len(core) < 2 or not core[:1].isupper():
@@ -89,15 +89,28 @@ def _surname_like(word: str, b, *, first_ok: bool = True, common_ok: bool = Fals
 
 def _given_like(word: str, b) -> bool:
     """A capitalised word that can be a given name: a first name of the lexicon that is no function word, month or
-    title, or a name-shaped word that is no English word of the lists."""
+    title, or a name-shaped word that is no English word of the lists. Cached per word for the English bundle."""
+    if b is _bundle():
+        return _given_like_en(word)
+    return _given_like_impl(word, b)
+
+
+@lru_cache(maxsize=65536)
+def _given_like_en(word: str) -> bool:
+    return _given_like_impl(word, _bundle())
+
+
+def _given_like_impl(word: str, b) -> bool:
     core = word.rstrip(".,;:")
     if len(core) < 2 or not core[:1].isupper() or core.isupper():
         return False
     low = fold_word(core)
-    if low in b.stopwords or low in b.months_days or low in b.titles or low in LEGAL_DOC_NOUNS:
+    if low in b.stopwords or low in b.months_days or low in b.titles:
         return False
     if low in b.all_first_names:
-        return True
+        return True  # a first name of the lexicon wins over a document noun of the same spelling
+    if low in LEGAL_DOC_NOUNS:
+        return False
     return not _english_word(low, b) and lc.is_name_word(core, b, allow_common=False, allow_place=False)
 
 
@@ -129,49 +142,63 @@ _QUARTER_DAY_PHRASES = ("Lady Day", "Midsummer Day", "Christmas Day", "Midsummer
 # Law terms and sittings of the courts of England, Wales, Northern Ireland and Ireland (CPR PD 39B, the four
 # sittings): a law-term word followed by "Term" or "sittings".
 _LAW_TERMS = ("Hilary", "Easter", "Trinity", "Michaelmas")
-# Eponyms of legal glossaries that are no ordinary surname in this use (UK: Calderbank offer, Mareva and Anton
-# Piller orders, Norwich Pharmacal order, Wednesbury, Quistclose trust, Polkey reduction, Beddoe order, Gillick
-# competence, Bolam and Bolitho tests, Hadkinson order, Hastings-Bass rule; US: Daubert, Batson, Pierringer, Bivens,
-# Monell, Noerr-Pennington, Rooker-Feldman, Kastigar, Faretta, Pitchess, Jencks, Giglio). Readable alone too, unless
-# a title, a given name or another capitalised word stands right before or after them (then a person or a company
-# of the same name).
-_STRONG_EPONYMS = (
-    "Calderbank", "Mareva", "Anton Piller", "Norwich Pharmacal", "Wednesbury", "Quistclose", "Polkey", "Beddoe",
-    "Gillick", "Bolam", "Bolitho", "Hadkinson", "Hastings-Bass", "Daubert", "Batson", "Pierringer", "Bivens",
-    "Monell", "Noerr-Pennington", "Rooker-Feldman", "Kastigar", "Faretta", "Pitchess", "Jencks", "Giglio",
-    "Bankers Trust")
-# Eponyms that are also ordinary surnames or first names: readable only before the head noun of their legal use
-# ("Tomlin order", "Stowers demand", "Miranda warning", "Burchell test", "Mary Carter agreement").
-_WEAK_EPONYMS = (
-    "Tomlin", "Bullock", "Sanderson", "Stowers", "Miranda", "Brady", "Terry", "Allen", "Chevron", "Younger",
-    "Erie", "Fraser", "Burchell", "Denton", "Mitchell", "Henderson", "Mary Carter", "Frye", "Garrity", "Marsden",
-    "Romero", "Hadley")
-_EPONYM_HEADS = (
+# Head nouns that may follow a strong eponym without making it a longer proper name ("Calderbank Offer").
+_GENERIC_HEADS = (
     "offer", "offers", "letter", "letters", "order", "orders", "injunction", "injunctions", "demand", "demands",
-    "test", "tests", "principle", "principles", "doctrine", "rule", "rules", "guidelines", "competence",
-    "competent", "deference", "warning", "warnings", "rights", "material", "materials", "motion", "motions",
-    "hearing", "challenge", "standard", "reduction", "deduction", "argument", "application", "relief", "trust",
-    "unreasonableness", "unreasonable", "agreement", "release", "claim", "claims", "liability", "abstention",
-    "brief", "defence", "defense", "exception", "duty", "settlement", "stop", "charge", "evidence", "violation",
-    "disclosure", "review", "criteria", "factors", "analysis", "objection", "jurisdiction", "cap", "limit",
-    "obligation", "notice", "provisions", "procedure", "proceedings")
-_EPONYM_RE = re.compile(
-    r"(?<![\w'’\-])(?:(?P<day>" + "|".join(_TERM_DAYS) + r")|(?P<qd>" + "|".join(_QUARTER_DAY_PHRASES) + r")"
-    r"|(?P<term>" + "|".join(_LAW_TERMS) + r")[ \t]+(?:[Tt]erm|[Ss]ittings?)"
-    r"|(?P<strong>" + "|".join(re.escape(e) for e in _STRONG_EPONYMS) + r")(?:['’]s)?"
-    r"|(?P<weak>" + "|".join(re.escape(e) for e in _WEAK_EPONYMS) + r")[ \t]+(?:" + "|".join(_EPONYM_HEADS)
-    + r"|" + "|".join(h.capitalize() for h in _EPONYM_HEADS) + r"))(?![\w'’\-])")
+    "test", "tests", "principle", "principles", "doctrine", "rule", "rules", "guidelines", "competence", "deference",
+    "warning", "warnings", "rights", "material", "motion", "motions", "hearing", "challenge", "standard", "reduction",
+    "deduction", "argument", "application", "relief", "trust", "unreasonableness", "agreement", "release", "claim",
+    "claims", "liability", "abstention", "brief", "defence", "defense", "framework", "analysis", "act")
+
+
+@lru_cache(maxsize=1)
+def _eponyms() -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]]:
+    """(strong names, {weak name: its head nouns}) of ``lexicon/en_legal_eponyms.txt`` (one glossary entry per
+    line: name | strong or weak | head nouns | source decision)."""
+    from .lexicon import read_lines
+    strong: list[str] = []
+    weak: dict[str, tuple[str, ...]] = {}
+    for line in read_lines("en_legal_eponyms.txt"):
+        parts = [x.strip() for x in line.split("|")]
+        if len(parts) < 3 or not parts[0]:
+            continue
+        heads = tuple(h.strip() for h in parts[2].split(",") if h.strip())
+        if parts[1] == "strong":
+            strong.append(parts[0])
+        elif parts[1] == "weak" and heads:
+            weak[parts[0]] = heads
+    return tuple(strong), weak
+
+
+@lru_cache(maxsize=1)
+def _eponym_re() -> re.Pattern:
+    strong, weak = _eponyms()
+    weak_alts = []
+    for name in sorted(weak, key=len, reverse=True):
+        heads = weak[name]
+        hs = "|".join(re.escape(h) for h in heads) + "|" + "|".join(re.escape(h.capitalize()) for h in heads)
+        weak_alts.append(re.escape(name) + r"(?:['’]s)?[ \t]+(?:" + hs + r")")
+    return re.compile(
+        r"(?<![\w'’\-])(?:(?P<day>" + "|".join(_TERM_DAYS) + r")|(?P<qd>" + "|".join(_QUARTER_DAY_PHRASES) + r")"
+        r"|(?P<term>" + "|".join(_LAW_TERMS) + r")[ \t]+(?:[Tt]erm|[Ss]ittings?)"
+        r"|(?P<strong>" + "|".join(re.escape(e) for e in sorted(strong, key=len, reverse=True)) + r")(?:['’]s)?"
+        r"|(?P<weak>" + "|".join(weak_alts) + r"))(?![\w'’\-])")
+
+
+_GENERIC_HEAD_RE = re.compile(r"[ \t]+(?:" + "|".join(h.capitalize() for h in _GENERIC_HEADS) + r")\b")
 _TITLE_BEFORE_RE = re.compile(r"(?:^|[^\w])(?:Mr|Mrs|Ms|Mx|Miss|Dr|Prof|Sir|Dame|Lord|Lady|Judge|Justice|Hon|Rev)"
                               r"\.?[ \t]+$")
 _CAP_WORD_BEFORE_RE = re.compile(r"([A-Z][\w'’\-]*)[ \t]+$")
 _QD_CUE_RE = re.compile(r"(?i)(?:at|on|from|since|until|till|by|before|after|to|and|of|,)[ \t]+$")
 
 
-def legal_name_intervals(text: str) -> list[tuple[int, int]]:
-    """Spans of term days, law terms and legal eponyms that stay readable (see the lists above)."""
+def legal_name_spans(text: str) -> list[tuple[int, int, bool]]:
+    """(start, end, weak) of term days, law terms and legal eponyms that stay readable. ``weak`` is True for an
+    eponym that is also an ordinary name ("Tomlin order"): the masker then protects the span against the name
+    rules only, never against a known person of the file."""
     b = _bundle()
-    out: list[tuple[int, int]] = []
-    for m in _EPONYM_RE.finditer(text):
+    out: list[tuple[int, int, bool]] = []
+    for m in _eponym_re().finditer(text):
         s, e = m.start(), m.end()
         before = text[max(0, s - 24):s]
         if _TITLE_BEFORE_RE.search(before):
@@ -182,13 +209,17 @@ def legal_name_intervals(text: str) -> list[tuple[int, int]]:
             cw = _CAP_WORD_BEFORE_RE.search(before)
             if cw and _given_like(cw.group(1), b) and not lc._starts_sentence(text, cw.start(1)) \
                     or cw and fold_word(cw.group(1)) in b.all_first_names:
-                continue  # "Amelia Bolam", "Grace Tomlin order": a person of that name
+                continue  # "Amelia Bolam", "Hester Tomlin order": a person of that name
             if m.group("strong") and re.match(r"[ \t]+[A-Z][a-z]", text[e:e + 3]) \
-                    and not re.match(r"[ \t]+(?:" + "|".join(h.capitalize() for h in _EPONYM_HEADS) + r")\b",
-                                     text[e:e + 24]):
+                    and not _GENERIC_HEAD_RE.match(text, e):
                 continue  # "Calderbank Holdings": a longer proper name
-        out.append((s, e))
+        out.append((s, e, bool(m.group("weak"))))
     return out
+
+
+def legal_name_intervals(text: str) -> list[tuple[int, int]]:
+    """Spans of :func:`legal_name_spans`, without the strength."""
+    return [(s, e) for s, e, _w in legal_name_spans(text)]
 
 
 # ---------------------------------------------------------------------------
@@ -198,39 +229,56 @@ def legal_name_intervals(text: str) -> list[tuple[int, int]]:
 # Irish surname particles (Ó / Ua "grandson of", Mac / Mag "son of"; women: Ní, Nic; married: Uí, Mhic, Bean Uí)
 # and Scottish Gaelic Mac / Nic / Mhic (public grammar references: the Irish naming rules of An Caighdeán
 # Oifigiúil, the Gaelic Orthographic Conventions). The name word after them may carry an initial mutation: t-
-# prothesis ("tSaoir", "t-Saoir"), h-prothesis ("hAodha"), eclipsis ("bhFlannagáin", "nGairbhith", "mBriain"),
-# lenition is a capital letter plus "h" ("Bhriain"). Inner words: the article "an" / "na" and "Giolla" / "Gille"
-# ("servant of": "Mac Giolla Phádraig", "Mac Gille Bhrìde").
+# prothesis ("tSealgair", "t-Sealgair"), h-prothesis ("hEadhra"), eclipsis ("bhFearghail", "nDálaigh", "mBeara"),
+# lenition is a capital letter plus "h" ("Chathasaigh"). Inner words: the article "an" / "na", the Scottish Gaelic
+# article "a'" before a lenited labial or velar (Gaelic Orthographic Conventions 2009: "Mac a' Phì") and "Giolla" /
+# "Gille" ("servant of": "Mac Giolla Chríost", "Mac Gille Mhoire"). The plain Irish form "Mac" + an unmutated name
+# word ("Mac Diarmada", "Mac Conmara") is the normal form of a man's surname (An Caighdeán Oifigiúil, surnames).
 _ACC = "ÁÉÍÓÚáéíóúÀÈÌÒÙàèìòù"
 _GA_NAME = r"(?:(?:bh|[tnhmgbd])-?)?[A-Z" + _ACC[:5] + _ACC[10:15] + r"][a-z" + _ACC[5:10] + _ACC[15:] + r"'’]+"
 _GA_PART_PLAIN = r"Mac|Mag|Mc|Nic|Ua"
 _GA_PART_ACC = r"Ó|Ní|Uí|Mhic|Bean[ \t]+Uí|Bean[ \t]+Mhic"
-_GA_INNER = r"an|na|Giolla|Ghiolla|Gille|Ghille"
+_GA_INNER = r"an|na|a['’]|Giolla|Ghiolla|Gille|Ghille"
 _GA_RE = re.compile(
     r"(?<![\w'’\-])(?P<part>" + _GA_PART_ACC + r"|" + _GA_PART_PLAIN + r")"
     r"(?P<inner>(?:[ \t]+(?:" + _GA_INNER + r")){0,2})[ \t]+(?P<name>" + _GA_NAME + r")(?![\w'’])")
+# Irish and Scottish Gaelic spelling: a lenited consonant (bh, ch, dh, fh, gh, mh, ph, sh, th) or a vowel digraph
+# of the "broad with broad, slender with slender" rule (ai, ao, ea, ei, eo, ia, io, iu, oi, ua, ui). Without a name
+# cue, a plain "Mac" counts only before a name word spelled this way ("Mac Suibhne", not "Mac Pro").
+_GA_SPELLING_RE = re.compile(r"(?:[bcdfgmpst]h|a[io]|e[aio]|i[aou]|oi|u[ai])")
 _GIVEN_BEFORE_RE = re.compile(r"([A-Z" + _ACC[:5] + r"][\w'’\-]*)[ \t]$")
 
 
 def gaelic_names(text: str) -> list[tuple[int, int]]:
     """PERSON spans of Gaelic surnames, with the given name right before them when it is a name word. A plain
-    particle ("Mac", "Nic", "Mag", "Mc", "Ua") needs an inner word ("an", "Giolla") or a mutated name word
-    ("tSaoir", "hAodha", "Bhriain"): "Mac Pro" or "Nic Smith" are not read here. Not before a company word."""
+    particle ("Mac", "Nic", "Mag", "Ua") before an unmutated name word needs a name cue: a first name of the lexicon
+    or a title right before ("Donnchadh Mac Diarmada", "Mr Mac Conmara"), or a name word that is no English word of
+    the lists ("Mac Suibhne"). "Mac charger", "Nic Cage" are not read here. Not before a company word."""
     b = _bundle()
     out: list[tuple[int, int]] = []
     for m in _GA_RE.finditer(text):
         part, inner, name = m.group("part"), m.group("inner"), m.group("name")
         mutated = name[:1].islower() or (len(name) > 2 and name[1] == "h") or any(c in _ACC for c in name)
-        if part in ("Mac", "Mag", "Mc", "Nic", "Ua") and not inner.strip() and not mutated:
-            continue
-        if inner.strip() in ("an", "na") and not mutated and part in ("Mac", "Mag", "Mc", "Nic", "Ua"):
-            continue  # "Mac an Apple": the article is followed by a mutated or a plain Gaelic name only after Ó
+        inner_words = inner.split()
+        plain = part in ("Mac", "Mag", "Mc", "Nic", "Ua")
         if not name[:1].isupper() and not re.match(r"(?:bh|[tnhmgbd])-?[A-Z" + _ACC[:5] + r"]", name):
             continue
         s, e = m.start(), m.end()
+        g = _GIVEN_BEFORE_RE.search(text, max(0, s - 40), s)
+        cue_before = bool(g) and (fold_word(g.group(1)) in b.titles or (
+            fold_word(g.group(1)) in b.all_first_names and fold_word(g.group(1)) not in b.stopwords))
+        if inner_words and inner_words[-1] in ("an", "na", "a'", "a’") and not mutated and plain:
+            continue  # "Mac an Apple": after a plain particle the article comes before a mutated name only
+        if plain and not inner_words and not mutated:
+            low = fold_word(name)
+            if part == "Mc" or len(name) < 4:
+                if not cue_before:
+                    continue
+            elif not cue_before and (_english_word(low, b) or low in b.all_first_names
+                                     or len(name) < 5 or not _GA_SPELLING_RE.search(low)):
+                continue  # "Mac Pro", "Nic Cage", "Mac Donald" without a name cue
         if _company_after(text, e, b):
             continue
-        g = _GIVEN_BEFORE_RE.search(text, max(0, s - 40), s)
         if g and _given_like(g.group(1), b) and fold_word(g.group(1)) not in b.titles:
             s = g.start(1)
         out.append((s, e))
@@ -249,8 +297,9 @@ _LETTER_LABELS = frozenset("""
     volume track route war tier
 """.split())
 _INITIALS_NAME_RE = re.compile(
-    r"(?<![\w.\-'’])(?P<ini>(?:[A-Z]\.[ \t]?){1,3})(?P<sur>(?:Ma?c|O['’]|D['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)"
-    r"(?![\w'’\-]|\.\w)")
+    r"(?<![\w.\-'’])(?P<ini>(?:[A-Z]\.[ \t]?){1,3})(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
+    r"ter|le|la|bin|ibn|al)[ \t]+){0,3})"
+    r"(?P<sur>(?:Ma?c|O['’]|D['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
 _MIDDLE_RE = re.compile(
     r"(?<![\w.\-'’])(?P<given>[A-Z][a-z" + _ACC[5:10] + _ACC[15:] + r"]+(?:-[A-Z][a-z]+)?)[ \t]+(?P<ini>[A-Z]\.)[ \t]+"
     r"(?P<sur>(?:Ma?c|O['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
@@ -260,13 +309,25 @@ _LINE_START_RE = re.compile(r"(?:^|\n)[ \t>*\-•(]*$")
 # is itself cut by a dot and followed by more of a citation ("Bankr. P.", "Lab. Law §", "Civ. P. 23").
 _ABBREV_BEFORE_RE = re.compile(r"(?<![\w.])(?!(?:Mr|Mrs|Ms|Mx|Dr|Prof|Rev|Hon|Sr|Jr|Capt|Lt|Sgt|Col|Gen|St)\.)"
                                r"[A-Z][a-z]{1,6}\.[ \t]*$")
+# Courts are never a person (The Bluebook, tables T1 and T7: "the D.C. Circuit", "E.D. Tex.", "S.D.N.Y."; T10: the
+# abbreviations of the states and of the court words). District letters before a court word, and a court word or a
+# T10 abbreviation with its dot in the place of the surname, are a court.
+COURT_WORDS = frozenset("""
+    circuit circuits cir court courts ct cts district districts dist bankr bankruptcy tribunal tribunals tax fed supp
+    app div comics world bar council chancery division
+""".split())
+_DISTRICT_LETTERS = frozenset({"D.C.", "E.D.", "W.D.", "N.D.", "S.D.", "M.D.", "C.D.", "D.", "N.Y.", "U.S."})
+_T10_ABBREVS = frozenset("""
+    ala alaska ariz ark cal colo conn del fla ga haw idaho ill ind iowa kan ky la me md mass mich minn miss mo mont
+    neb nev ohio okla or pa tenn tex utah vt va wash wis wyo
+""".split())
 _ABBREV_AFTER_RE = re.compile(r"\.[ \t]*(?:[A-Z]\.|§|\d|(?:Law|Code|Rules?|Proc|Civ|Crim|Evid|App|Stat|Ann|Prac|Rem|"
                              r"Bankr|Exec|Lab|Ins|Fam|Gov|Penal|Bus|Prof|Corp|Fin|Tax)\b)")
 
 
 def dotted_initial_names(text: str) -> list[tuple[int, int]]:
-    """PERSON spans "F. J. Quillane", "P.J. Ormsby" (one to three dotted capitals, with or without spaces, then a
-    surname) and "Chibuzo K. Adaeze" (a given name, a middle initial, a surname). The surname must be a name word and
+    """PERSON spans "T. W. Brennock", "K.L. Ormsby" (one to three dotted capitals, with or without spaces, then a
+    surname) and "Chukwunonso V. Tarrant" (a given name, a middle initial, a surname). The surname must be a name word and
     no English word; the letters must not be a label ("Schedule A."), a legal form after a name ("..., P.A.") or the
     end of a list of codes."""
     b = _bundle()
@@ -275,16 +336,21 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
         s, e = m.start(), m.end()
         letters = re.sub(r"[ \t]", "", m.group("ini"))
         if len(letters) == 2 and _LINE_START_RE.search(text, max(0, s - 12), s):
-            continue  # "B. Respondeat superior", "D. DETRIMENT": a lettered heading or list item, not an initial
+            continue  # "C. Remedies sought", "E. QUANTUM": a lettered heading or list item, not an initial
         if _ABBREV_BEFORE_RE.search(text, max(0, s - 12), s) or _ABBREV_AFTER_RE.match(text, e):
             continue  # "Fed. R. Civ. P.", "N.Y. Lab. Law": abbreviations of a citation (The Bluebook, table T6)
         wb = _WORD_BEFORE_RE.search(text, max(0, s - 30), s)
         if wb and (fold_word(wb.group(1)) in _LETTER_LABELS or wb.group(1).isdigit()):
             continue
         if len(letters) > 2 and lc.legal_form(letters, b) and (wb or re.search(r",[ \t]*$", text[max(0, s - 3):s])):
-            continue  # "Law, P.A. Sarasota": a legal form after a company
+            continue  # "Hollins Ward, P.C. Denver": a legal form after a company
         if letters in ("I.",) and wb:
             continue  # the pronoun or a Roman numeral after a word
+        sur = re.sub(r"['’]s$", "", m.group("sur"))
+        sur_low = fold_word(sur)
+        if sur_low in COURT_WORDS or (sur_low in _T10_ABBREVS and text[e:e + 1] == ".") \
+                or (letters in _DISTRICT_LETTERS and (sur_low in _T10_ABBREVS or sur_low in COURT_WORDS)):
+            continue  # "the D.C. Circuit's ruling", "E.D. Tex.": a court
         if not _surname_like(m.group("sur"), b, common_ok=True):
             continue
         if _company_after(text, e, b):
@@ -324,21 +390,30 @@ _LABEL_BEFORE_RE = re.compile(r"(?:^|\n|\||[ \t]{2})[ \t>*\-•]*(?:\d+(?:\.\d+)
 _ONE_WORD_LABELS = ("forename", "forenames", "first name", "first names", "given name", "given names",
                     "middle name", "middle names", "surname", "family name", "last name", "maiden name", "known as",
                     "preferred name", "children", "child", "child name", "son", "daughter")
-_VALUE_WORD_RE = re.compile(r"[A-Z][\w'’]*(?:-[A-Z][\w'’]*)*\.?|[a-z]{1,4}(?=[ \t]+[A-Z])")
-_VALUE_END_RE = re.compile(r"[ \t]{2}|[ \t]?(?:$|\n|\||\(|,|;|/)")
+_VALUE_WORD_RE = re.compile(r"[A-Z][\w'’]*(?:-[A-Z][\w'’]*)*\.?|(?:van|von|de|der|den|du|da|di|del|della|la|le|"
+                            r"dos|das|ten|ter|bin|ibn|al|af|zu)(?=[ \t]+[A-Z])")
+_VALUE_END_RE = re.compile(r"[ \t]{2}|[ \t]?(?:$|\n|\||\(|,|;|/|(?:and|&)[ \t]+(?=[A-Z]))")
 
-# Police and sheriff ranks before a name (Police Regulations 2003 ranks: Constable, Sergeant, Inspector, Chief
-# Inspector, Superintendent; the CID forms DC, DS, DI, DCI; US sheriff's and state police ranks: Deputy, Trooper,
+# Police and sheriff ranks before a name (Police Regulations 2003, reg. 4 ranks: Constable, Sergeant, Inspector, Chief
+# Inspector, Superintendent, Chief Superintendent, Commander, Chief Constable; the CID forms DC, DS, DI, DCI; US sheriff's and state police ranks: Deputy, Trooper,
 # Marshal, Investigator). "Sergeant", "Officer" and "Detective" are titles of the English rules already.
 _RANK_RE = re.compile(
     r"(?<![\w'’\-])(?:Deputy|Trooper|Inspector|Chief[ \t]+Inspector|Superintendent|Chief[ \t]+Superintendent|"
+    r"Constable|Chief[ \t]+Constable|Commander|Sheriff|Undersheriff|"
     r"Marshal|Deputy[ \t]+Marshal|Investigator|Special[ \t]+Agent|Police[ \t]+Constable|Detective[ \t]+Constable|"
-    r"Detective[ \t]+Sergeant|Detective[ \t]+Inspector|PC|DC|DS|DI|DCI|PCSO|Tpr\.?|Insp\.?|Supt\.?|Dep\.?)"
+    r"Detective[ \t]+Sergeant|Detective[ \t]+Inspector|(?:PC|DC|PCSO)[ \t]+\d{2,5}|PC|DC|DS|DI|DCI|PCSO|Tpr\.?|"
+    r"Insp\.?|Supt\.?|Dep\.?)"
     r"[ \t]+(?=[A-Z])")
 
 
+# The CID and uniformed short forms are also common abbreviations (personal computer, District of Columbia): after
+# them a full name (a given name and a surname) is needed, or a collar number ("PC 4127 Venn": the
+# number is part of the rank match, so the short-form check does not apply).
+_CID_SHORT = frozenset({"PC", "DC", "DS", "DI", "DCI", "PCSO"})
+
 # The rank words of the pattern above, lower case: never a given name before a surname ("Trooper <surname>").
 RANK_WORDS = frozenset({"deputy", "trooper", "inspector", "superintendent", "marshal", "investigator", "constable",
+                        "commander", "sheriff", "undersheriff",
                         "pc", "dc", "ds", "di", "dci", "pcso", "tpr", "insp", "supt", "dep"})
 
 
@@ -369,7 +444,8 @@ def _person_value(words: list[str], b, *, one_word_ok: bool, after_rank: bool = 
     for w in caps:
         low = fold_word(w)
         if lc.legal_form(w, b) or low in b.org_suffixes or low in b.org_generic or low in b.stopwords \
-                or low in b.titles or low in b.months_days or low in b.roles or low in LEGAL_DOC_NOUNS:
+                or low in b.titles or low in b.months_days or low in b.roles or low in COURT_WORDS \
+                or (low in LEGAL_DOC_NOUNS and low not in b.all_first_names):
             return False
     last = caps[-1]
     if len(caps) == 1:
@@ -391,9 +467,27 @@ def label_names(text: str) -> list[tuple[int, int]]:
         words = _value_words(text, m.end(), 4)
         if not words:
             continue
-        if _person_value([w for _s, _e, w in words], b, one_word_ok=label in _ONE_WORD_LABELS):
-            out.append((words[0][0], words[-1][1]))
+        if not _person_value([w for _s, _e, w in words], b, one_word_ok=label in _ONE_WORD_LABELS):
+            continue
+        out.append((words[0][0], words[-1][1]))
+        if label not in _LIST_LABELS:
+            continue
+        k = words[-1][1]
+        for _ in range(8):  # "Children ..... Ann, Bea and Cy": the other names of a list label, same line
+            j = _LIST_JOIN_RE.match(text, k)
+            if j is None:
+                break
+            more = _value_words(text, j.end(), 4)
+            if not more or not _person_value([w for _s, _e, w in more], b, one_word_ok=True):
+                break
+            out.append((more[0][0], more[-1][1]))
+            k = more[-1][1]
     return out
+
+
+# Labels whose value is often a list of people on one line ("Children: Ann, Bea and Cy").
+_LIST_LABELS = frozenset({"children", "child", "son", "daughter", "next of kin"})
+_LIST_JOIN_RE = re.compile(r"[ \t]*(?:,[ \t]*(?:and[ \t]+|&[ \t]*)?|[ \t]and[ \t]+|[ \t]*&[ \t]*)(?=[A-Z])")
 
 
 def rank_names(text: str) -> list[tuple[int, int, int]]:
@@ -416,6 +510,10 @@ def rank_names(text: str) -> list[tuple[int, int, int]]:
             words.pop()  # "Deputy Quillon Report": the name ends before an English word
         if not words or _company_after(text, words[-1][1], b):
             continue
+        if any(fold_word(re.sub(r"['’]s$", "", w)) in COURT_WORDS for _s, _e, w in words):
+            continue  # "the DC Circuit", "DC Comics": a court or a company, not a rank and a name
+        if m.group().strip() in _CID_SHORT and not (len(words) >= 2 and _given_like(words[0][2], b)):
+            continue  # "PC", "DC", "DS", "DI", "DCI" are also common abbreviations: a full name must follow
         if _person_value([w for _s, _e, w in words], b, one_word_ok=True, after_rank=True):
             out.append((m.start(), words[0][0], words[-1][1]))
     return out
@@ -426,39 +524,84 @@ def rank_names(text: str) -> list[tuple[int, int, int]]:
 # ---------------------------------------------------------------------------
 
 _GROUP = r"[A-Z]{2,4}"
-# Slot labels of file notes and attendance notes (SRA and Law Society guidance on attendance notes: who attended,
-# who was present, apologies, who prepared the note), of action lists and of document control lines. The value is
-# a list of initials (with an optional role in brackets).
+_END_GROUP = r"(?![A-Za-z0-9])"
+_SEP = r"[ \t]*(?::-?|[–—]|[ \t]-)[ \t]*"
+# Slot labels whose value can only be a person (SRA and Law Society guidance on attendance notes and file records:
+# who attended, who was present, apologies, who prepared, checked or approved the note; minutes conventions: "those
+# present", "in attendance", "absent"; matter records: fee earner, supervising partner, matter handler; LEDES 1998B
+# and 1998BI time entries: TIMEKEEPER_ID, TIMEKEEPER_NAME, timekeeper classification; document control: prepared,
+# reviewed, approved, checked, typed, dictated by).
+_PERSON_SLOTS = (
+    r"attending|attendees?|attendance|in[ \t]+attendance|(?:those|also|persons?|people)[ \t]+present|present|absent|"
+    r"apologies(?:[ \t]+(?:for[ \t]+absence|received))?|participants?|"
+    r"(?:prepared|drafted|reviewed|approved|checked|typed|dictated|written|signed[ \t]+off|completed|amended|"
+    r"updated|verified|witnessed|authori[sz]ed)[ \t]+by|(?:note|notes|minutes)[ \t]+(?:taken[ \t]+)?by|taken[ \t]+by|"
+    r"responsible(?:[ \t]+(?:atty|attorney|partner|solicitor|lawyer|fee[ \t\-]?earner))?|"
+    r"fee[ \t\-]?earners?(?:[ \t]+(?:initials|code|ref))?|"
+    r"supervis(?:ing|or|ed[ \t]+by)(?:[ \t]+(?:partner|solicitor|attorney|lawyer|fee[ \t\-]?earner))?|"
+    r"(?:billing|originating|relationship|client|matter|case|file)[ \t]+(?:partner|attorney|lawyer|handler|lead|owner)|"
+    r"handler|time[ \t]?keepers?(?:[ \t]+(?:id|name|initials|code))?|tkpr|author|initials|typist|minute[ \t]+taker|"
+    r"chair(?:ed[ \t]+by)?")
+# Slot labels whose value may also be a department, a body or a placeholder ("From: HMRC", "cc: HR", "Owner: TBC").
+_MIXED_SLOTS = (
+    r"from|by|distribution|circulation|copy[ \t]+to|copies[ \t]+to|cc|bcc|owner|assigned[ \t]+to|"
+    r"action(?:[ \t]+(?:by|owner))?|who|sent[ \t]+by|(?:hourly[ \t]+|billing[ \t]+|charge[ \t]+|charging[ \t]+)?rates?")
 _SLOT_RE = re.compile(
-    r"(?im)^[ \t>*\-•]*(?:attending|attendees?|in[ \t]+attendance|present|also[ \t]+present|apologies|"
-    r"participants?|prepared[ \t]+by|note[ \t]+(?:taken[ \t]+)?by|taken[ \t]+by|drafted[ \t]+by|"
-    r"responsible(?:[ \t]+(?:atty|attorney|partner|solicitor|lawyer|fee[ \t\-]?earner))?|fee[ \t\-]?earners?|"
-    r"from|by|author|initials|distribution|circulation|copy[ \t]+to|cc|owner|assigned[ \t]+to|"
-    r"action[ \t]+by|who|(?:hourly[ \t]+|billing[ \t]+|charge[ \t]+)?rates?)[ \t]*:[ \t]*")
-_SLOT_ITEM_RE = re.compile(r"[ \t]*(" + _GROUP + r")(?:[ \t]*\([^()\n]{0,60}\))?"
-                           r"(?:[ \t]+(?:\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{1,2}[ \t]+[A-Z][a-z]{2,8}\.?[ \t]+\d{4}))?"
-                           r"(?:[ \t]*[$£€][ \t]?\d[\d,]*(?:\.\d{1,2})?(?:[ \t]*(?:/|per)[ \t]*(?:h|hr|hour))?)?"
-                           r"[ \t]*(?:[,;&/]|and(?=[ \t])|$)")
-# Action lists: a heading "Action(s):", "Action points", "Next steps", "To do", then lines "- XX: task" or
-# "XX to <verb>". Read for the 15 lines under the heading.
-_ACTION_HEAD_RE = re.compile(r"(?im)^[ \t>*#]*(?:actions?(?:[ \t]+points)?|next[ \t]+steps|to[ \t\-]?do|"
-                             r"follow[ \t\-]?up|tasks?)[ \t]*:?[ \t]*$")
-_ACTION_ITEM_RE = re.compile(r"(?m)^[ \t]*(?:[-•*–]|\d{1,2}[.)]|\([a-z0-9]{1,3}\))?[ \t]*(" + _GROUP
-                             + r")(?:[ \t]*[/&,][ \t]*(" + _GROUP + r"))?[ \t]*(?::|[-–][ \t]|to[ \t]+[a-z])")
-_DATE = r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}"
-# Time ledger rows (LEDES / UTBMS time entries: date, timekeeper, task, hours, amount): a date, then the group in
-# its own cell, then the task; the row holds hours or an amount.
-_LEDGER_RE = re.compile(r"(?m)^[ \t|]*" + _DATE + r"[ \t|]+(" + _GROUP + r")[ \t|]+(?=[A-Za-z(])")
-_ROW_FIGURE_RE = re.compile(r"\d+(?:\.\d{1,2})?[ \t]*(?:h|hrs?|hours?)\b|[£$€][ \t]?\d|\d+\.\d{1,2}[ \t]*$")
-# A file note signed "XX 06.11.26" or "XX 14/11/2026 (1.7 h)", and hours given per person "(1.7 h, XX 1.7 h)".
+    r"(?im)^[ \t>*\-•]*(?:\d{1,2}[.)][ \t]*)?(?:(?P<person>" + _PERSON_SLOTS + r")|(?P<mixed>" + _MIXED_SLOTS
+    + r"))(?:" + _SEP + r"|(?<=by)[ \t]+(?=(?-i:" + _GROUP + r")" + _END_GROUP + r"))")
+# Dates of file notes and time entries: dd/mm/yyyy, dd.mm.yy, d Month yyyy, d-Mon-yyyy, ISO 8601 yyyy-mm-dd, and the
+# LEDES 1998B LINE_ITEM_DATE yyyymmdd.
+_DATE = (r"(?:\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{1,2}[ \t\-][A-Z][a-z]{2,8}\.?[ \t\-]\d{2,4}|\d{4}-\d{2}-\d{2}"
+         r"|(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))")
+_SLOT_ITEM_RE = re.compile(
+    r"[ \t]*(" + _GROUP + r")" + _END_GROUP + r"(?:[ \t]*\(([^()\n]{0,60})\))?"
+    r"(?:[ \t]+" + _DATE + r")?"
+    r"(?:[ \t]*(?:[$£€][ \t]?|(?:USD|GBP|EUR)[ \t]?)\d[\d,]*(?:\.\d{1,2})?(?:[ \t]*(?:/|per)[ \t]*(?:h|hr|hour))?)?"
+    r"(?P<end>[ \t]*(?:[,;&/]|and(?=[ \t]))|\t|[ ]{2,}|[ \t]*$|[ \t]+(?=(?:on|at|dated|re)[ \t]))")
+# The words of a role in brackets after initials: staff roles of a law firm (SRA and CILEx titles, US firm titles).
+_ROLE_IN_BRACKETS_RE = re.compile(
+    r"(?i)\b(?:partner|associate|solicitor|trainee|paralegal|secretary|assistant|counsel|barrister|attorney|clerk|"
+    r"fee[ \t\-]?earner|supervisor|consultant|legal[ \t]+executive|cilex|apprentice|note[ \t\-]?taker|notes?|"
+    r"minutes|chair|intern|lawyer|advocate|director|manager|caseworker|case[ \t]+handler|junior|senior|nqs?)\b")
+# Action lists: a heading ("Action points", "Action items", "Agreed actions", "Next steps", "To do"), then lines
+# "- XX: task", "1. XX to <verb>", "XX - task", "XX and YY to <verb>". Read for the 15 lines under the heading.
+_ACTION_HEAD_RE = re.compile(
+    r"(?im)^[ \t>*#]*(?:actions?(?:[ \t]+(?:points|items|list|log|arising|required|agreed|plan))?|agreed[ \t]+actions|"
+    r"outstanding[ \t]+actions|next[ \t]+steps|to[ \t\-]?do(?:[ \t]+list)?|follow[ \t\-]?ups?|tasks?)[ \t]*:?[ \t]*$")
+_ACTION_ITEM_RE = re.compile(
+    r"(?m)^[ \t]*(?:[-•*–]|\d{1,2}[.)]|\([a-z0-9]{1,3}\))?[ \t]*(" + _GROUP + r")" + _END_GROUP
+    + r"(?:[ \t]*(?:[/&,]|and)[ \t]*(" + _GROUP + r")" + _END_GROUP + r")?[ \t]*(?::|[-–][ \t]|to[ \t]+[a-z])")
+# Time ledger rows (LEDES 1998B / UTBMS time entries: date, timekeeper, task, hours, amount): a date, then the group
+# in its own cell, then the task, and the row holds hours or an amount. Only under a header row that names the date
+# and the timekeeper column ("Date | Fee earner | ...", "Date  Tkpr  Hours"), or under a time ledger heading ("Time
+# entries", "Work in progress", "Professional services"): a bank statement ("Date  Type ...") has neither.
+_LEDGER_RE = re.compile(r"(?m)^[ \t|]*" + _DATE + r"[ \t|]+(" + _GROUP + r")" + _END_GROUP + r"[ \t|]+(?=[A-Za-z0-9(])")
+_ROW_FIGURE_RE = re.compile(r"\d+(?:\.\d{1,2})?[ \t]*(?:h|hrs?|hours?)\b|[£$€][ \t]?\d|\d+\.\d{1,2}(?:[ \t|]|$)")
+_LEDGER_HEAD_RE = re.compile(
+    r"(?im)^(?:(?=[^\n]*\bdate\b)(?=[^\n]*\b(?:fee[ \t\-]?earner|time[ \t]?keeper|tkpr|tk|initials|by|who|staff|"
+    r"lawyer|attorney|fe)\b)[^\n]*|[ \t#*]*(?:time[ \t]+(?:entries|records?|ledger|sheets?|recorded|narratives?)|"
+    r"time[ \t]?sheets?|work[ \t]+in[ \t]+progress|wip(?:[ \t]+(?:report|ledger|statement))?|"
+    r"(?:billing|fee)[ \t]+(?:entries|narratives?|details)|professional[ \t]+(?:services|fees|charges))[ \t]*:?[ \t]*)$")
+# A file note signed "XX dd/mm/yy" on its last line, or with the hours after it "XX dd/mm/yyyy (2.3 h)".
 _SIGNED_RE = re.compile(r"(?m)^[ \t]*(" + _GROUP + r")[ \t]+" + _DATE + r"(?=[ \t]*(?:$|\())")
+_HOURS_IN_RE = re.compile(r"\([^()\n]{0,40}\d[ \t]*(?:h|hrs?|hours?)\b")
+# Hours per person "XX 1.5 h": inside brackets, or on a "Time:" / "Time spent:" / "Hours:" line of a file note.
+_BRACKETS_RE = re.compile(r"\(([^()\n]{1,160})\)")
+_TIME_LINE_RE = re.compile(r"(?im)^[ \t]*(?:time(?:[ \t]+(?:spent|recorded|engaged|taken))?|hours|units)[ \t]*:"
+                           r"[^\n]{0,160}")
 _HOURS_GROUP_RE = re.compile(r"(?<![\w&/.\-])(" + _GROUP + r")[ \t]+\d{1,2}(?:\.\d{1,2})?[ \t]*(?:h|hrs?|hours?)\b")
-# The reference line of a business letter: author's initials / typist's initials, alone on a line (Gregg
-# Reference Manual, letter parts; UK practice "ABC/def").
-_LETTER_REF_RE = re.compile(r"(?m)^[ \t]*(" + _GROUP + r")[ \t]*/[ \t]*([a-z]{2,4}|" + _GROUP + r")[ \t]*$")
-# Initials as the display name of an e-mail header: "From: jl <jl.quarrie@...>": the letters start the local part.
+# The reference line of a business letter: author's initials / typist's initials (Gregg Reference Manual, letter
+# parts; UK practice "ABC/def"), alone on a line or after "Our ref:" / "Your ref:" / "Ref:". A third part ("/0412")
+# makes it a file reference: then the reference stays whole (a reference is masked whole or not at all) and the
+# initials only count for their other uses in the text.
+_LETTER_REF_RE = re.compile(
+    r"(?im)^[ \t]*(?:(?:our|your|my)[ \t]+)?(?:ref(?:erence)?\.?(?:[ \t]+no\.?)?[ \t]*:[ \t]*)?"
+    r"(?-i:(" + _GROUP + r")[ \t]*/[ \t]*([a-z]{2,4}|" + _GROUP + r"))(?P<third>/[\w\-]{1,20}(?:/[\w\-]{1,20})?)?"
+    r"[ \t]*$")
+# Initials as the display name of an e-mail header: "From: qd <qd.surname@...>": the letters start the local part.
+# Both parts are bounded (RFC 5321: a local part has at most 64 octets), so a long line costs linear time.
 _HEADER_INI_RE = re.compile(r"(?im)^[ \t>]*(?:from|to|cc|reply-to)[ \t]*:[ \t]*[\"']?([a-z]{1,3}|[A-Z]{1,3})[\"']?"
-                            r"[ \t]*<([a-z0-9]+)[._\-]?[^\s<>@]*@")
+                            r"[ \t]*<([a-z0-9]{1,64})[._\-]?[^\s<>@]{0,64}@")
 # A sign-off of one to three capitals alone on a line, at the end of a message: the next non-empty line opens a
 # quoted message ("-----Original Message-----", "From:", "On ... wrote:", "Sent from") or the text ends.
 _SIGNOFF_RE = re.compile(r"(?m)^[ \t]*([A-Z](?:[.\-]?[A-Z]){0,2}\.?)[ \t]*$")
@@ -474,86 +617,180 @@ _PERSON_VERB_AFTER_RE = re.compile(
 _DETERMINER_BEFORE_RE = re.compile(r"(?i)(?:^|[^\w])(?:the|a|an|our|your|their|his|her|its|this|that|of|per|"
                                    r"via|from|under|in|at|by|for|with|to|re)[ \t]+$")
 
-
-def _sure_groups(text: str) -> dict[str, list[tuple[int, int]]]:
-    """Initials groups found in a slot of this text, with their spans."""
-    found: dict[str, list[tuple[int, int]]] = {}
-
-    def add(g: str, s: int) -> None:
-        found.setdefault(g, []).append((s, s + len(g)))
-
-    for m in _SLOT_RE.finditer(text):
-        k = m.end()
-        le = text.find("\n", k)
-        le = len(text) if le < 0 else le
-        while k < le:
-            it = _SLOT_ITEM_RE.match(text, k, le)
-            if it is None or it.end() == k:
-                break
-            add(it.group(1), it.start(1))
-            k = it.end()
-    for h in _ACTION_HEAD_RE.finditer(text):
-        end = h.end()
-        for _ in range(15):
-            nl = text.find("\n", end + 1)
-            line_end = len(text) if nl < 0 else nl
-            m = _ACTION_ITEM_RE.match(text, end + 1 if end < len(text) and text[end] == "\n" else end, line_end)
-            if m is not None:
-                add(m.group(1), m.start(1))
-                if m.group(2):
-                    add(m.group(2), m.start(2))
-            if nl < 0:
-                break
-            end = nl
-    for m in _LEDGER_RE.finditer(text):
-        le = text.find("\n", m.end())
-        le = len(text) if le < 0 else le
-        if _ROW_FIGURE_RE.search(text, m.end(), le):
-            add(m.group(1), m.start(1))
-    for rx in (_SIGNED_RE, _HOURS_GROUP_RE):
-        for m in rx.finditer(text):
-            add(m.group(1), m.start(1))
-    for m in _LETTER_REF_RE.finditer(text):
-        add(m.group(1), m.start(1))
-        found.setdefault(m.group(2), []).append((m.start(2), m.end(2)))
-    return found
-
-
-# Groups that name a place or a body, never a person in prose: country and region codes (ISO 3166 alpha-2 and the
-# usual English forms) and the US state codes (USPS). They count only in a slot, never in the rest of the text.
+# Groups that are never staff initials, whatever the slot (unless a role in brackets follows them or they are the
+# initials of a person named in the same file):
+# - ISO 4217 currency codes (active list);
+# - time zone abbreviations (IANA tz database abbreviations in English use);
+# - UK bank statement payment type codes (the transaction type keys printed on UK current account statements);
+# - placeholders and memo words (TBC, TBD, NB, PS, FYI, N/A);
+# - hearing and appointment names of the Civil Procedure Rules and the Family Procedure Rules (CMC, CCMC, PTR, FDR,
+#   FDA, FHDRA, DRA, IRH) and of US practice (TRO, MSJ);
+# - compliance, tax and transaction terms of UK and US practice (AML, KYC, SDLT, VAT, NDA, SPA, TUPE ...);
+# - UK and US public bodies that send letters to firms (HMRC, CPS, DWP, HMCTS, SRA, IRS, SEC, EEOC ...);
+# - the country names written in capitals (UK, US, USA, EU, UAE).
+_NOT_STAFF = frozenset("""
+    aed afn all amd ang aoa ars aud awg azn bam bbd bdt bgn bhd bif bmd bnd bob brl bsd btn bwp byn bzd cad cdf chf
+    clp cny cop crc cup cve czk djf dkk dop dzd egp ern etb eur fjd fkp gbp gel ghs gip gmd gnf gtq gyd hkd hnl htg huf
+    idr ils inr iqd irr isk jmd jod jpy kes kgs khr kmf kpw krw kwd kyd kzt lak lbp lkr lrd lsl lyd mad mdl mga mkd mmk
+    mnt mop mru mur mvr mwk mxn myr mzn nad ngn nio nok npr nzd omr pab pen pgk php pkr pln pyg qar ron rsd rub rwf sar
+    sbd scr sdg sek sgd shp sle sll sos srd ssp stn svc syp szl thb tjs tmt tnd top try ttd twd tzs uah ugx usd uyu uzs
+    ves vnd vuv wst xaf xcd xof xpf yer zar zmw zwl
+    gmt bst utc est edt cst cdt mst mdt pst pdt akst akdt hst cet cest eet eest wet west ist aest aedt
+    dd so tt bp cr dr atm pos bgc chq fpi fpo deb tfr vis dpc bac cpt otr sbt itl dep csh mae ddr
+    tbc tbd tba all na nb ps fyi asap ok br kr ty thx re fw fwd cc bcc eta eod eow none nil
+    cmc ccmc ptr fdr fda fhdra dra irh fcmh ph fh pth tro msj mtd
+    aml kyc cdd edd pep sdlt lbtt ltt cgt iht vat paye nic nics nda spa apa sha tupe gdpr dpia dsar sar lpa poa utr
+    nino ssp smp ein ssn itin dob tr
+    hmrc cps dwp hmcts sra ico cma fca pra hse dvla dvsa ons nhs hmlr cica fos laa ehrc acas irs sec doj fbi dol eeoc
+    nlrb ftc uscis dhs dmv epa osha cfpb fdic finra
+    uk us usa eu un uae
+""".split())
+# Groups that may stand in a slot but never spread to the rest of the text: the country codes above and the US
+# state codes (USPS).
 _NEVER_SPREAD = frozenset("us uk usa eu un uae gb nz ni ie".split()) | lc._US_STATE_CODES
 
 
+def _not_staff(g: str) -> bool:
+    return g.lower() in _NOT_STAFF
+
+
+def _slot_items(text: str, k: int, le: int, found: list) -> None:
+    """The initials items of one slot line from ``k`` to ``le``: (group, start, role in brackets)."""
+    while k < le:
+        it = _SLOT_ITEM_RE.match(text, k, le)
+        if it is None or it.end() == k:
+            return
+        found.append((it.group(1), it.start(1), it.group(2) or ""))
+        end = it.group("end")
+        k = it.end()
+        if "\t" in end or "  " in end or not end.strip():
+            return  # a column gap, the line end or "on <date>" closes the list of the slot
+
+
+def _line_end(text: str, k: int) -> int:
+    le = text.find("\n", k)
+    return len(text) if le < 0 else le
+
+
+def _staff_groups(text: str) -> list[tuple[str, int, str, bool]]:
+    """(group, start, source, strong) of every initials group found in a staff place of this text. ``source`` is
+    "person" (a slot that only holds people), "mixed" (a slot that may hold a body), "ledger", "action", "signed",
+    "hours" or "ref"; ``strong`` is True for a role in brackets ("XX (partner)") or a ledger timekeeper column."""
+    out: list[tuple[str, int, str, bool]] = []
+    for m in _SLOT_RE.finditer(text):
+        src = "person" if m.group("person") else "mixed"
+        k = m.end()
+        le = _line_end(text, k)
+        items: list = []
+        if text[k:le].strip():
+            _slot_items(text, k, le, items)
+        else:  # "Those present:" with one item per line under it: read up to 10 lines, up to a blank line
+            pos = le + 1
+            for _ in range(10):
+                if pos >= len(text):
+                    break
+                le2 = _line_end(text, pos)
+                line = text[pos:le2]
+                if not line.strip():
+                    break
+                lead = re.match(r"[ \t>*\-•]*(?:\d{1,2}[.)][ \t]*)?", line).end()
+                before = len(items)
+                _slot_items(text, pos + lead, le2, items)
+                if len(items) == before:
+                    break
+                pos = le2 + 1
+        for g, s, role in items:
+            out.append((g, s, src, bool(role and _ROLE_IN_BRACKETS_RE.search(role))))
+    for h in _ACTION_HEAD_RE.finditer(text):
+        end = h.end()
+        for _ in range(15):
+            if end >= len(text):
+                break
+            start = end + 1 if text[end] == "\n" else end
+            line_end = _line_end(text, start)
+            m = _ACTION_ITEM_RE.match(text, start, line_end)
+            if m is not None:
+                out.append((m.group(1), m.start(1), "action", False))
+                if m.group(2):
+                    out.append((m.group(2), m.start(2), "action", False))
+            end = line_end
+    heads = [m.start() for m in _LEDGER_HEAD_RE.finditer(text)]
+    if heads:
+        for m in _LEDGER_RE.finditer(text):
+            i = bisect.bisect_right(heads, m.start()) - 1
+            if i < 0 or text.count("\n", heads[i], m.start()) > 60:
+                continue
+            le = _line_end(text, m.end())
+            if _ROW_FIGURE_RE.search(text, m.end(), le):
+                out.append((m.group(1), m.start(1), "ledger", True))
+    last_start = text.rstrip().rfind("\n") + 1  # the last non-empty line
+    for m in _SIGNED_RE.finditer(text):
+        k = m.end()
+        while k < len(text) and text[k] in " \t":
+            k += 1
+        if m.start() >= last_start or _HOURS_IN_RE.match(text, k):
+            out.append((m.group(1), m.start(1), "signed", False))
+    for rx in (_BRACKETS_RE, _TIME_LINE_RE):
+        for zone in rx.finditer(text):
+            for m in _HOURS_GROUP_RE.finditer(text, zone.start(), zone.end()):
+                out.append((m.group(1), m.start(1), "hours", False))
+    for m in _LETTER_REF_RE.finditer(text):
+        third = bool(m.group("third"))
+        out.append((m.group(1), m.start(1), "ref_spread" if third else "ref", False))
+        if not third:
+            out.append((m.group(2), m.start(2), "ref", False))
+    return out
+
+
 def staff_initials(text: str, abbrev: Callable[[str], bool],
-                   no_spread: Callable[[str], bool] = lambda g: False) -> list[tuple[int, int, str, bool]]:
-    """Spans of staff initials: every group found in a slot, then its other uses in the text. A group that is also a
-    common abbreviation (``abbrev``: "HR", "ET", "PM") counts outside a slot only where it reads as a person: before
-    a verb ("HR said"), or joined to another staff group ("HR and ET"), never after a determiner ("the ET").
-    Also the initials display name of an e-mail header and a one-to-three letter sign-off before a quoted
-    message. Each span comes with True when it stands in a slot (False: another use of a slot group).
-    ``no_spread(g)``: a group that stays in its slots (the initials of two different known people)."""
+                   no_spread: Callable[[str], bool] = lambda g: False,
+                   known: Callable[[str], bool] = lambda g: False) -> list[tuple[int, int, str, bool]]:
+    """Spans of staff initials: every group found in a staff place (a slot, an action list, a ledger column, a
+    signed line, hours per person, a letter reference line), then its other uses in the text.
+
+    Which groups count: a group of :data:`_NOT_STAFF` (a currency, a time zone, a bank payment code, a placeholder,
+    a hearing name, a compliance term, a public body) counts only with a role in brackets or when it is the initials
+    of a person of the file (``known``). A common abbreviation (``abbrev``: "HR", "IT", "PM") counts in a slot that
+    only holds people ("Attending:", "Prepared by:"), in a ledger timekeeper column, with a role in brackets, or as
+    the initials of a known person; never in a slot that may hold a body ("From:", "cc:", "Owner:"), an action list,
+    a signed line or an hours note.
+
+    Spread: a counted group then counts in the rest of the text, where a common abbreviation counts only as a person
+    (before a verb, or joined to another staff group), never after a determiner. ``no_spread(g)``: the initials of
+    two different known people stay in their slots. Also the initials display name of an e-mail header and a one to
+    three letter sign-off before a quoted message. Each span comes with True when it stands in a staff place."""
     out: dict[tuple[int, int], tuple[str, bool]] = {}
-    sure = _sure_groups(text)
-    for g, spans in sure.items():
-        for s, e in spans:
-            out[(s, e)] = (g, True)
-    caps = [g for g in sure if g.isupper() and g.lower() not in _NEVER_SPREAD and not no_spread(g)]
+    counted: set[str] = set()
+    spread_only: set[str] = set()
+    for g, s, src, strong in _staff_groups(text):
+        if not (known(g) or strong):
+            if _not_staff(g):
+                continue
+            if abbrev(g) and src not in ("person", "ledger"):
+                continue
+        counted.add(g)
+        if src == "ref_spread":
+            spread_only.add(g)
+            continue
+        out[(s, s + len(g))] = (g, True)
+    caps = [g for g in counted if g.isupper() and g.lower() not in _NEVER_SPREAD and not no_spread(g)
+            and (known(g) or not _not_staff(g))]
     if caps:
         alt = "|".join(sorted(caps, key=len, reverse=True))
         rx = re.compile(r"(?<![\w&/.\-])(" + alt + r")(?![\w&\-]|\.\w)")
         joined = re.compile(r"[ \t]*(?:,|and|&|/)[ \t]*(?:" + alt + r")(?![\w])")
+        prev_join_rx = re.compile(r"(?:" + alt + r")[ \t]*(?:,|and|&|/)[ \t]*$")
         for m in rx.finditer(text):
             s, e, g = m.start(), m.end(), m.group(1)
             if (s, e) in out:
                 continue
             ls = text.rfind("\n", 0, s) + 1
-            le = text.find("\n", e)
-            le = len(text) if le < 0 else le
+            le = _line_end(text, e)
             line = text[ls:le]
             if not any(c.islower() for c in line):
                 continue  # a heading in capitals
             before = text[max(ls, s - 30):s]
-            prev_join = re.search(r"(?:" + alt + r")[ \t]*(?:,|and|&|/)[ \t]*$", before)
+            prev_join = prev_join_rx.search(before)
             person = bool(_PERSON_VERB_AFTER_RE.match(text, e) or joined.match(text, e) or prev_join)
             if _DETERMINER_BEFORE_RE.search(before):
                 continue
@@ -562,21 +799,27 @@ def staff_initials(text: str, abbrev: Callable[[str], bool],
             if not abbrev(g):
                 pw = re.search(r"([A-Za-z]+)[^\w]*$", before)
                 nw = re.match(r"[^\w\n]*([A-Za-z]+)", text[e:le])
-                if (pw and pw.group(1).isupper() and len(pw.group(1)) > 1 and pw.group(1) not in sure) or \
-                        (nw and nw.group(1).isupper() and len(nw.group(1)) > 1 and nw.group(1) not in sure):
+                if (pw and pw.group(1).isupper() and len(pw.group(1)) > 1 and pw.group(1) not in counted) or \
+                        (nw and nw.group(1).isupper() and len(nw.group(1)) > 1 and nw.group(1) not in counted):
                     continue  # a run of capitals: a code or a heading
+            if g in spread_only and _LETTER_REF_RE.match(text, ls) and ls <= s < le:
+                continue  # the reference itself stays whole
             out[(s, e)] = (g, False)
     for m in _HEADER_INI_RE.finditer(text):
         ini, local = m.group(1), m.group(2)
-        if local.lower().startswith(ini.lower()):
+        if local.lower().startswith(ini.lower()) and not (_not_staff(ini) and not known(ini)):
             out[(m.start(1), m.end(1))] = (ini, True)
     for m in _SIGNOFF_RE.finditer(text):
         s, e = m.start(1), m.end(1)
+        g = m.group(1)
+        letters = re.sub(r"[.\-]", "", g)
+        if len(letters) > 1 and not known(letters) and (_not_staff(letters) or abbrev(letters)):
+            continue  # "OK", "BR", "NB", "PS", "FYI" before a quoted message: a word, not a person
         prev_nl = text.rfind("\n", 0, max(0, m.start() - 1))
         prev_line = text[prev_nl + 1:max(0, m.start() - 1)]
         if not prev_line.strip() or not _NEXT_MESSAGE_RE.match(text, m.end()):
             continue
-        out[(s, e)] = (m.group(1), True)
+        out[(s, e)] = (g, True)
     return [(s, e, g, slot) for (s, e), (g, slot) in sorted(out.items())]
 
 
@@ -586,7 +829,7 @@ def staff_initials(text: str, abbrev: Callable[[str], bool],
 
 def given_alone_mentions(text: str, givens: dict[str, object],
                          zones: list[tuple[int, int]] = ()) -> list[tuple[int, int, object]]:
-    """The given name of a known person ("Aga" of "Aga Quillane") used alone in the same text: capitalised anywhere,
+    """The given name of a known person ("Zbyszek" of "Zbyszek Tarrant") used alone in the same text: capitalised anywhere,
     in lower case only inside an informal part (``zones``, sorted). Only a given name that is no English word and no
     first name the lexicon knows (those have their own rules), 3+ letters, not followed by another capitalised word
     (another person or a company)."""
@@ -602,7 +845,7 @@ def given_alone_mentions(text: str, givens: dict[str, object],
         g = by_low[word.lower()]
         if word != g:
             if word != word.lower():
-                continue  # "AGA" in capitals or a mixed form: not read here
+                continue  # a name in capitals or a mixed form: not read here
             k = bisect.bisect_right(starts, m.start()) - 1
             if k < 0 or not (zones[k][0] <= m.start() and m.end() <= zones[k][1]):
                 continue
@@ -613,14 +856,14 @@ def given_alone_mentions(text: str, givens: dict[str, object],
     return out
 
 
-# Verbs of speaking to or about someone that a name follows in a chat ("told Sunny", "please tell grace", "ask
+# Verbs of speaking to or about someone that a name follows in a chat ("told Rusty", "please tell hazel", "ask
 # drew"): the object position of a person (frequent English verbs of communication).
 ADDRESS_VERB_BEFORE_RE = re.compile(
     r"(?i)(?:^|[^\w])(?:tell|told|ask|asked|call|called|ring|rang|phone|phoned|text|texted|email|emailed|e-mail|"
     r"thank|thanks|remind|reminded|ping|pinged|message|messaged|meet|met|cc|cc'd|copy|copied)[ \t]+$")
 def addressed_first_names(text: str, persons: list) -> list[tuple[int, int, object]]:
     """The first name of a known person (``en_people.Person``) written in lower case right after a verb of address
-    ("please tell grace", "ask tamsin"): English writes a common word there only as a name, so this holds outside a
+    ("please tell hazel", "ask hazel"): English writes a common word there only as a name, so this holds outside a
     chat too. Function words and months are never read here."""
     b = _bundle()
     owners: dict[str, list] = {}
@@ -660,11 +903,11 @@ def casual_extra_names(text: str, zones_of: Callable[[str], list[tuple[int, int]
                        first_names: frozenset, is_english: Callable[[str], bool]) -> list[tuple[int, int]]:
     """Names in the informal parts of a text (``zones_of``: the chat paragraphs of ``en_people``):
 
-    - a capitalised first name of the lexicon that is also an English word ("Sunny", "Grace") inside a sentence,
-      after a verb of address ("told Sunny") or before a verb of which it is the subject (", Sunny is"); a word
+    - a capitalised first name of the lexicon that is also an English word ("Rusty", "Hazel") inside a sentence,
+      after a verb of address ("told Rusty") or before a verb of which it is the subject (", Rusty is"); a word
       that starts a sentence or is followed by another capitalised word is left as it is;
-    - a lower-case first name followed by a lower-case word that is no English word ("hi - quillon here. bill
-      vantreske from accounts"), with a cue after the pair (a comma, "from", "at", a verb).
+    - a lower-case first name followed by a lower-case word that is no English word ("hi all - dave
+      kettlewick from the depot"), with a cue after the pair (a comma, "from", "at", a verb).
     """
     zones = zones_of(text)
     if not zones:
@@ -706,7 +949,7 @@ def casual_extra_names(text: str, zones_of: Callable[[str], list[tuple[int, int]
 
 _SUBJECT_LINE_RE = re.compile(r"(?im)^[ \t>]*(?:subject|re)[ \t]*:[ \t]*(?:(?:re|fwd?|fw)[ \t]*:[ \t]*)*")
 _SLASH_PAIR_RE = re.compile(
-    r"([A-Z][\w'’]*(?:-[A-Z][\w'’]*)*)[ \t]+/[ \t]+([A-Z][\w'’]*(?:-[A-Z][\w'’]*)*)(?![\w'’\-])")
+    r"(?<![\w'’\-/])([A-Z][\w'’]*(?:-[A-Z][\w'’]*)*)[ \t]*/[ \t]*([A-Z][\w'’]*(?:-[A-Z][\w'’]*)*)(?![\w'’\-/])")
 
 
 def slash_pair_names(text: str, is_person: Callable[[int, int], bool]) -> list[tuple[int, int]]:

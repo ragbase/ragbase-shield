@@ -3834,17 +3834,17 @@ def _split_person(value: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[s
     return tuple(firsts), tuple(nicks), tuple(surname)
 
 
-# v0.4.5 r2 (English names): the particles and inner words of Irish and Scottish Gaelic surnames ("Mac an tSaoir",
-# "Mac Giolla Phádraig", "Bean Uí Bhriain"). They belong to the surname, never to the given names.
+# v0.4.5 r2 (English names): the particles and inner words of Irish and Scottish Gaelic surnames ("Mac an tSealgair",
+# "Mac Giolla Chríost", "Bean Uí Chathasaigh"). They belong to the surname, never to the given names.
 _GAELIC_PARTS = frozenset({"mac", "mag", "mc", "nic", "mhic", "ua", "bean", "giolla", "ghiolla", "gille", "ghille",
                            "an", "na", "ó", "ní", "uí"})
 _GAELIC_MUTATED_RE = re.compile(r"(?:bh|[tnhmgbd])-?[A-ZÁÉÍÓÚ]")
 
 
 def _gaelic_surname_start(firsts, surname):
-    """Move the Gaelic particles that end the given names to the surname ("Ruaraidh Mac an | tSaoir" ->
-    "Ruaraidh | Mac an tSaoir"). Only for a shape French never writes: a surname word with a Gaelic initial mutation
-    ("tSaoir", "hAodha"), an accented particle (Ó, Ní, Uí) or an inner word (Giolla, Gille, "an" after Mac)."""
+    """Move the Gaelic particles that end the given names to the surname ("Torcuil Mac an | tSealgair" ->
+    "Torcuil | Mac an tSealgair"). Only for a shape French never writes: a surname word with a Gaelic initial mutation
+    ("tSealgair", "hEadhra"), an accented particle (Ó, Ní, Uí) or an inner word (Giolla, Gille, "an" after Mac)."""
     if not firsts or not surname:
         return firsts, surname
     k = len(firsts)
