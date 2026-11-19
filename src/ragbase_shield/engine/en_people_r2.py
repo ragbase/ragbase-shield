@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from functools import lru_cache
 from typing import Callable, Iterable, Optional
 
 from . import locale as lc
@@ -310,20 +311,21 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
 # kin", "Emergency contact", "Known as", "Maiden name"). The value follows a colon, dot leaders, underscores or a
 # column gap, on the same line.
 _FORM_LABEL_RE = re.compile(
-    r"(?im)(?:^|\||[ \t]{2,})[ \t>*\-•]*(?:\d+(?:\.\d+)*[ \t]+)?"
-    r"(?P<label>print(?:ed)?[ \t]+name|name[ \t]*\((?:print(?:ed)?|block[ \t]+capitals)\)|"
+    r"(?<![\w\-])(?P<label>(?i:print(?:ed)?[ \t]+name|name[ \t]*\((?:print(?:ed)?|block[ \t]+capitals)\)|"
     r"name[ \t]+in[ \t]+(?:full|block[ \t]+capitals)|full[ \t]+(?:legal[ \t]+)?name|legal[ \t]+name|"
     r"forenames?|first[ \t]+names?|given[ \t]+names?|middle[ \t]+names?|surname|family[ \t]+name|last[ \t]+name|"
     r"maiden[ \t]+name|known[ \t]+as|preferred[ \t]+name|spouse(?:[ \t]+name)?|husband|wife|civil[ \t]+partner|"
     r"children|child(?:[ \t]+name)?|son|daughter|next[ \t]+of[ \t]+kin|emergency[ \t]+contact|"
     r"name[ \t]+of[ \t]+(?:spouse|partner|child|children|witness|signatory|officer|notary|deputy)|"
-    r"signatory|notary(?:[ \t]+public)?[ \t]+name)"
+    r"signatory|notary(?:[ \t]+public)?[ \t]+name))"
     r"[ \t]*(?:[:.](?:[ \t.]*)|_{3,}[ \t]*|[ \t]{2,}|\.{3,}[ \t]*)(?=[A-Z])")
+# What may stand before a label: the line start (with a bullet or a form number), a "|" cell start or a column gap.
+_LABEL_BEFORE_RE = re.compile(r"(?:^|\n|\||[ \t]{2})[ \t>*\-•]*(?:\d+(?:\.\d+)*[ \t]+)?$")
 _ONE_WORD_LABELS = ("forename", "forenames", "first name", "first names", "given name", "given names",
                     "middle name", "middle names", "surname", "family name", "last name", "maiden name", "known as",
                     "preferred name", "children", "child", "child name", "son", "daughter")
 _VALUE_WORD_RE = re.compile(r"[A-Z][\w'’]*(?:-[A-Z][\w'’]*)*\.?|[a-z]{1,4}(?=[ \t]+[A-Z])")
-_VALUE_END_RE = re.compile(r"[ \t]*(?:$|\n|\||\(|,|;|[ \t]{2,}|/)")
+_VALUE_END_RE = re.compile(r"[ \t]{2}|[ \t]?(?:$|\n|\||\(|,|;|/)")
 
 # Police and sheriff ranks before a name (Police Regulations 2003 ranks: Constable, Sergeant, Inspector, Chief
 # Inspector, Superintendent; the CID forms DC, DS, DI, DCI; US sheriff's and state police ranks: Deputy, Trooper,
@@ -383,6 +385,8 @@ def label_names(text: str) -> list[tuple[int, int]]:
     b = _bundle()
     out: list[tuple[int, int]] = []
     for m in _FORM_LABEL_RE.finditer(text):
+        if not _LABEL_BEFORE_RE.search(text, max(0, m.start() - 24), m.start()):
+            continue
         label = " ".join(m.group("label").lower().split())
         words = _value_words(text, m.end(), 4)
         if not words:
@@ -643,6 +647,13 @@ _SUBJECT_VERB_AFTER_RE = re.compile(
 _SURNAME_CUE_AFTER_RE = re.compile(
     r"[ \t]*(?:,|[-–]|$|\n)|[ \t]+(?:from|at|of|here|said|says|called|rang|emailed|texted|told|asked|wants|is|was|"
     r"has|had|will)\b")
+
+
+@lru_cache(maxsize=1)
+def chat_first_names() -> frozenset:
+    """First names of the lexicon that can be read in a chat: no function word, month, title or greeting."""
+    b = _bundle()
+    return frozenset(b.all_first_names - b.stopwords - b.months_days - b.titles - b.greetings)
 
 
 def casual_extra_names(text: str, zones_of: Callable[[str], list[tuple[int, int]]],

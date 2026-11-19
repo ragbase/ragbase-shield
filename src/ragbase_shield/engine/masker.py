@@ -1877,13 +1877,20 @@ class Masker:
         Never over protected text or a code. A company found from the surname of such a person over "of"
         ("<Given> N. <Surname> of <Firm> LLP") starts after "of": the person and the firm are two names."""
         out: list[_Cand] = list(rule_cands)
+        orgs = sorted((c for c in rule_cands if c.kind == "ORG" and c.source == "rule"), key=lambda c: c.start)
+        org_starts = [c.start for c in orgs]
+        persons_at: dict[int, list[_Cand]] = {}
+        for c in rule_cands:
+            if c.kind == "PERSON":
+                persons_at.setdefault(c.start, []).append(c)
         for rule, spans in (("gaelic", enr2.gaelic_names(text)), ("dotted_initials", enr2.dotted_initial_names(text)),
                             ("label_person", enr2.label_names(text))):
             for s, e in enr2.merge_spans(spans):
                 if protected.overlaps(s, e) or code_like.overlaps(s, e):
                     continue
-                for c in out:
-                    if c.kind == "ORG" and c.source == "rule" and s < c.start < e < c.end:
+                # companies that start inside the name and run past its end ("<Name> of <Firm> LLP")
+                for c in orgs[bisect.bisect_right(org_starts, s):bisect.bisect_left(org_starts, e)]:
+                    if c.end > e:
                         m = re.match(r"[ \t]+of[ \t]+(?=[A-Z])", text[e:c.end])
                         if m:
                             c.start = e + m.end()
@@ -1891,8 +1898,8 @@ class Masker:
         for r0, s, e in enr2.rank_names(text):  # "Trooper <name>": the rank is no part of the name
             if protected.overlaps(s, e) or code_like.overlaps(s, e):
                 continue
-            for c in out:
-                if c.kind == "PERSON" and c.start == r0 and c.end >= e:
+            for c in persons_at.get(r0, ()):
+                if c.end >= e:
                     c.start = s
             out.append(_Cand(s, e, "PERSON", "rule", 5, rule="rank_person"))
         return out
@@ -1941,8 +1948,7 @@ class Masker:
         for s, e, p in enr2.addressed_first_names(text, persons):
             out.append(cand(s, e, p, "casual_en"))
         if self._chat_hint is not False:
-            firsts = b.all_first_names - b.stopwords - b.months_days - b.titles - b.greetings
-            for s, e in enr2.casual_extra_names(text, enp._casual_zones, firsts,
+            for s, e in enr2.casual_extra_names(text, enp._casual_zones, enr2.chat_first_names(),
                                                 lambda w: enr2._english_word(w, b)):
                 out.append(cand(s, e, None, "casual_en"))
         if surnames:
