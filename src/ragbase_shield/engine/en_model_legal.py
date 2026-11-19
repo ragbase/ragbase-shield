@@ -27,7 +27,10 @@ French output stays byte for byte the same.
    Procedure", "Ohio Rule of Civil Procedure 26"). A model find that overlaps one is dropped.
 3. ``court_words_only``: a model find made only of the public words of court and tribunal names ("Family",
    "Chamber", "Lands Chamber", "Chancery Division"; HMCTS court and tribunal names, the Scottish, Northern Irish,
-   Irish and US court structures) is a piece of a court name, not a private name.
+   Irish and US court structures) is a piece of a court name, not a private name. A model name that runs over a
+   line break loses a line made only of such words ("Associate | Family" above the firm's name).
+4. ``cut_post_nominals``: the post-nominal letters of the professional bodies after a name ("MRICS", "CEng
+   MIStructE", "KC", "CPA") are a qualification, not part of the name: a model name ends before them.
 
 ``model_entity_in_legal_text`` is the dictionary side: a match of a name that only the model found (entity or
 pending find of source "ner") is not masked inside a protected interval or a legal span, and a match that is a
@@ -40,7 +43,8 @@ from __future__ import annotations
 import re
 from typing import Iterable, Sequence
 
-__all__ = ["role_label", "legal_spans", "court_words_only", "drop_model_find", "model_entity_in_legal_text"]
+__all__ = ["role_label", "legal_spans", "court_words_only", "cut_court_lines", "cut_post_nominals", "drop_model_find",
+           "model_entity_in_legal_text", "model_source", "filter_model_cands"]
 
 # ---------------------------------------------------------------------------
 # 1. Procedural role labels
@@ -193,6 +197,68 @@ def model_source(d) -> str:
     return ""
 
 
+def cut_court_lines(text: str, s: int, e: int) -> tuple[int, int]:
+    """A model name that runs over a line break and holds, on one side of the break, only court or department
+    words ("Associate | Family" on one line, the firm's name on the next) loses that side: the words of a
+    department line are not part of the name. Returns the new ``(start, end)``; ``start >= end`` when nothing
+    is left."""
+    while s < e:
+        i = text.find("\n", s, e)
+        if i < 0:
+            break
+        if court_words_only(text[s:i]):
+            s = i + 1
+            while s < e and text[s].isspace():
+                s += 1
+            continue
+        j = text.rfind("\n", s, e)
+        if court_words_only(text[j + 1:e]):
+            e = j
+            while e > s and text[e - 1].isspace():
+                e -= 1
+            continue
+        break
+    return s, e
+
+
+# Post-nominal letters of the professional bodies, as they publish them (case counts): RICS (AssocRICS, MRICS,
+# FRICS), Engineering Council (EngTech, IEng, CEng), IStructE, ICE, IMechE, IET, ICAEW and Chartered Accountants
+# Ireland (ACA, FCA), ACCA, CIArb, CILEx, STEP (TEP), CIOB, RTPI, CIPD, the royal medical colleges, RIBA, King's or
+# Queen's Counsel, US CPA, CFA, Esq., and the usual degrees. Short forms that are also surnames or words ("MA",
+# "BA", "SC", "ATT") are left out.
+_POST_NOMINALS = frozenset("""
+AssocRICS MRICS FRICS EngTech IEng CEng MIStructE FIStructE MICE FICE MIMechE FIMechE MIET FIET ACA FCA ACCA FCCA
+ACIArb MCIArb FCIArb CILEx FCILEx TEP MCIOB FCIOB MRTPI FRTPI MCIPD FCIPD MRCS FRCS MRCP FRCP MRCPsych FRCPsych
+RIBA KC QC CPA CFA Esq ESQ LLM LLB PhD MBA MSc BSc
+""".split())
+_TAIL_TOKEN_RE = re.compile(r"[ ,]+([A-Za-z]{2,10})\.?[ ]*$")
+
+
+def cut_post_nominals(text: str, s: int, e: int) -> tuple[int, int]:
+    """A model name that ends with post-nominal letters ("... MRICS", "..., CEng MIStructE", "..., CPA") ends
+    before them: the letters are a qualification, not part of the name. ``start >= end`` when nothing is left."""
+    for _ in range(4):
+        m = _TAIL_TOKEN_RE.search(text, s, e)
+        if m is None or m.group(1) not in _POST_NOMINALS:
+            break
+        e = m.start()
+        while e > s and text[e - 1] in " ,":
+            e -= 1
+    return s, e
+
+
 def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, int]]) -> list:
-    """The model candidates of English text without those ``drop_model_find`` refuses."""
-    return [c for c in cands if not drop_model_find(text, c.start, c.end, c.kind, spans)]
+    """The model candidates of English text without those ``drop_model_find`` refuses (a name over a line break
+    first loses a side made only of court words, ``cut_court_lines``, and a name loses its post-nominal letters,
+    ``cut_post_nominals``)."""
+    out = []
+    for c in cands:
+        if c.kind in _NAME_KINDS:
+            if "\n" in text[c.start:c.end]:
+                c.start, c.end = cut_court_lines(text, c.start, c.end)
+            c.start, c.end = cut_post_nominals(text, c.start, c.end)
+            if c.end - c.start < 2:
+                continue
+        if not drop_model_find(text, c.start, c.end, c.kind, spans):
+            out.append(c)
+    return out

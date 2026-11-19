@@ -153,6 +153,33 @@ def test_chamber_word_of_the_model_stays_clear():
     assert "(Property Chamber)" in r.text and "Gethin" not in r.text, r.text
 
 
+def test_department_line_above_the_firm_name_is_not_part_of_the_name():
+    text = ("Kind regards\n\nIone Brackley\nSenior Associate | Chancery\nTarnwell Ashby LLP\n"
+            "Before the Chancery Division in Leeds.")
+    m, st = _masker([("Chancery\nTarnwell Ashby LLP", "company", 0.8), ("Ione Brackley", "person", 0.95)])
+    r = m.mask(text)
+    assert "| Chancery\n" in r.text and "Tarnwell" not in r.text, r.text
+    assert "Chancery Division" in r.text, r.text
+
+
+@pytest.mark.parametrize("line,name", [
+    ("For the attention of Mr Osric Pellingham MRICS", "Osric Pellingham MRICS"),
+    ("The report is signed by Corwin Ashgrove, FRICS", "Corwin Ashgrove, FRICS"),
+    ("Counsel: Ambrose Quillfeather KC", "Ambrose Quillfeather KC"),
+    ("Prepared by Rowena Dalgetty, CPA", "Rowena Dalgetty, CPA"),
+])
+def test_post_nominal_letters_stay_readable(line, name):
+    m, _st = _masker([(name, "person", 0.9)])
+    r = m.mask(line + ".\nThank you.")
+    assert name.split()[0] not in r.text, r.text
+    assert name.split()[-1] in r.text, r.text
+
+
+@pytest.mark.parametrize("name", ["Lin Ma", "Kofi Ba", "Hollis Ace", "Jiro Kc"])
+def test_short_surnames_are_not_post_nominals(name):
+    assert eml.cut_post_nominals(name, 0, len(name)) == (0, len(name))
+
+
 def test_model_find_over_a_rule_citation_is_dropped():
     text = "Under Tex. R. Civ. P. 190.3 the parties of Brannock Feedlots LLC must disclose within 30 days."
     m, _st = _masker([("Tex. R. Civ. P.", "company", 0.7), ("Brannock Feedlots LLC", "company", 0.95)])
