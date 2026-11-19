@@ -4,6 +4,25 @@ All notable changes to RAGbase Shield are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.5] - Unreleased
+
+English law-firm files. French output is the same as in 0.4.4.
+
+- English identifiers after a label are masked whole: company numbers (Companies House, Irish CRO), tax and
+  insurance numbers, bar and licence numbers, card numbers with their expiry, employee numbers. New codes in English
+  text: IDENT_n, CARD_n, EMPLOYEEID_n.
+- English matter, client and court references are masked whole with one code, CASEREF_n: "Our ref", "Matter no.",
+  "Client no.", "Claim No.", "Index No.", "Case No.", US federal docket numbers and HMCTS case numbers.
+- English postal addresses are masked as one span, from the flat or building to the postcode: UK and Canadian
+  postcodes, Eircodes, Dublin postal districts, US state and ZIP codes, DX addresses, streets with a unit ("Suite
+  300"), Welsh, Irish and Spanish street words.
+- The law stays readable in English text: statutes and their sections, treaties, published case citations and their
+  short forms, courts, court seats, job titles, contract titles and defined terms.
+- More English people are found: a given name before the surname of a known person, initials of a known person in
+  file records and time entries, a known first name in lower case in an informal message. More first names from the
+  UK, Ireland and the US are known.
+- A process can open more than 340 dossiers: unused vault connections are closed and opened again when needed.
+
 ## [0.4.4] - 2026-11-17
 
 - Shield works inside the Claude app, on Mac and on Windows, with nothing else to install: add it from
