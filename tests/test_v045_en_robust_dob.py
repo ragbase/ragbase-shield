@@ -2,10 +2,11 @@
 
 Rules (general properties of English forms and records, no value of any test set):
 - Month names: September, October and November written in full are months in the day-month-year order
-  ("2 September 1975"); 0.4.4 only knew "sept", "oct", "nov" for English.
+  ("2 September 1975"); the English rule uses the English month table, the shared French tables do not move.
 - An English birth label ("date of birth", "birth date", "year of birth", "DOB", "D.O.B.", "born", "born on",
   "born in") may be followed by "(", "[", "-", a dash, "is" or "was" before the date.
-- A month and year, or a year alone, is a birth date ONLY right after such a label.
+- A month and year, or a year alone, is a birth date ONLY after a strong label ("date of birth", "birth date",
+  "year of birth", DOB, or "born" right after "(" or ", "); after a bare "born in" it stays readable.
 - English only: the detector carries ``langs = ("en",)``; a French text never runs it.
 
 Every name and date below is invented.
@@ -32,7 +33,7 @@ def mask(text: str, lang: str = "en") -> str:
     ("DOB [12/04/1971] appears on the identity form of the respondent.", "12/04/1971"),
     ("Date of Birth: 1981. The respondent was employed as an operative.", "1981"),
     ("Year of birth: 1962 (as stated on the form filed by the applicant).", "1962"),
-    ("She was born in 1983 and came here as a child with her parents.", "1983"),
+    ("The witness, born in 1983, came here as a child with her parents.", "1983"),
     ("DOB: May 1990, according to the copy of the passport on the file.", "May 1990"),
     ("He was born on the 2nd of November 1958 in a village by the sea.", "2nd of November 1958"),
 ])
@@ -57,9 +58,8 @@ def test_ordinary_english_dates_and_years_stay(text):
 
 def test_month_tables_know_september_october_november():
     for month in ("September", "October", "November"):
-        m = det._DATE_RE.search(f"born on 21 {month} 1977")
-        assert m is not None and m.group() == f"21 {month} 1977"
-        assert det._MONTH_AFTER_RE.match(f" {month.lower()}")
+        m = det._EN_DOB_RE.search(f"born on 21 {month} 1977")
+        assert m is not None and m.group("d2") == f"21 {month} 1977"
 
 
 def test_the_english_detector_does_not_run_on_french_text():

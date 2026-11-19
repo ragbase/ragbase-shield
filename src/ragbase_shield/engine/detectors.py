@@ -858,7 +858,7 @@ _GROUPED_NUMBER_RE = re.compile(r"\d{1,3}(?:[ \u00a0.]\d{3})+(?:,\d+)?")
 _DATE_SHAPE_RE = re.compile(r"\d{1,2}[/.\-]\d{1,2}[/.\-](?:\d{4}|\d{2})|\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}")
 _MONTH_AFTER_RE = re.compile(r"(?i)[ \u00a0]+" + r"(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|"
                              r"octobre|novembre|d[ée]cembre|january|february|march|april|may|june|july|august|"
-                             r"september|october|november|december)\b")
+                             r"october|december)\b")
 
 
 def _ref_value_at(text: str, pos: int) -> Optional[tuple[int, int, bool]]:
@@ -1198,7 +1198,7 @@ _MONTHS_EN = (
 )
 _MONTHS = (
     r"(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|"
-    r"d[ée]cembre|january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"d[ée]cembre|january|february|march|april|may|june|july|august|december|"
     r"janv\.?|f[ée]vr?\.?|avr\.?|juil\.?|sept\.?|oct\.?|nov\.?|d[ée]c\.?|"
     r"jan\.?|feb\.?|mar\.?|apr\.?|jun\.?|jul\.?|aug\.?|sep\.?)"
 )
@@ -2603,31 +2603,73 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
             yield Candidate(m.start(), m.end(), "ADDRESS", True, pr - 1, "city_state_zip")
 
 
-# v0.4.5: dates of birth after an English birth label. The shared detector (_find_birthdate) needs the date
-# right after the label or after ":", "," or "|"; English forms and records also write "DOB (April 19, 1987)",
-# "Date of birth - 14 November 1979", "D.O.B. is ..." and give a month and year or a year alone ("Date of Birth:
-# 1984", "born in 1983"). A year or a month and year alone is a birth date only right after such a label.
-_EN_DOB_LABEL = (
-    r"(?:\b(?i:date\s+(?:and\s+place\s+)?of\s+birth|birth\s*date|year\s+of\s+birth|born(?:\s+(?:on|in))?)"
-    r"|\b(?:DOB|DoB|D\.O\.B|d\.o\.b)\b\.?)"
+# v0.4.5: dates of birth after an English birth label (general property of English forms, records and
+# statements: a birth label, then the date). The shared detector (_find_birthdate) needs the date right after the
+# label or after ":", "," or "|"; English forms also write "DOB (March 3, 1979)", "Date of birth - 14 May 1979",
+# "D.O.B. was given as ...", "(b. 3 May 1979)", "Date and place of birth: <town>, 3 May 1979".
+# Two strengths of label:
+# - a full date (day, month and year) may follow any birth label, also a bare "born" or "born on";
+# - a month and year, or a year alone, is a birth date only after a strong label: "date(s) of birth", "birth
+#   date", "year of birth", DOB / DoB / D.O.B. (lower-case "dob" only before ":"), or "born" / "b." right after
+#   "(" or ", " (a person and a year: "Ms X (born 1977)"). After a bare "born in" a year is often a rule or a
+#   story ("Women born in 1953 reach ...", "The firm was born in 2015"): it stays readable.
+# All repeats are bounded, so the rule stays linear on long runs of spaces or tabs.
+# This detector runs only on English text (langs = ("en",)); it uses _MONTHS_EN, not the shared French tables.
+_EN_DOB_STRONG_LABEL = (
+    r"(?:\b(?i:dates?\s{1,8}(?:and\s{1,8}places?\s{1,8})?of\s{1,8}birth|birth[ \t\-]{0,2}dates?"
+    r"|years?\s{1,8}of\s{1,8}birth)"
+    r"|\b(?:DOB|DoB|D\.O\.B|d\.o\.b)\b\.?|\bdob(?=[ \t]{0,4}:)"
+    r"|(?:(?<=\()|(?<=, ))(?:(?i:born)(?:[ \t]{1,4}(?i:on|in))?|b\.))"
 )
-_EN_DOB_DATE = (
-    r"(?:(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTHS_EN + r",?\s+(?:19|20)\d{2}"
-    r"|" + _MONTHS_EN + r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(?:19|20)\d{2}"
+_EN_DOB_ANY_LABEL = r"(?:" + _EN_DOB_STRONG_LABEL + r"|\b(?i:born)(?:[ \t]{1,4}(?i:on|in))?)"
+# Between the label and the date: an optional format hint "(DD/MM/YYYY)", "is" or "was", "given as" or
+# "recorded as", then one optional separator (a ":" may end the line of a form: "Date of Birth:" + new line).
+# Forms align their values in a column, so up to 64 spaces or tabs may come before the date. Every repeat has a
+# fixed bound, so the work per label is bounded and the rule stays linear on long whitespace.
+_EN_DOB_SEP = (
+    r"(?:[ \t]{0,4}\((?i:[dmy]{1,4}[/.\-][dmy]{1,4}[/.\-][dmy]{2,4})\))?"
+    r"(?:[ \t]{1,4}(?:is|was))?(?:[ \t]{1,4}(?:given|recorded|stated)[ \t]{1,4}as)?"
+    r"[ \t]{0,4}(?::[ \t]{0,4}\r?\n|[:\-\u2013\u2014|(\[])?[ \t]{0,64}"
+)
+_EN_DOB_FULL = (
+    r"(?:(?:the\s{1,3})?\d{1,2}(?:st|nd|rd|th)?\s{1,3}(?:day\s{1,3})?(?:of\s{1,3})?" + _MONTHS_EN
+    + r",?\s{1,3}(?:19|20)\d{2}"
+    r"|" + _MONTHS_EN + r"\s{1,3}\d{1,2}(?:st|nd|rd|th)?,?\s{1,3}(?:19|20)\d{2}"
     r"|\d{1,2}\s?[/.\-]\s?\d{1,2}\s?[/.\-]\s?(?:\d{4}|\d{2})"
-    r"|(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
-    r"|" + _MONTHS_EN + r",?\s+(?:19|20)\d{2}"
-    r"|(?:19|20)\d{2})"
+    r"|(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))"
 )
+_EN_DOB_PARTIAL = r"(?:" + _MONTHS_EN + r",?\s{1,3}(?:19|20)\d{2}|(?:19|20)\d{2})"
+_EN_DOB_END = r"(?![\w/]|[.\-]\d)"
+# An optional place before a full date ("Date and place of birth: Kilbrena, 3 May 1979"): one to three
+# capitalised words and a comma. The place itself is not masked here.
+_EN_DOB_PLACE = r"(?:[A-Z][\w'\-]{1,30}(?: [A-Z][\w'\-]{1,30}){0,2},[ \t]?)?"
 _EN_DOB_RE = re.compile(
-    _EN_DOB_LABEL + r"(?:[ \t]+(?:is|was))?[ \t]*[:\-\u2013\u2014|(\[]?[ \t]*"
-    r"(?P<d>(?i:" + _EN_DOB_DATE + r"))(?![\w/]|[.\-]\d)"
+    r"(?P<sl>" + _EN_DOB_STRONG_LABEL + r")" + _EN_DOB_SEP + r"(?:c\.[ \t]?)?"
+    r"(?P<d>(?i:" + _EN_DOB_FULL + r"|" + _EN_DOB_PARTIAL + r"))" + _EN_DOB_END
+    + r"|(?P<al>" + _EN_DOB_ANY_LABEL + r")" + _EN_DOB_SEP + _EN_DOB_PLACE
+    + r"(?P<d2>(?i:" + _EN_DOB_FULL + r"))" + _EN_DOB_END
+)
+# More full dates after a plural label ("Dates of birth: 03/10/1977 and 11/09/1980").
+_EN_DOB_MORE_RE = re.compile(
+    r"[ \t]{0,4}(?:,|;|&|and|or)[ \t]{0,4}(?:and[ \t]{1,4})?(?P<d>(?i:" + _EN_DOB_FULL + r"))" + _EN_DOB_END
 )
 
 
 def _find_birthdate_en(text: str) -> Iterator[Candidate]:
     for m in _EN_DOB_RE.finditer(text):
-        yield Candidate(m.start("d"), m.end("d"), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birthdate_en")
+        g = "d" if m.group("d") is not None else "d2"
+        yield Candidate(m.start(g), m.end(g), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birthdate_en")
+        label = m.group("sl") or m.group("al") or ""
+        if not label.lower().startswith("dates"):
+            continue
+        pos = m.end(g)
+        for _ in range(8):
+            more = _EN_DOB_MORE_RE.match(text, pos)
+            if more is None:
+                break
+            yield Candidate(more.start("d"), more.end("d"), "BIRTHDATE", True, PRIORITY["BIRTHDATE"],
+                            "birthdate_en")
+            pos = more.end("d")
 
 
 DETECTORS_EN: tuple[Callable[[str], Iterable[Candidate]], ...] = (

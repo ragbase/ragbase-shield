@@ -78,7 +78,8 @@ cyf.	strong
 cyfyngedig	strong
 se	weak
 # v0.4.5: Irish forms (Companies Registration Office, Companies Act 2014: DAC, CLG, UC, ULC, Teoranta). UC is
-# also a capital word (University of California): weak.
+# also a capital word (University of California): weak. The short "Teo." is not listed: the tokenizer reads its
+# dot as a sentence end, and "Teo" alone is also a first name.
 dac	strong
 d.a.c.	strong
 clg	strong
@@ -88,15 +89,14 @@ u.c.	strong
 ulc	strong
 u.l.c.	strong
 teoranta	strong
-teo.	strong
 # v0.4.5: US forms (state business entity statutes: professional association "P.A.", public benefit
-# corporation "PBC", Iowa and Florida "L.C.", "Chtd." for chartered; OCC national banks "N.A."). Without the dots
-# "PA" and "NA" are a state code and "not applicable": only the dotted forms are listed.
+# corporation "PBC", "Chtd." for chartered; OCC national banks "N.A."). Without the dots "PA" and "NA" are a
+# state code and "not applicable": only the dotted forms are listed. "L.C." (Iowa, Florida) is not listed: in
+# UK case law it is the Lord Chancellor after a judge's name ("Lord <name> L.C.").
 p.a.	strong
 n.a.	strong
 pbc	weak
 p.b.c.	strong
-l.c.	strong
 chtd	strong
 chtd.	strong
 # spelled-out forms: never a name word, the company name ends before them
@@ -134,9 +134,6 @@ public benefit corporation
 building society
 
 # [suffix]
-# v0.4.5: barristers' chambers ("Farleigh Chambers", Bar Standards Board: a barrister practises from chambers).
-# The suffix rule still needs a word before it that is not a vocabulary word ("in Chambers" stays).
-chambers
 group
 holdings
 holding

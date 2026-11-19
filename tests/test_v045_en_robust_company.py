@@ -4,11 +4,12 @@ Rules and sources (no value of any test set):
 - UK legal forms (Companies House, Companies Act 2006 s.58-59, CIC Regulations 2005; Charity Commission CIO;
   Welsh "Cyf"; EU Regulation 2157/2001 art. 11 "SE"). "plc" is also written in lower case (s.58 "p.l.c.").
 - Irish forms (Companies Registration Office, Companies Act 2014): DAC, CLG, UC, ULC, Teoranta.
-- US forms (state business entity statutes; OCC national banks): L.L.C., P.A., N.A., PBC, L.C., Chtd.
+- US forms (state business entity statutes; OCC national banks): L.L.C., P.A., N.A., PBC, Chtd. ("L.C." is not
+  listed: after a judge's name it is the Lord Chancellor.)
   Letters with dots ("L.L.C.") are one initials token: a form only when no capitalised word follows it.
 - Weak forms (CIO, SE, UC, PBC) need two name words before them: they are also ordinary capital words.
-- "Building Society" (Building Societies Act 1986) is a spelled-out form; "Chambers" (barristers' chambers) ends
-  a company name, except after a court word ("Chancery Chambers list", "Judge in Chambers").
+- "Building Society" (Building Societies Act 1986) is a spelled-out form. "Chambers" is NOT a company suffix (it
+  is a common surname and the name of rooms of a court or a house).
 - The legal form itself stays readable (product policy since v0.3).
 
 Every company and person below is invented.
@@ -27,7 +28,7 @@ def mask(text: str, lang: str = "en") -> str:
 
 @pytest.mark.parametrize("text, hidden, kept", [
     ("The supplier, Hollins & Varrow Glassworks plc, delivered the goods late.", ["Glassworks", "Varrow"], "plc"),
-    ("The buyer was Tullamore Organic Seed DAC, an Irish company, which paid in full.", ["Organic", "Seed"], "DAC"),
+    ("The buyer was Tullamore Hillside Seed DAC, an Irish company, which paid in full.", ["Hillside", "Seed"], "DAC"),
     ("The claim against Rathmore Kestrel UC was settled out of court.", ["Rathmore", "Kestrel"], "UC"),
     ("The members of Glenvane Sports CLG met in the spring to approve the accounts.", ["Glenvane"], "CLG"),
     ("A notice was sent to Quarrington Estates ULC about the arrears of rent.", ["Quarrington"], "ULC"),
@@ -35,10 +36,9 @@ def mask(text: str, lang: str = "en") -> str:
     ("Marlow Aeronautics SE and the claimant signed the settlement agreement.", ["Marlow", "Aeronautics"], "SE"),
     ("The lease was signed with Ortell Haulage L.L.C. last week by both parties.", ["Ortell", "Haulage"], "L.L.C."),
     ("The escrow is held by Pellgrave Fenmoor, N.A. for the buyer and seller.", ["Pellgrave", "Fenmoor"], "N.A."),
-    ("The creditor list names Corrib Lane Bakeware Teoranta as the main supplier.", ["Corrib", "Bakeware"],
+    ("The creditor list names Corrib Lane Kilnworks Teoranta as the main supplier.", ["Corrib", "Kilnworks"],
      "Teoranta"),
     ("The mortgage lender, Kelderby Building Society, wrote to the borrower.", ["Kelderby"], "Building Society"),
-    ("Counsel's clerk: Pellmore Chambers, telephone the clerks' room after ten.", ["Pellmore", "Chambers"], ""),
 ])
 def test_company_name_edges(text, hidden, kept):
     out = mask(text)

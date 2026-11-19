@@ -675,7 +675,7 @@ class Dossier:
         self._mac_key = _subkey(data_key, b"norm index v1")
         self._synth_seed = _subkey(data_key, b"synthetic v1")  # seed of the fake values (v0.2), never stored
         self._snap: Optional[_Snapshot] = None
-        self._snap_dv: Optional[int] = None   # data_version when the snapshot was last known to be current
+        self._snap_dv: Any = None   # data_version when the snapshot was last known to be current (int or tuple)
         self._snap_rev: Optional[int] = None  # the vault's "rev" counter the snapshot reflects
         self._snap_local = -1                 # this object's own entity writes the snapshot reflects
         self._local = 0

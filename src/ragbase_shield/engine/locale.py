@@ -427,16 +427,8 @@ def is_title(word: str, b: Bundle) -> bool:
     return _low(word) in b.titles
 
 
-#: v0.4.5: words of court names, divisions and lists (Senior Courts Act 1981 s.5, CPR Part 2 and Part 63; US
-#: court names). Before "Chambers" they name the court ("Chancery Chambers", "Judge's Chambers"), not a set of
-#: barristers' chambers.
-_COURT_DIVISION_WORDS = frozenset({
-    "chancery", "family", "commercial", "admiralty", "bench", "kings", "king's", "queens", "queen's", "judge",
-    "judges", "judge's", "judges'", "master", "masters", "master's", "masters'", "court", "courts", "tribunal",
-    "registrar", "registrars", "district", "county", "circuit", "supreme", "appeal", "appeals", "crown", "high",
-    "magistrates", "magistrates'", "justice", "justices", "probate", "insolvency", "technology", "construction",
-    "business", "property", "patents", "senior",
-})
+#: v0.4.5: "v." or "vs." right before a name: the name is a party of a case name (The Bluebook, OSCOLA).
+_CASE_V_BEFORE_RE = re.compile(r"(?<![\w.])vs?\.?[ \t]{1,3}$")
 
 #: v0.4.5: English legal forms also written in lower case after the name. Companies Act 2006 s.58 allows "p.l.c."
 #: for "public limited company"; "Varrow Glassworks plc" is the usual style. Not an English word.
@@ -769,15 +761,33 @@ class _Rules:
     def dotted_form(self, run: list[_Tok], i: int) -> Optional[str]:
         """v0.4.5: a legal form written as letters with dots ("L.L.C.", "P.A.", "N.A.") is read as one initials
         token. It is a legal form when it is a listed form and no capitalised word follows it on the line (then the
-        letters are the initials of a person: "Delphine P.A. Venn")."""
+        letters are the initials of a person: "Delphine P.A. Venn"). Not after a title word in the same name
+        ("Lord <name> L.C.", "Sir <name> Q.C."): there the letters are an office or an honour."""
         t = run[i]
         if not t.initial or len(t.low) < 2 or self.b.lang != "en":
             return None
+        k = i - 1
+        while k >= 0 and k >= i - 6 and not (run[k + 1].comma or run[k + 1].newline or run[k + 1].column):
+            if run[k].low in self.b.titles:
+                return None
+            k -= 1
         if i + 1 < len(run):
             nxt = run[i + 1]
             if nxt.cap and not (nxt.comma or nxt.newline or nxt.column):
                 return None
         return legal_form(t.text, self.b)
+
+    def state_before_form(self, run: list[_Tok], s: int, i: int) -> bool:
+        """v0.4.5 (English): the only name words before the legal form ``run[i]`` are a place (a US state: "a
+        Delaware LLC", "an Ohio P.A.") right after the article "a" or "an". The text names the state where a company
+        is formed (US state business entity statutes), not the company."""
+        if self.b.lang != "en" or s == 0 or s >= i:
+            return False
+        art = run[s - 1]
+        if art.low not in ("a", "an"):
+            return False
+        words = [run[k] for k in range(s, i)]
+        return all(w.cap and w.low in self.b.places for w in words) and len(words) <= 2
 
     def form_misread(self, run: list[_Tok], i: int) -> bool:
         """v0.4 (T5, FM4): the legal-form token ``run[i]``, written in capitals with no dot, is something else:
@@ -1185,7 +1195,11 @@ class _Rules:
                     self.add(run[s], run[i + 1], "ORG", 6, "legal_form")
                     i += 2
                     continue
-            strength = self.form(t) or self.dotted_form(run, i)
+            strength = self.form(t)
+            dotted = False
+            if not strength:
+                strength = self.dotted_form(run, i)
+                dotted = strength is not None
             width = 1
             if strength and i > 0 and self.form_misread(run, i):
                 strength = None  # v0.4 (T5, FM4): a code, a state code or a list of codes, not a legal form
@@ -1196,6 +1210,11 @@ class _Rules:
                 i += 1
                 continue
             s = self.org_back(run, i)
+            if s is not None and self.state_before_form(run, s, i):
+                s = None  # v0.4.5: "a Delaware L.L.C.", "a Texas P.A.": the state where the company is formed
+            if s is not None and dotted and _CASE_V_BEFORE_RE.search(self.text, max(0, run[s].start - 6),
+                                                                      run[s].start):
+                s = None  # v0.4.5: "Smith v. Jones, P.A., 45 So. 3d 789": a party of a case name (The Bluebook)
             if s is not None and self.org_meaningful(run, s, i, strong=strength == "strong"):
                 words = sum(1 for k in range(s, i) if not run[k].amp and run[k].low not in _NAME_CONNECT)
                 if strength == "strong" or words >= 2:
@@ -1233,8 +1252,6 @@ class _Rules:
             if s >= i:
                 continue
             heads = [run[j] for j in range(s, i) if run[j].cap]
-            if t.low == "chambers" and any(h.low in _COURT_DIVISION_WORDS for h in heads):
-                continue  # v0.4.5: "the Chancery Chambers list" is the court, not a barristers' chambers
             if not any(self.distinctive(h) or h.low in self.b.common_words or h.low in self.b.places
                        or h.low in self.b.all_first_names or h.upper for h in heads):
                 continue
