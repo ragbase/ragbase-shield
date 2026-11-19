@@ -555,6 +555,21 @@ _ORG_OF_HEADS = frozenset({"bank", "university", "college", "institute", "school
 _US_STATE_CODES = frozenset((
     "al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok "
     "or pa ri sc sd tn tx ut vt va wa wv wi wy dc pr gu vi as mp").split())
+# v0.4.5 (legal): names of jurisdictions (US states, the federal district and territories: USPS Publication 28
+# appendix B; the UK nations, Ireland, the Crown dependencies; Canadian provinces and territories; Australian
+# states), lower case. "a Delaware corporation", "an Ontario corporation", "the laws of England and Wales": the
+# place of incorporation or of the law, never the name of a company.
+_JURISDICTIONS = frozenset((
+    "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|"
+    "illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|"
+    "mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|"
+    "north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|"
+    "utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|district of columbia|puerto rico|guam|"
+    "american samoa|northern mariana islands|u.s. virgin islands|united states|england|wales|scotland|"
+    "northern ireland|england and wales|ireland|isle of man|jersey|guernsey|ontario|quebec|british columbia|"
+    "alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland and labrador|prince edward island|"
+    "yukon|nunavut|northwest territories|new south wales|victoria|queensland|tasmania|western australia|"
+    "south australia|cayman islands|british virgin islands|bermuda").split("|"))
 _STATE_AFTER_RE = re.compile(r"[ \t ]*(?:\d{5}(?:-\d{4})?(?!\d)|/[ \t]*[A-Z]{2}(?![A-Za-z]))")
 _CODE_GLUE_RE = re.compile(r"-[A-Za-z0-9]*\d")
 
@@ -1473,11 +1488,164 @@ _ACT_RE = re.compile(
     r"(?<![\w])(?:" + _CAPW + r" ){1,6}(?:Act|Acts|Regulations?|Code|Rules|Directive|Ordinance|Statute|Amendment)"
     r"(?:,? (?:of )?(?:19|20)\d{2})?(?![\w])"
 )
+# v0.4.5 (legal): a UK statutory instrument named "Order" needs its year ("The Civil Procedure (Amendment) Order
+# 2026", legislation.gov.uk titles); without a year "Order" is too common ("Purchase Order", "Court Order").
+_ORDER_RE = re.compile(
+    r"(?<![\w])(?:" + _CAPW + r" (?:\([A-Z][^()\n]{0,60}\) )?){1,8}Order,? (?:19|20)\d{2}(?![\w])"
+)
+# v0.4.5 (legal): US Code and Code of Federal Regulations cites ("42 U.S.C. § 2000e-2", "29 C.F.R. 785.24"),
+# The Bluebook rule 12.9 and 14.2; and the Restatements ("Restatement (Second) of Contracts § 90").
+_CODE_CITE_RE = re.compile(
+    r"(?<![\w])\d{1,3}[  ](?:U\.[  ]?S\.[  ]?C\.(?:[  ]?A\.)?|C\.[  ]?F\.[  ]?R\.|USC|CFR)"
+    r"(?:[  ]*§§?)?(?:[  ]*\d[\w.\-–()]{0,20})?"
+)
+_RESTATEMENT_RE = re.compile(
+    r"(?<![\w])Restatement[  ]\((?:First|Second|Third|Fourth)\)(?:[  ]of[  ](?:the[  ])?" + _CAPW
+    + r"(?:[  ](?:of|and|the|" + _CAPW + r")){0,4})?"
+)
+# v0.4.5 (legal): a statute named "Law" ("<State> Labor Law", "Penal Law", "<State> Minimum Wage Law"). The
+# consolidated laws of New York and the codes of the other states name statutes by subject; a law firm is often
+# named "<Surname> Law". So the words before "Law" must all be dictionary words, subject words of these statute
+# titles or jurisdiction names, and either the last word is a subject word or a jurisdiction opens the name.
+_LAW_RE = re.compile(r"(?<![\w])((?:" + _CAPW + r" ){1,6})Law(?![\w'’\-])")
+# v0.4.5 (legal): treaties, conventions, charters and constitutions: "Convention on the Rights of the Child",
+# "Charter of Fundamental Rights", "Treaty on European Union", "<State> Constitution", "Hague Convention".
+_TREATY_OF_RE = re.compile(
+    r"(?<![\w])(?:Constitution|Charter|Treaty|Convention|Covenant|Protocol)[  ](?:of|on|for|relating[  ]to)"
+    r"[  ](?:the[  ])?(" + _CAPW + r"(?:[  ](?:of|on|and|the|for|in|" + _CAPW + r")){0,7})"
+)
+_TREATY_BEFORE_RE = re.compile(
+    r"(?<![\w])((?:" + _CAPW + r" ){1,5})(?:Constitution|Charter|Treaty|Convention|Covenant)(?![\w'’\-])"
+)
+# Subject words of statute titles named "Law" or "Convention" (New York Consolidated Laws chapter names and the
+# usual subjects of state statutes and treaties); public data, lower case.
+_STATUTE_SUBJECTS = frozenset((
+    "labor labour employment wage wages minimum pay equal human civil rights penal criminal business corporation "
+    "corporations partnership obligations general insurance tax taxation family domestic relations education "
+    "election executive property real banking compensation workers health public safety traffic vehicle "
+    "conservation environmental social services procedure practice rules commercial estates trusts powers "
+    "judiciary military transportation agriculture markets housing finance cooperative religious municipal "
+    "county town village state city consumer protection privacy data fundamental european american "
+    "international federal national constitutional administrative arbitration evidence contract contracts sale "
+    "goods carriage hague geneva vienna warsaw montreal rome refugees child children genocide torture "
+    "discrimination disabilities persons women collection payment practices fair standards hours leave sick "
+    "medical safe whistleblower retaliation overtime benefits unemployment disability accommodation").split())
 # Section references: "Section 230", "§ 1983", "Rule 12(b)(6)", "Title VII", "Article 6(1)(f)".
 _SECTION_REF_RE = re.compile(
     r"(?<![\w])(?:Section|Sections|Sec\.|§§?|Article|Articles|Art\.|Rule|Rules|Title|Chapter|Part|Paragraph|"
     r"Schedule|Clause|Regulation)[  ]*(?:\d+[\w.()\-]*|[IVXLC]+\b)(?![\w])"
 )
+
+
+_WORD_SPLIT_RE = re.compile(r"[\w'’\-]+")
+# What may follow a statute name: a section sign or a section word ("Labor Law § 740", "Penal Law section 70").
+_AFTER_STATUTE_RE = re.compile(r"[  ]+[A-Z&]")
+_SECTION_WORD_AFTER_RE = re.compile(r"[  ]+(?:Section|Sections|Article|Articles|Art\.|Part|Chapter|Title|Rule)\b")
+# A short name the text declares right after a statute: 'Fair Labor Standards Act ("FLSA")', '(the "NYLL")'.
+_STATUTE_ALIAS_RE = re.compile(r"[  ]*\((?:the[  ]+)?[\"“']?(?P<a>[A-Z][A-Za-z0-9.\-]{1,9})[\"”']?\)")
+
+
+def _jurisdiction_at(words: list[str], i: int) -> int:
+    """Number of words of a jurisdiction name starting at ``words[i]`` (lower case), else 0."""
+    for n in (4, 3, 2, 1):
+        if i + n <= len(words) and " ".join(words[i:i + n]) in _JURISDICTIONS:
+            return n
+    return 0
+
+
+def _statute_words_ok(words: list[str], b: Bundle) -> bool:
+    """Every word before "Law" or "Convention" is a dictionary word, a subject word or part of a jurisdiction."""
+    i = 0
+    while i < len(words):
+        n = _jurisdiction_at(words, i)
+        if n:
+            i += n
+            continue
+        w = words[i]
+        if not (w in _STATUTE_SUBJECTS or w in b.vocab or w in b.legal_terms or w in b.stopwords
+                or w in b.places):
+            return False
+        if w in b.all_first_names and w not in _STATUTE_SUBJECTS and w not in b.places:
+            return False  # "Jordan Law", "Harper Law": a law firm named after a person
+        i += 1
+    return True
+
+
+def _statute_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """v0.4.5 (legal): statutes named "Law", treaties and conventions, statutory instruments named "Order" with a
+    year, US Code and CFR cites, Restatements."""
+    out: list[tuple[int, int]] = []
+    if "Law" in text:
+        for m in _LAW_RE.finditer(text):
+            after = text[m.end():m.end() + 24]
+            if _AFTER_STATUTE_RE.match(after) and not _SECTION_WORD_AFTER_RE.match(after):
+                continue  # "Labor Law Group", "Employment Law LLP": a firm name goes on
+            found = [(w.start(1), _low(w.group())) for w in re.finditer(r"([\w'’\-]+)", m.group(1))]
+            for k in range(len(found)):  # the longest tail that reads as a statute title
+                words = [w for _p, w in found[k:]]
+                if words[0] in b.stopwords and len(words) > 1:
+                    continue
+                if not _statute_words_ok(words, b):
+                    if found[k][1] not in b.stopwords and found[k][1] not in b.vocab \
+                            and found[k][1] not in b.legal_terms:
+                        break  # "Brasklin Employment Law": a name opens the phrase, a firm, not a statute
+                    continue
+                j = _jurisdiction_at(words, 0)
+                if words[-1] not in _STATUTE_SUBJECTS and not (j and j < len(words)):
+                    continue  # "Texas Law" (a school, a firm), "Summit Law": no subject word
+                out.append((m.start() + found[k][0], m.end()))
+                break
+    if "Con" in text or "Cha" in text or "Tre" in text or "Cov" in text or "Pro" in text:
+        for m in _TREATY_OF_RE.finditer(text):
+            if any(legal_form(w, b) for w in m.group(1).split()):
+                continue  # "Charter of Quentavo Holdings Inc.": a company's own charter
+            out.append((m.start(), m.end()))
+        for m in _TREATY_BEFORE_RE.finditer(text):
+            found = [(w.start(1), _low(w.group())) for w in re.finditer(r"([\w'’\-]+)", m.group(1))]
+            for k in range(len(found)):
+                words = [w for _p, w in found[k:]]
+                if words[0] in b.stopwords and len(words) > 1:
+                    continue
+                if _statute_words_ok(words, b) and (
+                        any(w in _STATUTE_SUBJECTS for w in words) or _jurisdiction_at(words, 0)):
+                    out.append((m.start() + found[k][0], m.end()))
+                    break
+    if "Order" in text:
+        out.extend((m.start(), m.end()) for m in _ORDER_RE.finditer(text))
+    if "C." in text or "USC" in text or "CFR" in text:
+        out.extend((m.start(), m.end()) for m in _CODE_CITE_RE.finditer(text))
+    if "Restatement" in text:
+        out.extend((m.start(), m.end()) for m in _RESTATEMENT_RE.finditer(text))
+    return out
+
+
+_STATUTE_END_RE = re.compile(r"(?:Act|Acts|Law|Code|Rules|Regulations?|Directive|Ordinance|Statute|Convention|"
+                             r"Treaty|Charter|Constitution|Order)(?:,? (?:of )?(?:19|20)\d{2})?$")
+
+
+def _statute_alias_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """v0.4.5 (legal): the short name a text declares right after a protected statute ('Fair Labor Standards Act
+    ("FLSA")', 'Labor Law (the "NYLL")') is that statute everywhere in the text (Bluebook rule 12.9.3, short
+    forms; OSCOLA 3.1 short titles). Only a short name in capitals, or one word of the statute title."""
+    out: list[tuple[int, int]] = []
+    aliases: set[str] = set()
+    for s, e in spans:
+        if not _STATUTE_END_RE.search(text[s:e]):
+            continue
+        m = _STATUTE_ALIAS_RE.match(text, e)
+        if m is None:
+            continue
+        alias = m.group("a").rstrip(".")
+        letters = [c for c in alias if c.isalpha()]
+        if len(letters) < 2:
+            continue
+        if not (all(c.isupper() for c in letters) or alias in text[s:e].split()):
+            continue
+        aliases.add(alias)
+    for alias in aliases:
+        for m in re.finditer(r"(?<![\w\-])" + re.escape(alias) + r"(?![\w\-])", text):
+            out.append((m.start(), m.end()))
+    return out
 
 
 @lru_cache(maxsize=None)
@@ -1506,6 +1674,9 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE):
         for m in rx.finditer(text):
             spans.append((m.start(), m.end()))
+    b = bundle("en")
+    spans.extend(_statute_spans(text, b))  # v0.4.5 (legal)
+    spans.extend(_statute_alias_spans(text, spans))
     spans.sort()
     merged: list[list[int]] = []
     for s, e in spans:
