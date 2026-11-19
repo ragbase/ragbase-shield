@@ -858,7 +858,7 @@ _GROUPED_NUMBER_RE = re.compile(r"\d{1,3}(?:[ \u00a0.]\d{3})+(?:,\d+)?")
 _DATE_SHAPE_RE = re.compile(r"\d{1,2}[/.\-]\d{1,2}[/.\-](?:\d{4}|\d{2})|\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}")
 _MONTH_AFTER_RE = re.compile(r"(?i)[ \u00a0]+" + r"(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|"
                              r"octobre|novembre|d[ée]cembre|january|february|march|april|may|june|july|august|"
-                             r"october|december)\b")
+                             r"september|october|november|december)\b")
 
 
 def _ref_value_at(text: str, pos: int) -> Optional[tuple[int, int, bool]]:
@@ -1198,7 +1198,7 @@ _MONTHS_EN = (
 )
 _MONTHS = (
     r"(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|"
-    r"d[ée]cembre|january|february|march|april|may|june|july|august|december|"
+    r"d[ée]cembre|january|february|march|april|may|june|july|august|september|october|november|december|"
     r"janv\.?|f[ée]vr?\.?|avr\.?|juil\.?|sept\.?|oct\.?|nov\.?|d[ée]c\.?|"
     r"jan\.?|feb\.?|mar\.?|apr\.?|jun\.?|jul\.?|aug\.?|sep\.?)"
 )
@@ -2603,8 +2603,35 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
             yield Candidate(m.start(), m.end(), "ADDRESS", True, pr - 1, "city_state_zip")
 
 
+# v0.4.5: dates of birth after an English birth label. The shared detector (_find_birthdate) needs the date
+# right after the label or after ":", "," or "|"; English forms and records also write "DOB (April 19, 1987)",
+# "Date of birth - 14 November 1979", "D.O.B. is ..." and give a month and year or a year alone ("Date of Birth:
+# 1984", "born in 1983"). A year or a month and year alone is a birth date only right after such a label.
+_EN_DOB_LABEL = (
+    r"(?:\b(?i:date\s+(?:and\s+place\s+)?of\s+birth|birth\s*date|year\s+of\s+birth|born(?:\s+(?:on|in))?)"
+    r"|\b(?:DOB|DoB|D\.O\.B|d\.o\.b)\b\.?)"
+)
+_EN_DOB_DATE = (
+    r"(?:(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTHS_EN + r",?\s+(?:19|20)\d{2}"
+    r"|" + _MONTHS_EN + r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(?:19|20)\d{2}"
+    r"|\d{1,2}\s?[/.\-]\s?\d{1,2}\s?[/.\-]\s?(?:\d{4}|\d{2})"
+    r"|(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+    r"|" + _MONTHS_EN + r",?\s+(?:19|20)\d{2}"
+    r"|(?:19|20)\d{2})"
+)
+_EN_DOB_RE = re.compile(
+    _EN_DOB_LABEL + r"(?:[ \t]+(?:is|was))?[ \t]*[:\-\u2013\u2014|(\[]?[ \t]*"
+    r"(?P<d>(?i:" + _EN_DOB_DATE + r"))(?![\w/]|[.\-]\d)"
+)
+
+
+def _find_birthdate_en(text: str) -> Iterator[Candidate]:
+    for m in _EN_DOB_RE.finditer(text):
+        yield Candidate(m.start("d"), m.end("d"), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birthdate_en")
+
+
 DETECTORS_EN: tuple[Callable[[str], Iterable[Candidate]], ...] = (
-    _find_phone_en, _find_ssn, _find_nino, _find_address_us,
+    _find_phone_en, _find_ssn, _find_nino, _find_address_us, _find_birthdate_en,
 )
 for _f in DETECTORS_EN:
     _f.langs = ("en",)  # type: ignore[attr-defined]
