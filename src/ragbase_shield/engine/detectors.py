@@ -3031,6 +3031,26 @@ def _en_house_name_part(p: str) -> bool:
     return not any(_lc.is_first_name(w, b, strong=False) for w in p.split() if w.lower() not in _EN_LINKS)
 
 
+_EN_SPACE_RUN_RE = re.compile(r"[ \u00a0]+")
+
+
+def _en_unit_then_town(text: str, ps: int, p: str) -> Optional[int]:
+    """Where the street starts in the part ``p`` (at ``ps``) when the part is "street, unit, town" with no comma
+    before the town ("99 Pine St Suite 300 San Francisco", USPS Publication 28 one-line form), or None. The town is
+    the last 1 to 3 words and must be a locality; a house number and a street must stand before the unit."""
+    gaps = list(_EN_SPACE_RUN_RE.finditer(p))
+    for g in reversed(gaps[-3:]):
+        if not _en_locality_part(p[g.end():]):
+            continue
+        sb = _EN_SUB_PART_END_RE.search(p, 0, g.start())
+        if not sb or sb.start() == 0:
+            continue
+        sm = _en_street_part(text, ps, ps + len(p[:sb.start()].rstrip()), in_address=True)
+        if sm:
+            return sm.start()
+    return None
+
+
 def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = False,
                    bare_ok: bool = False) -> Optional[int]:
     """Start of the address parts that end at ``pos``, or None.
@@ -3079,10 +3099,17 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
             break
         p = text[ps:pe]
         if need_city and need:
-            if not _en_locality_part(p):
+            if _en_locality_part(p):
+                n_tail += 1
+                start = ps
+            elif (ut := _en_unit_then_town(text, ps, p)) is not None:
+                # "99 Pine St Suite 300 San Francisco CA 94111": street, unit and town in one part, no comma
+                n_tail += 1
+                found = street = True
+                start = ps + ut
+                lead = lead or ut > 0
+            else:
                 return None
-            n_tail += 1
-            start = ps
         elif sb := _EN_SUB_PART_END_RE.search(p):  # "Flat 4", "3rd Floor"; "lives at Flat 4"
             n_head += found
             found = True

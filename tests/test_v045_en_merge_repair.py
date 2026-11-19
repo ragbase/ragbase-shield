@@ -61,3 +61,19 @@ def test_b2_citation_and_legal_unit_still_refused(text, kept):
 def test_b2_court_outside_an_address_stays_readable():
     r, spans = _spans("The appeal was heard by 3 High Court judges in May.")
     assert spans == []
+
+
+# --- S5: street, unit and town with no comma before the state -----------------------------------------------------
+
+@pytest.mark.parametrize("text, addr", [
+    ("Office: 88 Quarry St Suite 300 San Mateo CA 94401.", "88 Quarry St Suite 300 San Mateo CA 94401"),
+    ("Mail it to 12 Birch Rd Apt 4B Springfield IL 62704 today.", "12 Birch Rd Apt 4B Springfield IL 62704"),
+])
+def test_s5_street_unit_town_without_comma_is_one_address(text, addr):
+    _, spans = _spans(text)
+    assert spans == [("ADDRESS", addr)]
+
+
+def test_s5_text_before_a_state_without_a_street_is_not_taken():
+    r, spans = _spans("We met the team Suite 300 Review CA 94401 last week.")
+    assert not [v for k, v in spans if k == "ADDRESS" and "team" in v]
