@@ -364,6 +364,9 @@ _PERSON_CUE_BEFORE_RE = re.compile(
     r"said|says|per|attn|with|w/|bonjour|bonsoir|salut|merci|coucou|cher|ch[èe]re|dis|dit|demande|demand[ée]|"
     r"pr[ée]viens|pr[ée]venir)\b[ \u00a0]*[,:]?[ \u00a0]*)$")
 _COMMA_GAP = r" ?, ?|[ \-]"
+# v0.4.5 (English): a single letter, a quote, then a space inside a person span ("'Dan T' Pell"): the quote closes
+# a nickname, so the letter is not an initial of the surname that follows
+_EN_QUOTE_INITIAL_RE = re.compile(r"(?<![\w])[^\W\d_]['’‘][ \t]")
 _ELISION_BEFORE_RE = re.compile(r"(?i)(?:^|[^\w])(?:[dlnjmtsc]|qu|jusqu|lorsqu|puisqu|presqu)['’]$")
 _PLACE_ONLY_BEFORE_RE = re.compile(r"(?i)\b(?:à|a|au|aux|en|sur|vers|près de|dans|via)\s*$")
 # An all-capital prefix of a hyphenated product or file code ("ABC-1234", "ABC-X-2024") (v0.2, Max class A).
@@ -1773,6 +1776,8 @@ class Masker:
                 # "Intake Desk, Hexlo Co" for intake.desk@hexlo.co) are not that address: the company rules
                 # read the company name there
                 d.dropped = True
+            elif lang == "en" and d.kind == "PERSON" and _EN_QUOTE_INITIAL_RE.search(text, d.start, d.end):
+                d.dropped = True  # v0.4.5: "'Dan T' Pell": a nickname in quotes, not "T. Pell"
             elif lang == "en" and self._en_name_misread(text, d):
                 d.dropped = True  # v0.4.5: "Surname First" over a line break, or a list read as "Surname, First"
             elif lang == "en" and self._t5_drop(text, d):

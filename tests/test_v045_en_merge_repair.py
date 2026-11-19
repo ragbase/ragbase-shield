@@ -93,3 +93,44 @@ def test_s1_building_name_not_cut_after_a_capitalised_word():
 def test_s1_building_name_after_a_lower_case_word_still_read():
     _, spans = _spans("Contact the owners of Kestrel House, 4 Mill Lane, Ludlow SY8 1ZZ.")
     assert ("ADDRESS", "Kestrel House, 4 Mill Lane, Ludlow SY8 1ZZ") in spans
+
+
+# --- people: S2, B5 ------------------------------------------------------------------------------------------------
+
+def _dossier(*texts: str) -> list:
+    m = _masker()
+    return [m.mask(t) for t in texts]
+
+
+def test_s2_sentence_start_verb_before_a_known_surname_is_not_a_given_name():
+    text = ("Priya Okonkwo-Hale leads the deal. Next step: Loop Okonkwo-Hale into the check-in. Loop the legal team "
+            "in later. Base Okonkwo-Hale on the pricing.")
+    r, spans = _spans(text)
+    vals = [v for k, v in spans if k == "PERSON"]
+    assert "Loop Okonkwo-Hale" not in vals and "Base Okonkwo-Hale" not in vals and "Loop" not in vals
+    assert "Loop the legal team" in r.text
+    assert vals.count("Okonkwo-Hale") == 2
+
+
+def test_s2_real_given_name_at_sentence_start_still_joins_the_surname():
+    _, spans = _spans("Priya Okonkwo-Hale leads the deal. Siobhan Okonkwo-Hale joined later.")
+    assert ("PERSON", "Siobhan Okonkwo-Hale") in spans
+
+
+def test_b5_nickname_in_quotes_between_given_name_and_surname():
+    r1, r2 = _dossier(
+        "Kofi Ashworth-Pell leads the review. Do not abbreviate to Kofi. Trails Ashworth-Pell by 28 points.",
+        "Shadowing begins with Daniel 'Dan T' Ashworth-Pell (dan.ap@example.test) next week.")
+    t2 = "Shadowing begins with Daniel 'Dan T' Ashworth-Pell (dan.ap@example.test) next week."
+    vals2 = [t2[s.start:s.end] for s in r2.spans]
+    assert not [v for v in vals2 if "'" in v]
+    assert "Ashworth-Pell" in vals2
+    assert "Trails" in r1.text
+
+
+def test_b5_quote_ends_an_initial_of_a_known_person():
+    t2 = "Shadowing begins with Daniel 'Dan T' Ashworth-Pell (dan.ap@example.test) next week."
+    _r1, r2 = _dossier("Tomasz Ashworth-Pell leads the review.", t2)
+    vals2 = [t2[s.start:s.end] for s in r2.spans]
+    assert "T' Ashworth-Pell" not in vals2
+    assert "Ashworth-Pell" in vals2

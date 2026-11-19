@@ -171,6 +171,32 @@ def _given_before_word_surname(text: str, s: int, word: str, b: lc.Bundle) -> bo
     return not lc.dictionary_word(low, "en")
 
 
+# Prepositions that follow the object of a verb ("Loop Mehta into the call", "Base Mehta on the figures", "Trails
+# Mehta by 3 points"). "of", "for" and "and" are left out: "Ann Mehta of Leeds", "Ann Mehta for the claimant".
+_VERB_OBJECT_PREP_RE = re.compile(
+    r"[ \t]+(?:into|onto|on|in|by|to|with|about|through|over|across|up|out|off|down|back|from|at|under|around)"
+    r"(?![\w'’\-])")
+
+
+_COLON_BEFORE_RE = re.compile(r":[ \t]*$")  # "Next step: Loop Mehta in": a clause starts after a colon
+
+
+def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_seen: dict) -> bool:
+    """A capitalised word that starts a sentence before a known surname reads as a verb, not a given name, when it
+    is no first name of the lists and either the same text writes it in lower case (English capitalises a given
+    name everywhere) or a preposition follows the surname (verb, object, preposition)."""
+    form = word[:1] + word[1:].lower() if word.isupper() else word
+    low = fold_word(form)
+    if low in b.all_first_names:
+        return False
+    if _VERB_OBJECT_PREP_RE.match(text, e):
+        return True
+    got = lower_seen.get(low)
+    if got is None:
+        got = lower_seen[low] = bool(re.search(r"(?<![\w'’\-])" + re.escape(word.lower()) + r"(?![\w'’\-])", text))
+    return got
+
+
 def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[[int, int], bool],
                          covered: Callable[[int, int], bool]) -> list[tuple[int, int]]:
     """Spans "Given Surname" where ``Surname`` is the surname of a known person and ``Given`` passes
@@ -190,6 +216,7 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
     alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
     rx = re.compile(r"(?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(" + alt + r")(?![\w'’\-@])")
     out: list[tuple[int, int]] = []
+    lower_seen: dict[str, bool] = {}
     for m in rx.finditer(text):
         word = m.group(1)
         s, e = m.start(1), m.end()
@@ -198,6 +225,9 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
             continue
         if not given_word_ok(word, b):
             continue
+        if (lc._starts_sentence(text, s) or _COLON_BEFORE_RE.search(text, max(0, s - 6), s)) \
+                and _verb_at_sentence_start(text, word, e, b, lower_seen):
+            continue  # "Loop Mehta into the call", "Trails Mehta by 3 points": a verb that starts the sentence
         if forms.get(sur) == "word" and not _given_before_word_surname(text, s, word, b):
             continue
         after = text[e:e + 40]
