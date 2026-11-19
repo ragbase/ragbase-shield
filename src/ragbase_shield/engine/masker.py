@@ -982,6 +982,10 @@ class Masker:
                 return False
             return not re.match(r"[ \u00a0\-]?(?:[^\W\d_]\.|[A-ZÀ-Þ][a-zß-ÿ]|[A-ZÀ-Þ]{3})", text[e + 1:e + 6])
         if need == "ini_ctx":
+            if self._lang == "en" and re.search(r"\([ \t]*$", before[-4:]) and re.match(r"[ \t]*\)", text[e:e + 4]):
+                # v0.4.5 (English): "(XX)" is a defined term as often as initials ("the Share Purchase Agreement
+                # (SPA)"); the initials rule of ``en_people`` accepts it only right after the person's own name
+                return False
             return _initials_context(text, s, e)
         return False
 
@@ -1792,6 +1796,8 @@ class Masker:
         "Surname, First" form followed by the same surname again ("First Surname, First2 Surname": a list)."""
         if d.kind != "PERSON" or not d.full_text or d.need not in ("", "comma"):
             return False
+        if d.need != "comma" and "\n" not in text[d.start:d.end]:
+            return False  # neither case can hold: no line break inside, no "Surname, First" form
         firsts, sur = nm.split_person(d.full_text)
         if not firsts or not sur:
             return False

@@ -2,9 +2,9 @@
 
 - "a.m." and "p.m." after a time are not the dotted initials of a known person: in English text the last check of
   the masker (the canary, ``Masker.scan``) keeps the capitals rule for initials, as the masking pass does;
-- a word after a phone number ("..., if anything") is not a person: it came from a street read as a person ("Lon y
-  Garn", see the particle rule) whose initials the canary then found in lower case;
-- a first name alone after a house number ("7 Lon") is not a person.
+- a word after a phone number (", once through") is not a person: it came from a street read as a person ("Rhys y
+  Bont", see the particle rule) whose initials the canary then found in lower case;
+- a first name alone after a house number ("31 Rhys y Bont") is not a person.
 
 Invented data only.
 """
@@ -34,15 +34,16 @@ def test_capital_initials_are_still_found_by_the_canary():
 
 def test_word_after_a_phone_is_not_a_person():
     m = _masker()
-    m.mask("Mr and Mrs ap Gwynfor\nTy Hir\n7 Lon y Felindre\nLlanfyllin\n")
-    t = "Please call me on my mobile, 07700 900555, if anything is unclear. Lifts are at 9 a.m. daily."
+    m.mask("Mr and Mrs ap Gwynfor\nRhosyn Cottage\n31 Rhys y Bont\nChester\n")
+    t = ("If the courier is late, ring the depot desk (01632 960418) and, once through, ask for the yard. "
+         "Gates open at 8 a.m. on weekdays.")
     assert not [s for s in m.scan(t) if s.kind == "PERSON"]
-    assert "if anything" in m.mask(t).text
+    assert "once through, ask" in m.mask(t).text
 
 
 def test_first_name_after_a_house_number_is_not_a_person():
     m = _masker()
-    r = m.mask("Ty Hir\n7 Lon y Felindre\nLlanfyllin\n")
+    r = m.mask("Rhosyn Cottage\n31 Rhys y Bont\nChester\n")
     assert not [s for s in r.spans if s.kind == "PERSON"]
 
 
@@ -51,3 +52,9 @@ def test_french_canary_unchanged_for_initials():
     m.mask("Maître Anatole Marchetti représente la société Quillfern SAS.")
     t = "Approuvé par A. M. le 3 mai 2026."
     assert [s for s in m.scan(t) if s.kind == "PERSON"]
+
+
+def test_post_town_line_under_a_numbered_street_is_not_a_person():
+    m = _masker()
+    r = m.mask("Unit 4\n18 Foundry Row\nChester\nCH1 9ZZ\n\nKind regards,\nHester Lund\n")
+    assert "\nChester\n" in r.text

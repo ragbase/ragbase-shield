@@ -6856,7 +6856,8 @@ jano = jan
 
 # [broad]
 # v0.4.5: first names from the Faker package person lists (MIT License), locales en, en_US, en_GB, en_IE, ga_IE, en_NZ, en_IN, hi_IN, ta_IN, pl_PL, es, es_ES, es_MX, es_CO, pt_PT, pt_BR, it_IT, ro_RO, lt_LT, lv_LV, tr_TR, tw_GH, de_DE, nl_NL, fr_FR, cs_CZ, hr_HR, hu_HU, sl_SI, fi_FI, sv_SE, no_NO, dk_DK, et_EE, id_ID.
-# Folded, Latin letters only, 4+ letters, not already above, ordinary English words and legal Latin dropped.
+# Folded, Latin letters only, 4+ letters (3 letters when two national lists give the name), not already above;
+# ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped.
 # Rebuilt with bench/tools/build_en_first_names_broad.py.
 aada	F
 aaden	M
@@ -7313,6 +7314,7 @@ andrian	M
 andrija	M
 andrius	U
 andrus	M
+ane	F
 anej	M
 anel	U
 anemona	F
@@ -7414,6 +7416,7 @@ ants	M
 antun	M
 antwain	M
 antwon	M
+anu	F
 anunciacion	F
 anuta	F
 anvi	U
@@ -7450,6 +7453,7 @@ argie	F
 argono	M
 argu	M
 arhaan	U
+ari	M
 ariadna	F
 arian	M
 aribert	M
@@ -9340,7 +9344,6 @@ espen	M
 espiridion	M
 esref	M
 essa	F
-essex	M
 essi	F
 estefani	F
 estefania	F
@@ -9400,9 +9403,11 @@ eveliina	F
 evelio	M
 everet	M
 evertt	M
+evi	F
 evija	U
 evrim	F
 evrimer	M
+evy	F
 ewald	M
 ewart	M
 ewelina	F
@@ -10417,6 +10422,7 @@ ihsan	U
 iida	F
 iiris	F
 iisakki	M
+ika	F
 ikhsan	M
 ikin	M
 ikiz	M
@@ -10592,6 +10598,7 @@ iveta	F
 ivica	M
 ivie	F
 ivka	F
+ivo	M
 ivona	F
 ivor	M
 iwan	M
@@ -11660,6 +11667,7 @@ loyola	F
 luberta	F
 lubomir	M
 lubos	M
+luc	M
 lucca	M
 lucentiu	M
 lucero	F
@@ -12008,7 +12016,6 @@ maxx	M
 mayerly	F
 maymie	F
 maynur	F
-mayo	M
 maysa	F
 mayte	F
 mazlum	M
@@ -12218,7 +12225,6 @@ montel	M
 montie	U
 montrell	M
 mordechai	M
-morena	F
 moreno	M
 mortimer	M
 mossie	F
@@ -12630,6 +12636,7 @@ olavi	M
 olca	M
 oldag	M
 oldrich	M
+ole	M
 olegario	M
 oley	M
 olfert	M
@@ -12757,6 +12764,7 @@ ottokar	M
 ottomar	M
 ottone	M
 outi	F
+ove	M
 ovid	M
 ovidio	M
 ovidiu	M
@@ -13718,6 +13726,7 @@ siska	F
 sisko	F
 sissel	F
 sittik	M
+siv	F
 sixten	M
 siya	U
 siylihan	M
@@ -14262,7 +14271,9 @@ ugurtan	M
 ugust	M
 ulakbey	M
 uldis	U
+ulf	M
 ulfet	M
+uli	F
 ulises	M
 ulke	F
 ulkudes	M

@@ -8,20 +8,24 @@ rules found in this text) and returns spans; the masker gives each span the code
    of the same family ("Orsolwen Treloar" when "Ivor Treloar" is known). General property of English names:
    given name(s) then surname.
 2. :func:`initials_mentions`: the initials of a known person ("Fee earner: HQ", "12/10/2026  HQ  0.4") in an
-   initials context: after a label of a law-firm record (fee earner, author, supervisor, timekeeper...), in a time
-   or billing line (a date before, hours or a rate after), declared in brackets after a name, or as in
-   :func:`masker._initials_context`. Inside one text, a group that stood once in such a context is that person in
-   the rest of the text too, unless it is a common English abbreviation.
+   initials context: after a label of a law-firm record (fee earner, author, supervisor, timekeeper...), in a cell
+   of a time or billing line (a date before, hours or a rate after), declared in brackets right after the name of
+   that person, or as in :func:`masker._initials_context`. A common abbreviation ("US", "EU", "SA") needs a label
+   or the own-name bracket. Inside one text, a group that stood once in such a context is that person in the rest
+   of the text too, unless it is a common English abbreviation.
 3. :func:`lowercase_mentions`: the first name of a known person typed in lower case in an informal message ("hi
    wilhelmina", "fergal said"): a paragraph that starts in lower case, a "Subject:" line in lower case, or the display
    name of an e-mail header ("From: fergal <...>").
 
-All patterns are linear: plain alternations of literal words, no nested quantifiers.
+All patterns are linear: plain alternations of literal words, no nested quantifiers. Every check around a match
+reads a bounded window (at most a few hundred characters), so a very long line costs linear time.
 """
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable, Iterable, Optional
 
 from . import locale as lc
@@ -41,21 +45,26 @@ class Person:
     extra: dict = field(default_factory=dict)
 
 
+@lru_cache(maxsize=4096)
+def _parse(value: str) -> tuple[tuple, tuple, str]:
+    """Folded given names, surname words and key of a person value (cached: a dossier repeats its people)."""
+    b = lc.bundle("en")
+    firsts, surname = nm.split_person(value)
+    words = re.findall(r"[^\W\d_][\w'’\-]*", value)
+    if not firsts and len(words) == 1 and fold_word(words[0]) in b.all_first_names:
+        return (fold_word(words[0]),), (), fold_word(words[0])
+    return tuple(fold_word(f) for f in firsts), tuple(surname), nm.surname_key(value) or ""
+
+
 def people(items: Iterable[tuple[str, object, bool]]) -> list[Person]:
     """Known people from ``(value, owner, stored)`` triples."""
-    b = lc.bundle("en")
     out: list[Person] = []
     for value, owner, stored in items:
         value = " ".join(str(value).split())
         if not value:
             continue
-        firsts, surname = nm.split_person(value)
-        words = [w for w in re.findall(r"[^\W\d_][\w'’\-]*", value)]
-        if not firsts and len(words) == 1 and fold_word(words[0]) in b.all_first_names:
-            out.append(Person(value, owner, stored, (fold_word(words[0]),), (), fold_word(words[0])))
-            continue
-        key = nm.surname_key(value)
-        out.append(Person(value, owner, stored, tuple(fold_word(f) for f in firsts), tuple(surname), key or ""))
+        firsts, surname, key = _parse(value)
+        out.append(Person(value, owner, stored, firsts, surname, key))
     return out
 
 
@@ -97,13 +106,30 @@ _MORPH_RE = re.compile(r"(?:ing|ed|ly|ment|ness|tion|sion|ance|ence|ity|ous|ive|
 _ORG_AFTER_RE = re.compile(r"[ \t]*(?:&|\+|and[ \t]+[A-Z])")
 
 
-def _surname_ok(words: tuple, b: lc.Bundle) -> bool:
+def _surname_kind(words: tuple, b: lc.Bundle) -> str:
+    """"strong": a surname that is no English word ("Treloar"); "word": a surname that is also an English word
+    ("Smith", "Holt", "Brown"); "": never used for this rule (too short, a function, calendar, legal, role or
+    company word)."""
     toks = [fold_word(w) for w in words]
     sig = [t for t in toks if t not in lc._PARTICLES_EN]
     if not sig or sum(len(re.sub(r"[^a-z]", "", t)) for t in sig) < 4:
-        return False
-    return not any(t in b.vocab or t in b.stopwords or t in b.common_words or t in b.places or t in b.months_days
-                   or t in b.legal_terms or t in b.roles or t in b.org_generic or t in b.org_suffixes for t in sig)
+        return ""
+    if any(t in b.stopwords or t in b.months_days or t in b.legal_terms or t in b.roles or t in b.org_generic
+           or t in b.org_suffixes for t in sig):
+        return ""
+    if any(t in b.vocab or t in b.common_words or t in b.places for t in sig):
+        return "word"
+    return "strong"
+
+
+def _surname_ok(words: tuple, b: lc.Bundle) -> bool:
+    return _surname_kind(words, b) == "strong"
+
+
+def _english_word(low: str, b: lc.Bundle) -> bool:
+    """An English word of the Shield lists (first names left out)."""
+    return low in b.vocab or low in b.common_words or low in b.stopwords or low in b.months_days \
+        or low in b.places or low in b.legal_terms or low in b.roles
 
 
 def given_word_ok(word: str, b: lc.Bundle) -> bool:
@@ -126,30 +152,51 @@ def given_word_ok(word: str, b: lc.Bundle) -> bool:
     return first or not _MORPH_RE.search(low)
 
 
+def _given_before_word_surname(text: str, s: int, word: str, b: lc.Bundle) -> bool:
+    """The word before a known surname that is also an English word ("Smith", "Holt"): a stricter test, because
+    "Mark Smith as absent" or "Hill" after a heading word read as text. A first name of the lexicon that is no
+    English word ("Siobhan Holt") is accepted anywhere. A first name that is also an English word ("Grace Holt")
+    and a capitalised word the lists do not know ("Fionnghuala Holt") are accepted only inside a sentence, where
+    English capitalises them only as a name."""
+    form = word[:1] + word[1:].lower() if word.isupper() else word
+    low = fold_word(form)
+    if low in b.all_first_names and not _english_word(low, b):
+        return True
+    if lc._starts_sentence(text, s):
+        return False
+    if low in b.all_first_names:
+        return low not in b.stopwords and low not in b.months_days
+    return not lc.dictionary_word(low, "en")
+
+
 def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[[int, int], bool],
                          covered: Callable[[int, int], bool]) -> list[tuple[int, int]]:
     """Spans "Given Surname" where ``Surname`` is the surname of a known person and ``Given`` passes
     :func:`given_word_ok`. ``blocked(s, e)``: the span touches protected text or a company; ``covered(s, e)``: a
     person span already covers it. The surname is matched as written, or in capitals for a name in capitals."""
     b = lc.bundle("en")
-    forms: set[str] = set()
+    forms: dict[str, str] = {}
     for p in persons:
-        if p.surname and _surname_ok(p.surname, b):
+        kind = _surname_kind(p.surname, b) if p.surname else ""
+        if kind:
             s = " ".join(p.surname)
-            forms.add(s)
-            forms.add(s.upper())
+            for f in (s, s.upper()):
+                if forms.get(f) != "strong":
+                    forms[f] = kind
     if not forms:
         return []
     alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
-    rx = re.compile(r"(?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(?:" + alt + r")(?![\w'’\-@])")
+    rx = re.compile(r"(?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(" + alt + r")(?![\w'’\-@])")
     out: list[tuple[int, int]] = []
     for m in rx.finditer(text):
         word = m.group(1)
         s, e = m.start(1), m.end()
-        sur = text[m.end(1):e].strip()
+        sur = m.group(2)
         if word.isupper() != sur.isupper() or (not word.isupper() and sur.isupper()):
             continue
         if not given_word_ok(word, b):
+            continue
+        if forms.get(sur) == "word" and not _given_before_word_surname(text, s, word, b):
             continue
         after = text[e:e + 40]
         if _ORG_AFTER_RE.match(after):
@@ -168,19 +215,30 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
 # ---------------------------------------------------------------------------
 
 # Labels of law-firm records and time recording after which initials name a person (SRA and Law Society practice
-# notes on attendance notes and file records, LEDES and UTBMS time-entry fields: timekeeper, fee earner).
+# notes on attendance notes and file records, LEDES and UTBMS time-entry fields: timekeeper, fee earner), with an
+# optional role noun ("Supervising partner:"), the "taken by" / "noted by" lines of an attendance note and the copy
+# lines of a memo ("cc:", "copy to:"). The label words are case-free; the initials before the last group stay in
+# capitals. Searched only in the 120 characters before a group (see ``_WINDOW``), and every part of the tail starts
+# with a different character, so the search is linear.
 _INI_LABEL_RE = re.compile(
-    r"(?i)\b(?:fee[ \-]?earners?|authors?|supervisors?|supervising|prepared[ \t]+by|requested[ \t]+by|"
+    r"(?<![\w\-])(?i:fee[ \-]?earners?|authors?|supervisors?|supervising|prepared[ \t]+by|requested[ \t]+by|"
     r"approved[ \t]+by|reviewed[ \t]+by|checked[ \t]+by|drafted[ \t]+by|dictated[ \t]+by|typed[ \t]+by|"
-    r"handled[ \t]+by|matter[ \t]+(?:handler|partner|owner)|handler|initials|timekeepers?|"
+    r"handled[ \t]+by|taken[ \t]+by|noted[ \t]+by|note[ \t]+by|recorded[ \t]+by|"
+    r"matter[ \t]+(?:handler|partner|owner)|handler|initials|timekeepers?|"
     r"responsible[ \t]+(?:attorney|partner|solicitor|lawyer|person)|billing[ \t]+(?:attorney|partner)|"
-    r"(?:attending|instructing)[ \t]+(?:solicitor|lawyer)|staff|typist)"
-    r"[ \t]*[:.\-–]?[ \t]*(?:[A-Z]{2,4}[ \t]*[/,&][ \t]*)*$")
+    r"(?:attending|instructing)[ \t]+(?:solicitor|lawyer)|staff|typist|cc|bcc|cop(?:y|ies)[ \t]+to|"
+    r"(?:hourly[ \t]+|billing[ \t]+)?rates?)"
+    r"(?:[ \t]+(?i:partner|solicitor|associate|attorney|lawyer|counsel|paralegal|fee[ \-]?earner))?"
+    r"[ \t]*(?:[:.\-–][ \t]*)?(?:[A-Z]{2,4}[ \t]*[/,&][ \t]*)*$")
 _DATE_BEFORE_RE = re.compile(r"(?:^|[ \t|])\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}[ \t|]+$")
 _DATE_AFTER_RE = re.compile(r"[ \t|]+\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?!\d)")
 _HOURS_AFTER_RE = re.compile(r"[ \t|]+\d{1,3}(?:[.,]\d{1,2})?[ \t]*(?:h|hrs?|hours?)?(?:[ \t|]|$)")
 _RATE_AFTER_RE = re.compile(r"[ \t|]*[$£€][ \t]?\d")
-_BRACKET_RE = re.compile(r"[\w.'’\-][ \t]*\([ \t]*$")
+# A cell or column start in a time sheet or a bill: the start of the line, a tab, a "|" or 2+ spaces before the
+# group. A rate, hours or a date after the group count only there, never in a sentence ("the US $5 million claim").
+_COLUMN_BEFORE_RE = re.compile(r"(?:^|\t|\||[ ]{2})[ \t]*$")
+_WINDOW = 120      # characters read before and after a group: every check is local, so long lines stay linear
+_BASE_WINDOW = 400  # characters given to the shared initials rule of the masker (its checks read the line)
 # Abbreviations of English legal and business text that are never propagated as initials (a direct context is
 # still needed for them): country and state codes, post-nominals, offices, courts, common business terms.
 _COMMON_ABBREV = frozenset("""
@@ -196,17 +254,77 @@ def _abbrev(group: str, b: lc.Bundle) -> bool:
         or low in b.titles or bool(lc.legal_form(group, b))
 
 
-def _initials_context(text: str, s: int, e: int) -> bool:
-    ls = text.rfind("\n", 0, s) + 1
-    le = text.find("\n", e)
-    le = len(text) if le < 0 else le
-    before, after = text[ls:s], text[e:le]
-    if _INI_LABEL_RE.search(before):
+class _Lines:
+    """Line bounds of a text by binary search over its line breaks, and a cached "has a lower-case letter" per
+    line: each line is read once, however many groups it holds."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.nl = [m.start() for m in re.finditer("\n", text)]
+        self._lower: dict[int, bool] = {}
+
+    def bounds(self, pos: int) -> tuple[int, int, int]:
+        i = bisect.bisect_left(self.nl, pos)
+        ls = self.nl[i - 1] + 1 if i > 0 else 0
+        le = self.nl[i] if i < len(self.nl) else len(self.text)
+        return i, ls, le
+
+    def has_lower(self, i: int, ls: int, le: int) -> bool:
+        got = self._lower.get(i)
+        if got is None:
+            got = self._lower[i] = any(c.islower() for c in self.text[ls:le])
+        return got
+
+
+def _own_name_before(before: str, owners: list["Person"]) -> bool:
+    """``before`` ends with the name of one of ``owners`` (the full value or the surname, as written or in
+    capitals) and an opening bracket: "Imelda Quarrie (IQ)" declares the initials of that person."""
+    for p in owners:
+        forms = {p.value}
+        if p.surname:
+            forms.add(" ".join(p.surname))
+        for f in list(forms):
+            forms.add(f.upper())
+        for f in forms:
+            if len(f.split()) <= 4 and re.search(r"(?<![\w'’\-])" + re.escape(f) + r"[ \t]*\([ \t]*$", before):
+                return True
+    return False
+
+
+def _initials_context(text: str, lines: _Lines, s: int, e: int, owners: list["Person"], abbrev: bool) -> bool:
+    """``text[s:e]`` (a group of capitals) stands in an initials context: after a record label, declared in
+    brackets right after the name of its own person, or (not for a common abbreviation) in a time or billing line:
+    a date before it, or hours, a rate or a date after it when the group starts a cell (line start, tab, "|", 2+
+    spaces). Reads at most ``_WINDOW`` characters on each side."""
+    _i, ls, le = lines.bounds(s)
+    w0 = max(ls, s - _WINDOW)
+    if _INI_LABEL_RE.search(text, w0, s):
         return True
-    if _DATE_BEFORE_RE.search(before) or _DATE_AFTER_RE.match(after) or _HOURS_AFTER_RE.match(after) \
-            or _RATE_AFTER_RE.match(after):
+    before, after = text[w0:s], text[e:min(le, e + _WINDOW)]
+    if re.match(r"[ \t]*\)", after) and _own_name_before(before, owners):
         return True
-    return bool(_BRACKET_RE.search(before)) and bool(re.match(r"[ \t]*\)", after))
+    date_before = bool(_DATE_BEFORE_RE.search(before))
+    if abbrev:
+        # "US", "EU", "AN": only a label, an own-name bracket, or a whole time-entry row (a date column before the
+        # group and hours or a rate after it: the LEDES / UTBMS row "date, timekeeper, hours, rate") makes them
+        # initials
+        return date_before and bool(_HOURS_AFTER_RE.match(after) or _RATE_AFTER_RE.match(after))
+    if date_before:
+        return True
+    if _COLUMN_BEFORE_RE.search(before) and (_DATE_AFTER_RE.match(after) or _HOURS_AFTER_RE.match(after)
+                                             or _RATE_AFTER_RE.match(after)):
+        return True
+    return False
+
+
+def _base_context(base_context: Callable[[str, int, int], bool], text: str, lines: _Lines, s: int, e: int) -> bool:
+    """The shared initials rule of the masker on a window of the line around the group (it reads the whole
+    line; on a very long line, only the ``_BASE_WINDOW`` characters on each side)."""
+    _i, ls, le = lines.bounds(s)
+    if re.search(r"\([ \t]*$", text[max(ls, s - 4):s]):
+        return False  # "(XX)": a defined term as often as initials; only the own-name bracket counts (above)
+    w0, w1 = max(ls, s - _BASE_WINDOW), min(le, e + _BASE_WINDOW)
+    return base_context(text[w0:w1], s - w0, e - w0)
 
 
 def initials_mentions(text: str, persons: list[Person], *,
@@ -227,6 +345,8 @@ def initials_mentions(text: str, persons: list[Person], *,
     pick = {g: _pick(ps) for g, ps in owners.items()}  # None: two different people (the masker mints a code)
     if not pick:
         return []
+    abbrev = {g: _abbrev(g, b) for g in pick}
+    lines = _Lines(text)
     alt = "|".join(sorted(pick, key=len, reverse=True))
     rx = re.compile(r"(?<![\w&/.\-])(" + alt + r")(?![\w&\-]|\.\w)")
     hits = [(m.start(), m.end(), m.group()) for m in rx.finditer(text)]
@@ -234,21 +354,20 @@ def initials_mentions(text: str, persons: list[Person], *,
     out: list[tuple[int, int, Optional[Person]]] = []
     rest = []
     for s, e, g in hits:
-        if _initials_context(text, s, e) or base_context(text, s, e):
+        if _initials_context(text, lines, s, e, owners[g], abbrev[g]) \
+                or (not abbrev[g] and _base_context(base_context, text, lines, s, e)):
             sure.add(g)
             out.append((s, e, pick[g]))
         else:
             rest.append((s, e, g))
     for s, e, g in rest:
-        if g not in sure or _abbrev(g, b) or pick[g] is None:
+        if g not in sure or abbrev[g] or pick[g] is None:
             continue
-        ls = text.rfind("\n", 0, s) + 1
-        le = text.find("\n", e)
-        le = len(text) if le < 0 else le
-        if not any(c.islower() for c in text[ls:le]):
+        i, ls, le = lines.bounds(s)
+        if not lines.has_lower(i, ls, le):
             continue  # a heading in capitals
-        prev = re.search(r"([^\W\d_]+)[^\w]*$", text[ls:s])
-        nxt = re.match(r"[^\w]*([^\W\d_]+)", text[e:le])
+        prev = re.search(r"([^\W\d_]+)[^\w]*$", text[max(ls, s - _WINDOW):s])
+        nxt = re.match(r"[^\w]*([^\W\d_]+)", text[e:min(le, e + _WINDOW)])
         if (prev and prev.group(1).isupper() and len(prev.group(1)) > 1 and prev.group(1) not in sure) or \
                 (nxt and nxt.group(1).isupper() and len(nxt.group(1)) > 1 and nxt.group(1) not in pick):
             continue  # a run of capitals: a code or a heading
@@ -260,8 +379,22 @@ def initials_mentions(text: str, persons: list[Person], *,
 # 3. A known first name in lower case in an informal message
 # ---------------------------------------------------------------------------
 
-_HEADER_NAME_RE = re.compile(r"(?im)^[ \t>]*(?:from|to|cc|bcc|reply-to|sender)[ \t]*:[ \t]*")
+_HEADER_NAME_RE = re.compile(r"(?i)[ \t>]*(?:from|to|cc|bcc|reply-to|sender)[ \t]*:[ \t]*")
 _SUBJECT_RE = re.compile(r"(?im)^[ \t>]*(?:subject|re)[ \t]*:[ \t]*(?:(?:re|fwd?|fw)[ \t]*:[ \t]*)*")
+# Cues that a lower-case word that is also an English word ("drew", "miles", "rose") is a name in a chat: a
+# greeting or a copy line right before it, or an "@"; the first word of its line followed by "," "-" or ":" (it
+# addresses the person); a sign-off alone at the end of its line after a sentence end.
+_LC_AT_BEFORE_RE = re.compile(r"@[ \t]*$")
+# Frequent English verbs right after a name used as the subject of a sentence ("rose gets sick", "drew rang"),
+# added to the masker's list ``_EN_SUBJECT_VERB_RE`` (third person and past forms of the most frequent English verbs)
+_LC_SUBJECT_VERB_RE = re.compile(
+    r"[ \t]+(?:gets|got|goes|went|comes|came|rang|rings|knows|knew|feels|felt|seems|seemed|loves|hates|likes|liked|"
+    r"sends|sent|sees|saw|makes|made|takes|took|gives|gave|says|said|is|was|has|had|does|did|will|would|can|could|"
+    r"isn['’]t|wasn['’]t|doesn['’]t|didn['’]t|won['’]t|can['’]t|wants|wanted|needs|needed|thinks|thought)\b")
+_LC_VOCATIVE_AFTER_RE = re.compile(r"[ \t]*[,:\-–]")
+_LC_LINE_START_RE = re.compile(r"(?:^|\n)[ \t>]*$")
+_LC_SIGNOFF_BEFORE_RE = re.compile(r"(?:^|\n|[.?!,])[ \t>]*$")
+_LC_SIGNOFF_AFTER_RE = re.compile(r"[ \t!.]*(?:\n|$)")
 
 
 def _casual_zones(text: str) -> list[tuple[int, int]]:
@@ -285,16 +418,42 @@ def _casual_zones(text: str) -> list[tuple[int, int]]:
         le = len(text) if le < 0 else le
         if text[m.end():m.end() + 1].islower():
             zones.append((m.end(), le))
-    return zones
+    return sorted(zones)
+
+
+def _in_zones(zones: list[tuple[int, int]], starts: list[int], s: int, e: int) -> bool:
+    """``[s, e)`` lies inside one of ``zones`` (sorted by start; paragraph zones never overlap each other and a
+    subject zone lies inside one line, so the zone that starts last before ``s`` and the one before it decide)."""
+    k = bisect.bisect_right(starts, s) - 1
+    for j in (k, k - 1):
+        if 0 <= j < len(zones) and zones[j][0] <= s and e <= zones[j][1]:
+            return True
+    return False
 
 
 def _header_display_name(text: str, s: int, e: int) -> bool:
-    """``text[s:e]`` is the display name of an e-mail header ("From: fergal <f.q@example.test>")."""
-    ls = text.rfind("\n", 0, s) + 1
-    head = _HEADER_NAME_RE.match(text, ls)
-    if head is None or not re.fullmatch(r"[\w'’\- \t]*", text[head.end():s]):
+    """``text[s:e]`` is the display name of an e-mail header ("From: fergal <f.q@example.test>", also in quotes:
+    'From: "fergal" <...>'). Only a header line whose name starts in its first 200 characters."""
+    ls = text.rfind("\n", max(0, s - 201), s)
+    if ls < 0 and s > 200:
         return False
-    return bool(re.match(r"[\w'’\- \t]*<[^<>\s]+@", text[e:e + 120]))
+    ls += 1
+    head = _HEADER_NAME_RE.match(text, ls)
+    if head is None or not re.fullmatch(r"[\w'’\- \t\"“]*", text[head.end():s]):
+        return False
+    return bool(re.match(r"[\w'’\- \t]*[\"”]?[ \t]*<[^<>\s]+@", text[e:e + 120]))
+
+
+def _chat_cue(text: str, s: int, e: int, salute: "re.Pattern[str]", subject_verb: "re.Pattern[str]") -> bool:
+    """A lower-case known first name that is also an English word reads as the person only with a cue."""
+    before = text[max(0, s - 40):s]
+    if salute.search(before) or _LC_AT_BEFORE_RE.search(before):
+        return True
+    if _LC_LINE_START_RE.search(before) and _LC_VOCATIVE_AFTER_RE.match(text, e):
+        return True
+    if subject_verb.match(text, e) or _LC_SUBJECT_VERB_RE.match(text, e):
+        return True
+    return bool(_LC_SIGNOFF_BEFORE_RE.search(before) and _LC_SIGNOFF_AFTER_RE.match(text, e))
 
 
 def lowercase_mentions(text: str, persons: list[Person], *,
@@ -302,10 +461,14 @@ def lowercase_mentions(text: str, persons: list[Person], *,
                        is_common: Callable[[str], bool]) -> list[tuple[int, int, Optional[Person]]]:
     """Known first names (3+ letters, also the diminutives of the nickname table) written in lower case in an
     informal part of the text, or as the display name of an e-mail header. A first name that is also an English
-    word ("rose", "mark") must read as a name there (``common_ok``, the masker's chat rule); a function word
-    ("will", "may") and a chat abbreviation never count. None as the person: the first name of two different
-    known people (the masker gives the mention its own code, never one of theirs)."""
+    word ("rose", "drew", "miles") must read as a name there: the masker's chat rule (``common_ok``) and a chat
+    cue (a greeting before it, a vocative, a verb after it, a sign-off); a function word ("will", "may") and a
+    chat abbreviation never count. None as the person: the first name of two different known people (the masker
+    gives the mention its own code, never one of theirs)."""
+    from .masker import _EN_SUBJECT_VERB_RE  # the masker imports this module: read at call time
+
     b = lc.bundle("en")
+    salute = lc.salute_before_re("en")
     owners: dict[str, list[tuple[Person, bool]]] = {}
     for p in persons:
         if not p.firsts:
@@ -329,15 +492,17 @@ def lowercase_mentions(text: str, persons: list[Person], *,
     if not pick:
         return []
     zones = _casual_zones(text)
+    starts = [z[0] for z in zones]
     alt = "|".join(re.escape(t) for t in sorted(pick, key=len, reverse=True))
     rx = re.compile(r"(?<![\w'’@./\-])(" + alt + r")(?![\w@\-]|['’][^\Ws]|\.\w)")
     out: list[tuple[int, int, Optional[Person]]] = []
     for m in rx.finditer(text):
         s, e, tok = m.start(), m.end(), m.group()
         header = _header_display_name(text, s, e)
-        if not header and not any(zs <= s and e <= ze for zs, ze in zones):
+        if not header and not _in_zones(zones, starts, s, e):
             continue
-        if not header and is_common(tok) and not common_ok(text, s, e, tok):
+        if not header and (is_common(tok) or _english_word(tok, b)) and not (
+                common_ok(text, s, e, tok) and _chat_cue(text, s, e, salute, _EN_SUBJECT_VERB_RE)):
             continue
         out.append((s, e, pick[tok]))
     return out

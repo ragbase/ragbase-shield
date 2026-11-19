@@ -3,8 +3,8 @@
 - Welsh patronymics "ap", "ab", "ferch", "verch"; Irish "Ní", "Ó", "Uí" (with their accent); "St." / "St", "Van",
   "De" written with a capital inside a name; hyphenated surnames; names in capitals ("NAME AP NAME");
 - "X ap Y", "X ferch Y", "X Ní Y", "X Ó Y" are a person even when the lexicon does not know X;
-- Spanish "y" joins two surnames only after a surname, never right after a first name ("7 Lon y Garn" is a Welsh
-  street, not "Lon y Garn" the person).
+- Spanish "y" joins two surnames only after a surname, never right after a first name ("31 Rhys y Bont" is a
+  street, not "Rhys y Bont" the person).
 
 Invented data only.
 """
@@ -49,9 +49,9 @@ def test_saint_particle_and_hyphenated_surname():
 
 
 def test_spanish_y_only_between_surnames():
-    out, persons = _run(["Juan Carlos Ibarra y Montoya attended.\nBryn Hir\n7 Lon y Garn\nLlanfyllin\n"])
+    out, persons = _run(["Juan Carlos Ibarra y Montoya attended.\nRhosyn Cottage\n31 Rhys y Bont\nChester\n"])
     assert "Juan Carlos Ibarra y Montoya" in persons
-    assert not any(p.startswith("Lon") for p in persons)
+    assert not any(p.startswith("Rhys") for p in persons)
 
 
 def test_particle_words_in_ordinary_text_are_not_names():

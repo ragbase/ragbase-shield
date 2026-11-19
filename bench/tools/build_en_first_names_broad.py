@@ -25,6 +25,12 @@ Rules:
 - a name that is also an ordinary English word is dropped: the English word lists of Shield (stop words, months,
   vocabulary, legal terms, roles, places, titles) and, when ``--words`` is given, every lower-case entry of that
   word list (on macOS and most Linux systems /usr/share/dict/words, Webster's Second International, public domain);
+- a name that is also the name of a place is dropped (v0.4.5 review): the Shield place list (the [places] section of
+  en_common_words.txt) and the one-word place names of the Faker address lists of the same package (countries,
+  counties, states, provinces and cities of the en, en_GB, en_IE, en_US, en_AU, en_CA, en_IN and en_NZ locales):
+  "Essex", "Mayo" are counties, not first names in an English legal text;
+- a name of 3 letters is kept only when at least two locales other than the plain "en" list give it (two national
+  name lists confirm it is a name, not an abbreviation such as "sys" or "irl"), and it is no English word;
 - sex column: F or M when the name is only in the female or male list of the sources, U otherwise.
 """
 from __future__ import annotations
@@ -43,11 +49,14 @@ LOCALES = (
     "es_CO", "pt_PT", "pt_BR", "it_IT", "ro_RO", "lt_LT", "lv_LV", "tr_TR", "tw_GH", "de_DE", "nl_NL", "fr_FR",
     "cs_CZ", "hr_HR", "hu_HU", "sl_SI", "fi_FI", "sv_SE", "no_NO", "dk_DK", "et_EE", "id_ID",
 )
+PLACE_LOCALES = ("en", "en_GB", "en_IE", "en_US", "en_AU", "en_CA", "en_IN", "en_NZ")
+PLACE_ATTRS = ("countries", "counties", "states", "provinces", "cities")
 SECTION = "broad"
 HEADER = (
     "# [broad]\n"
     "# v0.4.5: first names from the Faker package person lists (MIT License), locales {locales}.\n"
-    "# Folded, Latin letters only, 4+ letters, not already above, ordinary English words and legal Latin dropped.\n"
+    "# Folded, Latin letters only, 4+ letters (3 letters when two national lists give the name), not already above;\n"
+    "# ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped.\n"
     "# Rebuilt with bench/tools/build_en_first_names_broad.py.\n"
 )
 _NAME_RE = re.compile(r"[a-z]+(?:['\-][a-z]+)*")
@@ -110,6 +119,22 @@ def english_words(extra: str | None) -> set[str]:
     return words
 
 
+def place_names() -> set[str]:
+    """One-word place names of the Faker address lists (multi-word places such as "Costa Rica" are skipped: their
+    words alone are no place)."""
+    out: set[str] = set()
+    for loc in PLACE_LOCALES:
+        try:
+            prov = importlib.import_module("faker.providers.address." + loc).Provider
+        except ImportError:
+            continue
+        for attr in PLACE_ATTRS:
+            for v in names_of(getattr(prov, attr, ())):
+                if isinstance(v, str) and len(v.split()) == 1:
+                    out.add(fold(v))
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("faker_root", help="folder that holds the 'faker' package (a site-packages folder)")
@@ -124,8 +149,9 @@ def main() -> None:
             name = line.split("\t")[0].split("=")[0].strip()
             if name:
                 have.add(fold(name))
-    stop = english_words(args.words)
+    stop = english_words(args.words) | place_names()
     sex: dict[str, set[str]] = {}
+    three_locales: dict[str, set[str]] = {}
     used, missing = [], []
     for loc in LOCALES:
         try:
@@ -141,10 +167,16 @@ def main() -> None:
                 if not isinstance(raw, str):
                     continue
                 name = fold(raw)
-                if not _NAME_RE.fullmatch(name) or sum(c.isalpha() for c in name) < 4:
+                letters = sum(c.isalpha() for c in name)
+                if not _NAME_RE.fullmatch(name) or letters < 3:
                     continue
                 if name in have or name in stop or name in LEGAL_LATIN:
                     continue
+                if letters == 3:
+                    if loc != "en":
+                        three_locales.setdefault(name, set()).add(loc)
+                    if len(three_locales.get(name, ())) < 2:
+                        continue
                 sex.setdefault(name, set()).add(s)
     rows = []
     for name in sorted(sex):

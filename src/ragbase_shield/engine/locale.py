@@ -381,13 +381,30 @@ _CAP_PARTICLES_EN = frozenset({"ap", "ab", "ferch", "verch", "ni", "nic", "o", "
 # their accent (an "O" or "Ni" without accent is ambiguous); "Nic" and "Mac" are also first names or words.
 _PATRONYMIC_EN = frozenset({"ap", "ab", "ferch", "verch"})
 # v0.4.5: labels of court forms, deeds, statements and records whose value is a person, at the start of a line,
-# with their colon; and the conformed signature "/s/ Name" of US electronic filings (CM/ECF practice)
+# with their colon; and the conformed signature "/s/ Name" of US electronic filings (CM/ECF practice). The labels
+# of a party ("party" group: claimant, defendant, tenant, client...) also take a company ("Defendant: Halvex
+# Motors"), so there the first word must be a known first name; the person-only labels (witness, deponent,
+# declarant, affiant, counsel, testator, deceased, signature, /s/) also take a first name the lexicon does not know.
 _LABEL_PERSON_RE = re.compile(
-    r"(?i)^[ \t>*\-|]*(?:(?:name(?:[ \t]+of[ \t]+(?:client|deponent|witness|applicant|claimant|defendant|respondent|"
-    r"child|deceased|testator|employee|counsel))?|full[ \t]+name|client(?:[ \t]+name)?|counsel|witness|deponent|"
-    r"declarant|affiant|testat(?:or|rix)|deceased|execut(?:or|rix)|beneficiary|settlor|claimant|defendant|applicant|"
-    r"respondent|appellant|petitioner|plaintiff|patient|child|employee|tenant|guarantor|borrower|attention|attn|"
+    r"(?i)^[ \t>*\-|]*(?:(?:(?P<party>name[ \t]+of[ \t]+(?:client|applicant|claimant|defendant|respondent)|"
+    r"client(?:[ \t]+name)?|execut(?:or|rix)|beneficiary|settlor|claimant|defendant|applicant|respondent|appellant|"
+    r"petitioner|plaintiff|tenant|guarantor|borrower|attention|attn)|"
+    r"name(?:[ \t]+of[ \t]+(?:deponent|witness|child|deceased|testator|employee|counsel))?|full[ \t]+name|counsel|"
+    r"witness|deponent|declarant|affiant|testat(?:or|rix)|deceased|patient|child|employee|"
     r"signed(?:[ \t]+by)?|signature)[ \t]*:|/s/)[ \t]*$")
+_LABEL_MAX = 80  # a label line prefix longer than this is no label: the search reads at most this much
+# v0.4.5: words that end the name of a place or a building, not a surname ("Hampton Wick", "Charlotte Square",
+# "Warwick Castle"): the feature words of UK and US place names (Ordnance Survey Open Names local types, USPS
+# Publication 28 street suffixes, English place-name elements). Words that are also frequent surnames (Hill, Green,
+# Wood, Hall, Heath, Lane, Park, Marsh, Lake, Cross, Bay, Church, Lodge, Mills) are left out on purpose.
+_PLACE_END_EN = frozenset({
+    "castle", "wick", "abbey", "priory", "cathedral", "minster", "palace", "bridge", "quay", "wharf", "harbour",
+    "harbor", "pier", "marina", "airport", "station", "junction", "reservoir", "estuary", "forest", "moor", "downs",
+    "fen", "common", "vale", "valley", "gardens", "square", "crescent", "terrace", "parade", "circus", "barracks",
+    "hospital", "college", "university", "school", "chapel", "village", "town", "city", "county", "borough",
+    "island", "isle", "beach", "sands", "falls", "springs", "heights", "manor", "farm", "gate", "road", "avenue"})
+# v0.4.5: a lower-case preposition of place right before a word ("in", "near", "into", "throughout", "across")
+_PLACE_PREP_BEFORE_RE = re.compile(r"(?<![\w'’])(?:in|near|into|throughout|across)[ \t]+$")
 _PATRONYMIC_ACCENTED = frozenset({"ní", "ó", "uí"})
 _NAME_CONNECT = frozenset({"&", "and", "of", "the", "for"})
 # v0.4 (T3): the word of a firm name after "&" or "and" ("Halberd & Co.", "Velltry and Company")
@@ -905,24 +922,40 @@ class _Rules:
         "Witness:", "Deponent:", "Name of client:") or after the conformed signature "/s/" of US court filings
         (CM/ECF practice), with a first name the lexicon does not know: 2 to 4 capitalised name words alone up to
         the end of the line, a comma or a bracket. Not a company (a legal form or a company word ends it)."""
-        if not run or not run[0].cap or run[0].upper:
+        if not run or not run[0].cap:
             return
-        ls = self.text.rfind("\n", 0, run[0].start) + 1
-        if not _LABEL_PERSON_RE.search(self.text[ls:run[0].start]):
+        start = run[0].start
+        ls = self.text.rfind("\n", max(0, start - _LABEL_MAX), start)
+        if ls < 0 and start > _LABEL_MAX:
             return
+        label = _LABEL_PERSON_RE.search(self.text[ls + 1:start])
+        if not label:
+            return
+        upper = run[0].upper  # v0.4.5: a value written in capitals ("WITNESS: FFION ELLERBY") is read in capitals
         n = len(run)
         k = 0
         while k < n and k < 4 and not (k and (run[k].comma or run[k].newline or run[k].column)):
             t = run[k]
-            if not (t.cap and not t.upper and not t.poss and self.person_word(t, allow_place=False)) \
-                    and not (k and self.particle(run, k)):
+            if upper:
+                ok = self.name_word_as_written(t, True)
+            else:
+                ok = t.cap and not t.upper and not t.poss and self.person_word(t, allow_place=False)
+            if not ok and not (k and not upper and self.particle(run, k)) \
+                    and not (k and upper and t.low in _PATRONYMIC_EN):
                 break
             k += 1
-        if k < 2 or self.particle(run, k - 1):
+        if k < 2 or self.particle(run, k - 1) or run[k - 1].low in _PATRONYMIC_EN:
             return
+        f0 = run[0].low
+        first_known = f0 in self.b.all_first_names
+        first_word = f0 in self.b.vocab or f0 in self.b.common_words or f0 in self.b.stopwords or f0 in self.b.places
+        if label.group("party") and not first_known:
+            return  # "Defendant: Halvex Motors": a party label needs a known first name
         last = run[k - 1]
-        if last.low in self.b.vocab or last.low in self.b.common_words or last.low in self.b.places:
+        if last.low in self.b.vocab or last.low in self.b.places:
             return  # the surname must be a proper name, not a word ("Counsel: Senior Partner")
+        if last.low in self.b.common_words and first_word:
+            return  # "Claimant: Grace Church": a word before a surname-like word reads as a name of a place
         if k < n and not (run[k].comma or run[k].newline or run[k].column):
             return  # more words follow: a sentence or a company, not a name alone
         if self.text[run[k - 1].raw_end:run[k - 1].raw_end + 1] not in ("", "\n", "\r", ",", "(", " ", "\t", ";"):
@@ -999,6 +1032,8 @@ class _Rules:
                 continue
             if t.upper != sur[-1].upper and t.upper and not sur[-1].upper:
                 continue  # "PRIYA Thurlowe": an acronym or a heading word, not the English name order
+            if sur[-1].low in _PLACE_END_EN and not sur[-1].upper:
+                continue  # v0.4.5: "Hampton Wick", "Warwick Castle": a place, not a first name and a surname
             if not strong:
                 weak_sur = all(s.low in self.b.common_words or s.low in self.b.places or s.low in self.b.vocab
                                for s in sur)
@@ -1015,6 +1050,10 @@ class _Rules:
             return
         if i > 0 and run[i - 1].digit and not t.comma:
             return  # v0.4.5: after a number ("7 Lon y Garn", a house number) a first name alone is a street word
+        if t.newline and (i + 1 >= len(run) or run[i + 1].newline) and self._after_house_number_line(t.start):
+            return  # v0.4.5: the post town line under "12 Some Street" (Royal Mail address layout), not a person
+        if _PLACE_PREP_BEFORE_RE.search(self.text, max(0, t.start - 16), t.start):
+            return  # v0.4.5: "the farm is in Bala", "near Florence": after a place preposition a lone name is a place
         n = len(run)
         if i + 1 < n and not run[i + 1].comma and run[i + 1].cap and not run[i + 1].initial \
                 and (run[i + 1].low in self.b.org_suffixes or self.form(run[i + 1])):
@@ -1032,6 +1071,15 @@ class _Rules:
             if re.match(r"[ \t]+<?@", self.text[t.raw_end:t.raw_end + 3]):
                 return
         self.add(t, t, "PERSON", 2, "first_alone")
+
+    def _after_house_number_line(self, pos: int) -> bool:
+        """v0.4.5: the line before the line of ``pos`` starts with a building number and a word ("31 Mill Row"),
+        and ``pos`` is the first word of its line. Reads at most 160 characters back."""
+        ls = self.text.rfind("\n", max(0, pos - 80), pos)
+        if ls < 0 or self.text[ls + 1:pos].strip(" \t"):
+            return False
+        pls = self.text.rfind("\n", max(0, ls - 80), ls) + 1
+        return bool(re.match(r"[ \t]*\d{1,5}[A-Za-z]?,?[ \t]+[^\W\d_]", self.text[pls:ls]))
 
     def rule_surname_first(self, run: list[_Tok]) -> None:
         """"Thurlowe, Priya" (headers, lists, signatures)."""

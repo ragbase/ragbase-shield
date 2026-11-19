@@ -39,14 +39,15 @@ def test_initials_in_time_and_billing_lines():
     assert "WT" not in out
 
 
-def test_initials_after_a_requested_by_label_and_a_rate():
-    intake = "Requested by:      WT / Odhran Pellett\nRates:             WT $640; trainee $210\n"
+def test_initials_after_an_approved_by_label_and_a_rates_label():
+    intake = ("Instructions received from the client on 4 March.\nApproved by -> WT & Odhran Pellett\n"
+              "Hourly rates: WT £395, paralegal £150\n")
     out, persons = _run([INTRO, intake])
     assert persons.count("WT") == 2
 
 
-def test_initials_signature_of_an_attendance_note():
-    note = "Telephone attendance on the client about the hearing date.\n\nTime: 0.3 hours. WT 02/11/2026\n"
+def test_initials_at_the_start_of_a_time_line():
+    note = "Call with the client about the hearing date. Engaged 18 minutes.\n\nWT\t05/03/2026\n"
     out, persons = _run([INTRO, note])
     assert "WT" in persons
 
