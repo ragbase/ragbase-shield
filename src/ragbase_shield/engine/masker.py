@@ -31,6 +31,7 @@ from typing import Callable, Iterable, Optional
 
 from . import detectors as det
 from . import directory as dr
+from . import en_orgs
 from . import en_people as enp
 from . import locale as lc
 from . import merge as mg
@@ -1711,8 +1712,11 @@ class Masker:
         # refinement (legal-form span policy, company span edges, companies named by an e-mail domain of the text
         # or of the dossier directory, declared acronyms, same-surface propagation)
         for r in nm.detect_names(text, lang=lang, protected=protected, domains=self._domains()):
-            if protected.overlaps(r.start, r.end) or code_like.overlaps(r.start, r.end):
+            if code_like.overlaps(r.start, r.end):
                 continue
+            if protected.overlaps(r.start, r.end) and not (
+                    lang == "en" and r.kind == "ORG" and en_orgs.county_led(text, r.start, r.end, r.rule)):
+                continue  # v0.4.5 r2: "Pecos Vale County Mutual Insurance Company" is a company, not the county
             if r.rule == "domain_form" and self._dir_person_surface(text[r.start:r.end]):
                 continue  # v0.4 (T4): a person of the dossier named like a domain ("Jane Doe" of janedoe.example)
             rule_cands.append(_Cand(r.start, r.end, r.kind, "rule", r.priority, rule=r.rule))
@@ -1720,8 +1724,12 @@ class Masker:
         if lang == "en":
             rule_cands = self._t5_rules(text, rule_cands, cover)  # v0.4 (T5): readings the dossier refutes
         cands.extend(rule_cands)
-        cands.extend(c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
-                     if not code_like.overlaps(c.start, c.end))
+        ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
+                     if not code_like.overlaps(c.start, c.end)]
+        en_terms = en_orgs.DefinedTerms(text) if lang == "en" else None
+        if en_terms is not None:
+            ner_cands = [c for c in ner_cands if not self._en_contract_word(text, c, en_terms)]  # v0.4.5 r2
+        cands.extend(ner_cands)
 
         # Known entities first: a rule name that a known name covers exactly is that known entity.
         compounds: list[_Cand] = []
@@ -1792,6 +1800,8 @@ class Masker:
                 d.dropped = True  # v0.4.5: "'Dan T' Pell": a nickname in quotes, not "T. Pell"
             elif lang == "en" and self._en_name_misread(text, d):
                 d.dropped = True  # v0.4.5: "Surname First" over a line break, or a list read as "Surname, First"
+            elif en_terms is not None and self._en_contract_word(text, d, en_terms):
+                d.dropped = True  # v0.4.5 r2: a defined term, a contract word or a US state is not a name
             elif lang == "en" and self._t5_drop(text, d):
                 d.dropped = True  # v0.4 (T5): a name the dossier refutes, a common word, an undeclared acronym
         cands.extend(d for d in dict_cands if not d.dropped)
@@ -1801,6 +1811,26 @@ class Masker:
         self._learn_shapes(text, raw, final)  # v0.2 (DETECTORS)
         self._tally(text, final)  # v0.3 (S2): what the export shows each surface to be
         return final, known
+
+    # ------------------------------------------------------------------
+    # v0.4.5 round 2 (English only): contract words and US states are not names (see ``en_orgs``)
+    # ------------------------------------------------------------------
+
+    def _en_contract_word(self, text: str, c: _Cand, terms: "en_orgs.DefinedTerms") -> bool:
+        """A person or company find of the model or of the dossier's known names that is a defined term of this
+        text, a contract role or deal word ("Closing", "Holder", "Purchased Assets"), a US state read as a person
+        ("Florida"), or a one-word short form of a known company that names a county here ("Kestrel County"). A
+        person after a civility title stays ("Mr Holder")."""
+        if c.kind not in ("PERSON", "ORG"):
+            return False
+        surface = text[c.start:c.end]
+        if c.kind == "ORG" and c.source != "rule" and en_orgs.place_after_short_form(text, c.start, c.end):
+            return True
+        if c.kind == "PERSON" and en_orgs.state_not_person(surface, lc.plain_vocab_word):
+            return True
+        if not terms.covers(surface):
+            return False
+        return not (c.kind == "PERSON" and self._title_re().search(text[max(0, c.start - 24):c.start]))
 
     # ------------------------------------------------------------------
     # v0.4.5 (English only): more forms of the people the dossier knows (see ``en_people``)
@@ -3719,6 +3749,12 @@ class Masker:
             cands = self._dictionary(text, prep.folded, prep.ftoks, [lex.lenient], lex.owners, lenient=True,
                                      split=prep.split)
             cands = [c for c in cands if c.need != "nick"]  # a diminutive is a guess: masked, never a canary hit
+            if self._lang == "en":
+                # v0.4.5 r2: a one-word short form of a company before "County" names the county, and a US state
+                # alone is never the person whose name starts with it ("Florida" of a misread public body)
+                cands = [c for c in cands if not (
+                    (c.kind == "ORG" and en_orgs.place_after_short_form(text, c.start, c.end))
+                    or (c.kind == "PERSON" and en_orgs.state_not_person(text[c.start:c.end], lc.plain_vocab_word)))]
             cands.extend(self._handles(text, [(tok, e, None) for tok, e in lex.handle_tokens]))
             for c in cands:
                 if (c.start, c.end) in seen:

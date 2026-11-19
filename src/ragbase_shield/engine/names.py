@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Iterable, Optional
 
+from . import en_orgs
 from . import lexicon as lx
 from .detectors import IntervalSet
 from .normalize import Folded, PhraseMatcher, fold, fold_word, phrase_tokens, tokens
@@ -3101,7 +3102,7 @@ def _extend_org(text: str, s: int, e: int, lw: _LangWords, get_protected, blocke
             break
         if blocked.overlaps(ts, te):
             break
-        if lw.head(tok):
+        if lw.head(tok) or (lw.lang == "en" and en_orgs.extension_head(low)):  # v0.4.5 r2: "... Chambers"
             if get_protected().overlaps(e, te):
                 break
             new_e = te
@@ -3672,6 +3673,15 @@ def refine_rule_spans(text: str, spans: Iterable[RuleSpan], lang: str = "fr", *,
         e2 = _extend_org(text, sp.start, sp.end, lw, get_protected, blocked)
         if e2 > sp.end:
             out[k] = RuleSpan(sp.start, e2, "ORG", sp.priority, sp.rule)
+    # 3b. v0.4.5 r2 (English): a legal form of one jurisdiction or profession is masked with the name ("X DAC")
+    if lw.lang == "en" and policy == "clear":
+        for k in orgs_k:
+            sp = out[k]
+            e2 = en_orgs.cover_form_end(text, sp.end)
+            if e2 is not None and not blocked.overlaps(sp.end, e2) and not get_protected().overlaps(sp.end, e2):
+                out[k] = RuleSpan(sp.start, e2, "ORG", sp.priority, sp.rule)
+        out = en_orgs.join_crossing_orgs(text, out, lambda s, e, p, r: RuleSpan(s, e, "ORG", p, r))
+        orgs_k = [k for k, sp in enumerate(out) if sp.kind == "ORG"]
     # 4. declared aliases and acronyms
     added: list[RuleSpan] = []
     if "(" in text:

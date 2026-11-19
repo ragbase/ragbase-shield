@@ -99,6 +99,18 @@ pbc	weak
 p.b.c.	strong
 chtd	strong
 chtd.	strong
+# v0.4.5 r2: more forms of the ISO 20275 Entity Legal Forms list (GLEIF) for Ireland (ICAV: Irish Collective
+# Asset-management Vehicles Act 2015; PUC, PULC: public unlimited companies, Companies Act 2014) and the US states
+# (L3C: low-profit limited liability company; RLLP: registered limited liability partnership; F.S.B.: federal
+# savings bank, Home Owners' Loan Act). "WS": the Scottish firm suffix of the Writers to the Signet. Two- and
+# three-letter forms are weak: two name words before them, in capitals.
+icav	strong
+puc	weak
+pulc	strong
+l3c	strong
+rllp	strong
+f.s.b.	strong
+ws	weak
 # spelled-out forms: never a name word, the company name ends before them
 limited liability company
 limited liability partnership
