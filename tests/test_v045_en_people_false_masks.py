@@ -35,7 +35,7 @@ def test_capital_initials_are_still_found_by_the_canary():
 def test_word_after_a_phone_is_not_a_person():
     m = _masker()
     m.mask("Mr and Mrs ap Gwynfor\nRhosyn Cottage\n31 Rhys y Bont\nChester\n")
-    t = ("If the courier is late, ring the depot desk (01632 960418) and, once through, ask for the yard. "
+    t = ("If the courier is late, ring the depot desk (01632 960733) and, once through, ask for the yard. "
          "Gates open at 8 a.m. on weekdays.")
     assert not [s for s in m.scan(t) if s.kind == "PERSON"]
     assert "once through, ask" in m.mask(t).text

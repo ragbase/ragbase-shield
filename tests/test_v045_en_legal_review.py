@@ -27,7 +27,7 @@ def protected(text: str) -> list[str]:
 @pytest.mark.parametrize("text, person, body", [
     ("Between Margery Toller and Dunsford Community NHS Trust, the claim was settled.", "Toller",
      "Dunsford Community NHS Trust"),
-    ("Claimant Oliver Penhallow and Ravensby General NHS Trust attended.", "Penhallow", None),
+    ("Claimant Oliver Trevanick and Ravensby General NHS Trust attended.", "Trevanick", None),
     ("Respondent Dr Esther Quayle and Tamsworth Hospitals NHS Foundation Trust agreed.", "Quayle",
      "Tamsworth Hospitals NHS Foundation Trust"),
 ])
