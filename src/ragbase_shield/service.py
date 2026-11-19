@@ -1094,8 +1094,7 @@ class Service:
             # ordinary word, even when another dossier registered it as a name by mistake ("Base salary"). Minted
             # into this dossier it was spread to every later dossier. Chat-like English (names in lower case are
             # usual there) and French text keep the 0.4.4 rule.
-            surface = text[sp.start:sp.end]
-            return not (surface == surface.lower() and self._english_prose(text, primary or d))
+            return not self._lower_word_in_prose(text, sp, primary or d)
         if sp.start > 0 and text[sp.start - 1] == "@":
             return True
         if not word[0].isupper():
@@ -1103,6 +1102,19 @@ class Service:
         from .engine.normalize import fold_word
 
         return _strong_name_word(fold_word(word))
+
+    def _lower_word_in_prose(self, text: str, sp: Span, d: Dossier) -> bool:
+        """Round 2 (B3): a canary hit that is one name word written all in lower case in English prose of dossier
+        ``d`` ("touch base", "the premium"), not a handle ("@base"): English writes a name with a capital, so the
+        canary leaves it. Used for the values of other dossiers and for the text's own dossier: a word minted there
+        once ("Base" from "Base salary") was otherwise replaced in every lower-case use of that dossier."""
+        if sp.kind not in ("PERSON", "ORG"):
+            return False
+        surface = text[sp.start:sp.end]
+        if not surface or any(c.isspace() for c in surface) or surface != surface.lower() \
+                or not any(c.isalpha() for c in surface) or (sp.start > 0 and text[sp.start - 1] == "@"):
+            return False
+        return self._english_prose(text, d)
 
     def _english_prose(self, text: str, d: Dossier) -> bool:
         """True when ``text`` (a text of dossier ``d``) is English and not chat-like (round 2, B3). The language is
@@ -1147,6 +1159,8 @@ class Service:
             own = primary is not None and d.code == primary.code
             if hits and primary is not None and not own:
                 hits = [h for h in hits if self._foreign_hit(d, text, h, primary)]
+            elif hits and own:
+                hits = [h for h in hits if not self._lower_word_in_prose(text, h, d)]
             if hits:
                 log.warning("RAGbase Shield: %d leftover value(s) of %s replaced in an output", len(hits), d.code)
                 text, edits = self._redact(text, hits, d, own=own, mint_into=primary)
@@ -1173,6 +1187,8 @@ class Service:
             hits = self._leftovers(d, text, prep)
             if hits and primary is not None and d.code != primary.code:
                 hits = [h for h in hits if self._foreign_hit(d, text, h, primary)]
+            elif hits and primary is not None:
+                hits = [h for h in hits if not self._lower_word_in_prose(text, h, d)]
             if hits:
                 return True
         return False

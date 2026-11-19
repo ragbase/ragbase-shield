@@ -92,6 +92,19 @@ def test_the_check_also_holds_for_the_cheap_has_registered_test(en):
     assert svc._has_registered("Our call with Quarrington went well.", svc.registry.get(en["mine"]))
 
 
+def test_own_one_word_value_stays_in_lower_case_english_prose(tmp_path, monkeypatch):
+    # a dossier that holds a one-word value by mistake ("Ledger" from "Ledger review" read as a name): its own
+    # canary no longer replaces the ordinary lower-case word in its English prose, so the mistake does not grow
+    monkeypatch.setenv("RAGBASE_SHIELD_LOCALE", "en")
+    service.reset()
+    mine = _dossier(tmp_path, "solo", "File note.\n", people=["Ledger", "Quarrington"])
+    svc = service.default()
+    text = "Please post the ledger entries before the quarter closes."
+    assert svc.guard_output(text, mine) == text
+    assert "Quarrington" not in svc.guard_output("Quarrington called about the ledger.", mine)
+    assert "quarrington" not in svc.guard_output("ok\nquarrington called\nthx", mine)
+
+
 # ------------------------------------------------------------------------------------------- French: unchanged
 
 @pytest.fixture
