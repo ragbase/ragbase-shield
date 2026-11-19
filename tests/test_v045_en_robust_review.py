@@ -33,9 +33,13 @@ def mask(text: str, lang: str = "en") -> str:
     "Name\tDOB" + "\t" * 50000 + "x",
 ])
 def test_birth_label_before_long_whitespace_is_fast(text):
+    from ragbase_shield.engine import detectors as det
+    t0 = time.perf_counter()
+    list(det._find_birthdate_en(text))
+    assert time.perf_counter() - t0 < 0.5  # the rule alone: about 0.02 s (quadratic before the fix: hours)
     t0 = time.perf_counter()
     mask(text)
-    assert time.perf_counter() - t0 < 0.5
+    assert time.perf_counter() - t0 < 3.0  # the whole engine: about 0.3 s, as 0.4.4; loose for a busy machine
 
 
 # D2 ------------------------------------------------------------------------------------------------------------
