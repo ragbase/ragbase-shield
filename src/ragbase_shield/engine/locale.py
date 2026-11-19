@@ -1578,14 +1578,46 @@ _ACT_RE = re.compile(
 _CAPS_W = r"[A-Z][A-Z'’\-]+"
 _COURT_SEAT_RE = re.compile(
     r"(?<![\w])(?:Court|COURT|Tribunal|TRIBUNAL)[  ](?:sitting|SITTING)[  ](?:at|in|AT|IN)[  ](?:the[  ]|THE[  ])?"
-    + _CAPW + r"(?:[  ]" + _CAPW + r"){0,2}"
+    r"(?P<p>" + _CAPW + r"(?:[  ]" + _CAPW + r")?)"
 )
 _DISTRICT_RE = re.compile(
     r"(?<![\w])(?:(?:Northern|Southern|Eastern|Western|Central|Middle)[  ])?District[  ]of[  ](?:the[  ])?"
-    + _CAPW + r"(?:[  ]" + _CAPW + r"){0,2}"
-    r"|(?<![\w])(?:(?:NORTHERN|SOUTHERN|EASTERN|WESTERN|CENTRAL|MIDDLE)[  ])?(?:DISTRICT|STATE|COMMONWEALTH|COUNTY|"
-    r"PARISH)[  ]OF[  ](?:THE[  ])?" + _CAPS_W + r"(?:[  ]" + _CAPS_W + r"){0,2}"
+    r"(?P<p>" + _CAPW + r"(?:[  ]" + _CAPW + r"){0,3})"
+    r"|(?<![\w])(?:(?:NORTHERN|SOUTHERN|EASTERN|WESTERN|CENTRAL|MIDDLE)[  ])?(?:DISTRICT|STATE|COMMONWEALTH)[  ]OF"
+    r"[  ](?:THE[  ])?(?P<q>" + _CAPS_W + r"(?:[  ]" + _CAPS_W + r"){0,3})"
+    r"|(?<![\w])(?:COUNTY|PARISH)[  ]OF[  ]" + _CAPS_W
 )
+
+
+def _place_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """v0.4.5 (legal): court seats and judicial districts, with the place only: a district or a caption state is
+    a jurisdiction name ("Northern District of New Mexico"), a court seat one or two words that are not a title
+    or a role ("sitting at Leeds District Judge ..." keeps only "Leeds")."""
+    out: list[tuple[int, int]] = []
+    if "itting" in text or "ITTING" in text:
+        for m in _COURT_SEAT_RE.finditer(text):
+            words = m.group("p").split()
+            e = m.end()
+            if len(words) == 2 and (_low(words[1]) in b.titles or _low(words[1]) in b.roles
+                                    or _low(words[1]) in b.legal_terms or _low(words[1]) in ("district", "deputy")):
+                e = m.start("p") + len(words[0])
+            out.append((m.start(), e))
+    if "istrict" in text or "ISTRICT" in text or "OF" in text:
+        for m in _DISTRICT_RE.finditer(text):
+            g = "p" if m.group("p") else "q" if m.group("q") else None
+            if g is None:
+                out.append((m.start(), m.end()))
+                continue
+            words = [_low(w) for w in m.group(g).split()]
+            n = _jurisdiction_at(words, 0) or (1 if words[0] == "columbia" else 0)
+            if not n:
+                continue
+            gs = m.start(g)
+            parts = m.group(g).split()
+            out.append((m.start(), gs + len(" ".join(parts[:n]))))
+    return out
+
+
 # NHS bodies: every NHS trust is named "<place or service> NHS Trust" or "NHS Foundation Trust" (NHS England
 # organisation names); Welsh and Scottish boards end with "Health Board".
 _NHS_RE = re.compile(
@@ -1909,12 +1941,13 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         if released and phrase in released:
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
-    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _COURT_SEAT_RE, _DISTRICT_RE, _NHS_RE,
+    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _NHS_RE,
                _HM_BODY_RE):
         for m in rx.finditer(text):
             spans.append((m.start(), m.end()))
     b = bundle("en")
     spans.extend(_statute_spans(text, b))  # v0.4.5 (legal)
+    spans.extend(_place_spans(text, b))
     spans.extend(_citation_spans(text, b))
     if "(" in text:
         terms = {m.group("t") for m in _CLASS_TERM_RE.finditer(text)

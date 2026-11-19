@@ -90,3 +90,12 @@ def test_french_text_keeps_its_rules():
                  "Mme Odile Ferrand devant le tribunal judiciaire de Lyon.").text
     assert "Brasklin" not in out and "Ferrand" not in out
     assert "tribunal judiciaire de Lyon" in out
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Pending in the Northern District of Ohio Magistrate Judge Pemberly ruled.", "Pemberly"),
+    ("Before the Family Court sitting at Leeds District Judge Varga made an order.", "Varga"),
+    ("DISTRICT OF BRASKLIN HOLDINGS", "BRASKLIN"),
+])
+def test_district_and_seat_protect_the_place_only(text, name):
+    assert not any(name in p for p in protected(text))
