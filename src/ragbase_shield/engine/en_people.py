@@ -193,10 +193,41 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
         return True
     got = lower_seen.get(low)
     if got is None:
-        # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address
-        got = lower_seen[low] = bool(re.search(r"(?<![\w'’\-.@/])" + re.escape(word.lower())
-                                               + r"(?![\w'’\-@/]|\.\w)", text))
+        words = lower_seen.get(_PROSE_WORDS_KEY)
+        if words is None and lower_seen:
+            # B4 (0.4.5): a second word to look up in the same text: read all its prose words in one pass
+            words = lower_seen[_PROSE_WORDS_KEY] = _prose_words(text)
+        if words is not None:
+            got = word.lower() in words
+        else:
+            # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address
+            got = bool(re.search(r"(?<![\w'’\-.@/])" + re.escape(word.lower()) + r"(?![\w'’\-@/]|\.\w)", text))
+        lower_seen[low] = got
     return got
+
+
+_PROSE_WORDS_KEY = "\0prose words"
+_RUN_RE = re.compile(r"[\w'’\-]+")
+
+
+def _prose_words(text: str) -> frozenset:
+    """Every word of ``text`` written as a word of prose: a whole run of word letters (with ' and -) that is never
+    a part of an e-mail address, a handle, a file name or a web address (no ".", "@" or "/" before it, no "@" or
+    "/" after it, no "." and a letter after it). B4 (0.4.5): one pass over the text gives the same answer as the
+    one search per word of :func:`_verb_at_sentence_start`."""
+    out = set()
+    n = len(text)
+    for m in _RUN_RE.finditer(text):
+        s, e = m.span()
+        if s and text[s - 1] in ".@/":
+            continue
+        if e < n and (text[e] in "@/" or (text[e] == "." and e + 1 < n and _WORD_CHAR_RE.match(text, e + 1))):
+            continue
+        out.add(m.group())
+    return frozenset(out)
+
+
+_WORD_CHAR_RE = re.compile(r"\w")
 
 
 _WORD_BEFORE_RE = re.compile(r"([^\W\d_][\w'’\-]*)[ \t]+$")
@@ -226,7 +257,7 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
     # (?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(<surname>)(?![\w'’\-@]) read from left to right without overlap.
     rx = re.compile(r"(?<=[ \t])(" + alt + r")(?![\w'’\-@])")
     out: list[tuple[int, int]] = []
-    lower_seen: dict[str, bool] = {}
+    lower_seen: dict = {}  # folded word -> bool, or the prose words of the text (see _verb_at_sentence_start)
     last = 0
     for m in rx.finditer(text):
         w0 = max(last, m.start() - _WORD_BEFORE_WINDOW)

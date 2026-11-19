@@ -476,6 +476,27 @@ _T9_OWNER_CUE_RE = re.compile(r"(?i)(?<![\w/])(?:account|acct|a/c|employee|emp|s
 _T9_ID_KINDS = ("USERNAME", "ACCOUNT_NUMBER", "EMPLOYEE_ID")
 
 
+# B4 (0.4.5): patterns of ``Masker._context_ok`` compiled once (the same patterns it wrote inline)
+_SENTENCE_STOP_RE = re.compile(r"[.!?;:\n]")
+_SPACE_CAP_RE = re.compile(r"[ \t]+[A-ZÀ-Þ]")
+_CAP_WORD_BEFORE_RE = re.compile(r"[A-ZÀ-Þ][\w'’\-]*[ \t]+$")
+
+
+def drop_text_caches() -> None:
+    """N2 (0.4.5): forget the texts and names that the speed caches of one mask call keep (the last texts of
+    ``_casual_text``, of the US address matches, of the language scores and of the French check of the English
+    ids, and the parsed person names), so that a long-running process holds no client text after a call. The
+    caches only save time inside one call: the output never depends on them."""
+    from . import detectors_en_ids as dei
+
+    _casual_text.cache_clear()
+    det._us_addr_matches.cache_clear()
+    lc._LAST_SCORES[0] = None
+    dei._LAST_FRENCH[0] = None
+    _LINE_MEMO[0] = None
+    enp._parse.cache_clear()
+
+
 def _en_common_word(tok: str) -> bool:
     """A vocabulary, function, calendar, place, legal or title word of English (see ``Masker._common_word``)."""
     b = lc.bundle("en")
@@ -928,14 +949,14 @@ class Masker:
         if need == "dir_slot":
             return self._dir_slot_ok(text, s, e, before)
         if need == "joined":
-            return not re.search(r"[.!?;:\n]", text[s:e])  # "Tavi. Brennholt" is two sentences, not a name
+            return not _SENTENCE_STOP_RE.search(text[s:e])  # "Tavi. Brennholt" is two sentences, not a name
         if need == "title":
             return bool(self._title_re().search(before))
         if need == "salutation":
             if not self._salute_re().search(before):
                 return False
             after = text[e:e + 3]
-            return not re.match(r"[ \t]+[A-ZÀ-Þ]", after)
+            return not _SPACE_CAP_RE.match(after)
         if need == "org":
             return bool(_ORG_BEFORE_RE.search(before) or _ORG_AFTER_RE.match(text[e:e + 14]))
         if need in ("first", "nick", "mid") and self._lang == "en" and self._en_function_first(text, s, e, before):
@@ -949,7 +970,7 @@ class Masker:
                 return False
             if e < len(text) and (text[e] in "-'’" or text[e].isalnum()) and not _possessive_at(text, e):
                 return False  # "Priya's" is Priya (v0.2, English possessive)
-            if re.match(r"[ \t]+[A-ZÀ-Þ]", text[e:e + 3]) or self._title_re().search(before):
+            if _SPACE_CAP_RE.match(text, e, e + 3) or self._title_re().search(before):
                 return False
             if need == "nick" and self._salute_re().search(before):
                 return True
@@ -965,7 +986,7 @@ class Masker:
                 if text[s:s + 1].islower() and self._common_word(fold_word(text[s:e])):
                     return bool(self._salute_re().search(before)) or bool(_PERSON_CUE_BEFORE_RE.search(before[-30:]))
                 return True
-            if re.search(r"[A-ZÀ-Þ][\w'’\-]*[ \t]+$", before):
+            if _CAP_WORD_BEFORE_RE.search(before):
                 return False
             if need == "first":
                 return elided or not _PLACE_BEFORE_RE.search(before)
@@ -1366,6 +1387,8 @@ class Masker:
         dict_names = sorted((c for c in cands if c.source == "dictionary" and c.kind in _NAME_KINDS
                              and not c.dropped), key=lambda c: c.start)
         starts = [c.start for c in dict_names]
+        # B4 (0.4.5): the spans of the strong company rules, read once (the loop never changes them)
+        org_cue_spans = {(c.start, c.end) for c in cands if c.kind == "ORG" and c.source == "rule" and c.priority >= 4}
         for r in cands:
             if r.source not in ("rule", "ner") or r.kind not in _NAME_KINDS or r.dropped:
                 continue
@@ -1384,8 +1407,7 @@ class Masker:
                 org_wins = r.kind == "ORG" and r.priority >= 4 and (
                     all(d.priority <= 2 and d.need != "title" for d in other)
                     or (o_score >= p_score and o_score > 0 and not any(d.need == "title" for d in other)))
-                org_cue_here = any(c.kind == "ORG" and c.source == "rule" and c.priority >= 4
-                                   and c.start == r.start and c.end == r.end for c in cands)
+                org_cue_here = (r.start, r.end) in org_cue_spans
                 partial_only = all(d.priority <= 2 for d in other)
                 # a possessive on a word the export never shows as a first name does not make a company head
                 # word a person ("Northvale's ops team")
@@ -1648,6 +1670,12 @@ class Masker:
         """
         if not text:
             return MaskResult(text=text or "")
+        try:
+            return self._mask(text, keep_known_codes, chat)
+        finally:
+            drop_text_caches()
+
+    def _mask(self, text: str, keep_known_codes: bool, chat: Optional[bool]) -> MaskResult:
         self._chat_hint = chat if chat is None else bool(chat)
         self._watch = []  # v0.3 (S7): the review-step finds of this call
         self._seed_directory()  # v0.3 (S3): every full name of the dossier directory is known before the first mask
@@ -2028,6 +2056,7 @@ class Masker:
     def _apply(self, text: str, final: list[_Cand], known: _Known, idx: dict[tuple[str, str], Entity],
                keep_known_codes: bool = False) -> MaskResult:
         new_entities: list[Entity] = []
+        new_codes: set[str] = set()  # B4 (0.4.5): codes of ``new_entities``, one set lookup per new value
 
         def surface_of(c: _Cand) -> str:
             return c.surface if c.surface is not None else text[c.start:c.end]
@@ -2143,8 +2172,9 @@ class Masker:
                             (c.pending.source if c.pending is not None else c.source) == "ner"
                             or (c.pending is not None and c.pending.mint and (c.kind, norm) in self._t9_minted)):
                         self._t9_made.add(ent.code)  # v0.4 (T9): an entity a model find alone created
-                    if all(ent.code != n.code for n in new_entities) and (ent.kind, ent.norm) not in idx:
+                    if ent.code not in new_codes and (ent.kind, ent.norm) not in idx:
                         new_entities.append(ent)
+                        new_codes.add(ent.code)
                     idx[(ent.kind, ent.norm)] = ent
                     idx[(ent.kind, norm)] = ent
                     known.add(ent)
@@ -3860,25 +3890,73 @@ def _lenient_body(kind: str, value: str) -> str:
 def _initials_context(text: str, s: int, e: int) -> bool:
     """Two capitals ("LP") read as initials only in an initials context: a paraphe or signature line, a list of
     initials ("LP/MD"), a comment author ("[LP]"), a file reference ("N/Réf. 2024/0042/LP", "2025-AB-0442 LP"),
-    or alone on a line (an e-mail sign-off) (R1, CL-02)."""
+    or alone on a line (an e-mail sign-off) (R1, CL-02).
+
+    B4 (0.4.5): the tests read the line once per text (``_line_facts``) and the end of ``before`` with string
+    operations, so a long line is not read again for each candidate. Same answers as the patterns written in the
+    comments."""
     if (s > 0 and text[s - 1].isalnum()) or (e < len(text) and text[e].isalpha()):
         return False
     ls = text.rfind("\n", 0, s) + 1
     le = text.find("\n", e)
     le = len(text) if le < 0 else le
-    before, after = text[ls:s], text[e:le]
-    if not before.strip() and not after.strip(" \t.,-"):
+    first_char, sign_line, ref_end = _line_facts(text, ls, le)
+    # not before.strip(): no character other than white space between the line start and s
+    if first_char >= s and not text[e:le].strip(" \t.,-"):
         return True
-    if _SIGN_LINE_RE.search(text[ls:le]) or _REF_BEFORE_RE.search(before):
+    # _SIGN_LINE_RE.search(line) or _REF_BEFORE_RE.search(before): the first reference cue of the line ends before
+    # s (a cue that a substring ending at s holds is also the first cue of the line, see _line_facts)
+    if sign_line or (ref_end is not None and ref_end <= s):
         return True
-    if re.search(r"[A-Z]{2,4}[ \t]*/[ \t]*$", before) or re.match(r"[ \t]*/[ \t]*[A-Z]{2,4}\b", after):
+    j = s  # text[ls:j] = before.rstrip(" \t")
+    while j > ls and text[j - 1] in " \t":
+        j -= 1
+    # re.search(r"[A-Z]{2,4}[ \t]*/[ \t]*$", before)
+    if j > ls and text[j - 1] == "/":
+        k = j - 1
+        while k > ls and text[k - 1] in " \t":
+            k -= 1
+        if k - 2 >= ls and _TWO_CAPS_RE.fullmatch(text, k - 2, k):
+            return True
+    if re.match(r"[ \t]*/[ \t]*[A-Z]{2,4}\b", text[e:le]):
         return True
-    if re.search(r"[\[(][ \t]*$", before) and re.match(r"[ \t]*\d{0,3}[ \t]*[\])\]:]", after):
+    # re.search(r"[\[(][ \t]*$", before)
+    if j > ls and text[j - 1] in "[(" and re.match(r"[ \t]*\d{0,3}[ \t]*[\])\]:]", text[e:le]):
         return True
-    prev = re.search(r"(\S+)[ \t]*$", before)
-    if prev and any(c.isdigit() for c in prev.group(1)) and re.search(r"[/\-_]", prev.group(1)):
-        return True
+    # prev = re.search(r"(\S+)[ \t]*$", before): the last run of non-space characters, when only spaces and tabs
+    # follow it
+    if j > ls and not text[j - 1].isspace():
+        r = j
+        while r > ls and not text[r - 1].isspace():
+            r -= 1
+        prev = text[r:j]
+        if any(c.isdigit() for c in prev) and re.search(r"[/\-_]", prev):
+            return True
     return False
+
+
+_TWO_CAPS_RE = re.compile(r"[A-Z]{2}")
+_FIRST_NON_SPACE_RE = re.compile(r"\S")
+# B4 (0.4.5): facts of each line of the last text read by ``_initials_context`` (cleared by drop_text_caches)
+_LINE_MEMO: list = [None]
+
+
+def _line_facts(text: str, ls: int, le: int) -> tuple[int, bool, Optional[int]]:
+    """(position of the first non-space character of the line, or ``le``; True when the line holds a signature
+    word; end of the first reference cue of the line, or None). A cue that ends at or before s is found in
+    ``text[ls:s]`` too, and no cue of ``text[ls:s]`` can be missed this way: a cue ends with a letter and the
+    character before s is no letter or digit, so a cue never runs across s."""
+    memo = _LINE_MEMO[0]
+    if memo is None or memo[0] is not text:
+        memo = (text, {})
+        _LINE_MEMO[0] = memo
+    got = memo[1].get(ls)
+    if got is None:
+        m = _FIRST_NON_SPACE_RE.search(text, ls, le)
+        r = _REF_BEFORE_RE.search(text, ls, le)
+        got = memo[1][ls] = (m.start() if m else le, bool(_SIGN_LINE_RE.search(text, ls, le)),
+                             r.end() if r else None)
+    return got
 
 
 def _compound_span(text: str, s: int, e: int) -> tuple[int, int]:
