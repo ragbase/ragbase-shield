@@ -2725,6 +2725,8 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         langs = getattr(det, "langs", None)
         if lang is not None and langs is not None and lang not in langs:
             continue
+        if lang is None and getattr(det, "canary", True) is False:
+            continue  # 0.4.5: a detector kept out of the canary (English references, detectors_refs_en.py)
         out.extend(det(text))
     if shapes:
         out.extend(_find_shapes(text, shapes))
@@ -2869,3 +2871,6 @@ from .detectors_ids import DETECTORS_IDS as _DETECTORS_IDS  # noqa: E402  (impor
 # 0.4.5 (owner: ids): English identifiers named by a label (company, title, vehicle, passport, licence, bar numbers...)
 from .detectors_en_ids import DETECTORS_EN_IDS as _DETECTORS_EN_IDS  # noqa: E402  (English texts only)
 DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_IDS
+# 0.4.5 (group refs): English matter references and court case numbers (English texts only, ``langs``).
+from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
+DETECTORS_EN = DETECTORS_EN + _DETECTORS_REFS_EN
