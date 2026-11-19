@@ -77,3 +77,19 @@ def test_s5_street_unit_town_without_comma_is_one_address(text, addr):
 def test_s5_text_before_a_state_without_a_street_is_not_taken():
     r, spans = _spans("We met the team Suite 300 Review CA 94401 last week.")
     assert not [v for k, v in spans if k == "ADDRESS" and "team" in v]
+
+
+# --- S1: a building name whole or not at all -----------------------------------------------------------------------
+
+def test_s1_building_name_not_cut_after_a_capitalised_word():
+    text = ("Logistics & Operations — Maple Grove Distribution Center, 820 Willow Bend Drive, Suite 4, "
+            "Maple Grove, MN 55369")
+    _, spans = _spans(text)
+    addr = [v for k, v in spans if k == "ADDRESS"]
+    assert len(addr) == 1
+    assert addr[0].startswith(("Maple Grove Distribution Center", "820 Willow"))
+
+
+def test_s1_building_name_after_a_lower_case_word_still_read():
+    _, spans = _spans("Contact the owners of Kestrel House, 4 Mill Lane, Ludlow SY8 1ZZ.")
+    assert ("ADDRESS", "Kestrel House, 4 Mill Lane, Ludlow SY8 1ZZ") in spans

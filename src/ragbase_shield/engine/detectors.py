@@ -2992,7 +2992,11 @@ def _en_name_part_end(p: str) -> Optional[int]:
     if _en_name_part(p):
         return 0
     m = _EN_NAME_PART_END_RE.search(p)
-    return m.start() if m and _en_name_part(m.group()) else None
+    if not m or not _en_name_part(m.group()):
+        return None
+    # the word before must be all lower case ("owners of Rose Cottage"): after a capitalised word the name goes on
+    # to the left ("Forest Park Distribution Center"), and half a name is never masked
+    return m.start() if p[:m.start()].split()[-1].islower() else None
 
 
 def _en_locality_part(p: str) -> bool:
