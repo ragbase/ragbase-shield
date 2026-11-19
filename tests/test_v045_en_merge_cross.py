@@ -245,3 +245,16 @@ def test_d_a_party_of_the_file_with_the_same_surname_keeps_one_code():
     assert "Davies" not in r.text
     assert "Underwood [2001] 1 AC 596" in r.text
     assert len({c for c in r.codes if c.startswith("PERSON_")}) == 1
+
+
+def test_f_lower_case_mention_needs_a_real_given_name():
+    # people: a rule may take a capital word before a full name as one more given name ("Loop Christine Adeyemi",
+    # "I'll Brannock"). In a large dossier that first word then matched every "loop" or "i'll" typed in lower case.
+    # Only a name of the first-name lists is a lower-case mention.
+    from ragbase_shield.engine import en_people as enp
+
+    persons = enp.people([("Loop Christine Adeyemi", object(), True), ("I'll Brannock", object(), True),
+                          ("Fergal Pellow", object(), True)])
+    text = "hi fergal, cool i'll loop with rob then. can you loop in fergal?\n"
+    got = enp.lowercase_mentions(text, persons, common_ok=lambda *a: True, is_common=lambda w: False)
+    assert [text[s:e] for s, e, _p in got] == ["fergal", "fergal"]

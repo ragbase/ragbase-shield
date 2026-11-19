@@ -478,6 +478,11 @@ def lowercase_mentions(text: str, persons: list[Person], *,
         f = p.firsts[0]
         if "-" in f or len(f) < 3:
             continue
+        # merge 0.4.5: only a real given name of the first-name lists. A capital word that a rule took as the first
+        # word of a person ("Loop Christine Adeyemi", "I'll ...") is not a name in lower case: without this, every
+        # "loop" or "i'll" of a large dossier became that person.
+        if f not in b.all_first_names or "'" in f or "\u2019" in f:
+            continue
         owners.setdefault(f, []).append((p, True))
         for short in b.nicknames.get(f, ()):
             if len(short) >= 3:
