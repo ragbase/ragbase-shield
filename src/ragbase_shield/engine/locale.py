@@ -2321,7 +2321,28 @@ def _x_after_person(text: str, xs: int, vs: int, persons: frozenset[str]) -> int
     return cut
 
 
-def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+def _word_span(text: str, s: int, e: int) -> tuple[int, int]:
+    """``[s, e)`` without the spaces and punctuation at its ends."""
+    while s < e and not (text[s].isalnum() or text[s] == "@"):
+        s += 1
+    while e > s and not text[e - 1].isalnum():
+        e -= 1
+    return s, e
+
+
+def cited_surname_spans_en(text: str) -> frozenset[tuple[int, int]]:
+    """0.4.5 round 2 (refs): the spans of the parties of reported case citations that are a surname alone
+    ("Tremlow" in "Tremlow v Ashgate [1994] 2 WLR 77"). The Bluebook (rule 10.2.1(g)) and OSCOLA (2.1.1) cite a
+    person by the surname only, and the masker keeps these parties readable (LABELS.md: a citation is always a
+    legal reference), so the last canary keeps them too. English texts only."""
+    if " v" not in text and " V" not in text:
+        return frozenset()
+    sink: list[tuple[int, int]] = []
+    _citation_spans(text, bundle("en"), sink)
+    return frozenset(sink)
+
+
+def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[tuple[int, int]]:
     """v0.4.5 (legal): published case citations, from the first party to the end of the report, and the short
     forms the same text uses later: the "X v Y" title again anywhere, and a party name alone only in the short
     form shapes of The Bluebook rule 10.9 ("Garrowby, 512 U.S. at 305", "Garrowby, supra", "In Garrowby, the
@@ -2469,15 +2490,20 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
         # round 2 (refs): a party cited by a surname alone stays readable even when the file names a person with
         # that surname ("Tremlow v Ashgate [1994] 2 WLR 77" and "the witness Mr Tremlow"): the citation is
         # public law; the person of the file is masked where the file names him.
-        x_own = (xc in bare or own(xc)) and not _surname_party(text[xs:vs])
-        y_own = (yc in bare or own(yc)) and not _surname_party(text[ve:ye])
+        x_sur, y_sur = _surname_party(text[xs:vs]), _surname_party(text[ve:ye])
+        x_own = (xc in bare or own(xc)) and not x_sur
+        y_own = (yc in bare or own(yc)) and not y_sur
         if not x_own and xs < vs:
             out.append((xs, vs))
             parties.add(xc)
+            if sink is not None and x_sur:
+                sink.append(_word_span(text, xs, vs))
         out.append((vs, ve))
         if not y_own:
             out.append((ve, ye))
             parties.add(yc)
+            if sink is not None and y_sur:
+                sink.append(_word_span(text, ve, ye))
         out.append((ye, ce))
         if not (x_own or y_own):
             titles.add(title)

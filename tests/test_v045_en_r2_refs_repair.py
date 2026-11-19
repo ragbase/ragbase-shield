@@ -72,10 +72,30 @@ def test_canary_never_drops_a_company_word_inside_a_cited_party():
     assert _outside_english_law(text, [hit], EN) == [hit]
 
 
-def test_canary_never_drops_a_company_value_of_two_words():
-    text = "Venue lies in the Circuit Court in and for Okeelanta Ridge County, Florida, as agreed."
-    hit = _hit(text, "Okeelanta Ridge", "ORG")
+def test_canary_drops_a_company_value_of_two_words_inside_a_county():
+    text = "Venue lies in the Circuit Court in and for Fort Okeelanta County, Florida, as agreed."
+    hit = _hit(text, "Fort Okeelanta", "ORG")
+    assert _outside_english_law(text, [hit], EN) == []
+
+
+def test_canary_keeps_a_surname_party_of_a_reported_case_readable():
+    text = "The test is in Tremlow v Ashgate [1994] 2 WLR 77. The witness Mr Corwin Tremlow is no relation."
+    party = _hit(text, "Tremlow", "PERSON")
+    later = text.index("Tremlow", party.end)
+    witness = SimpleNamespace(start=later, end=later + 7, kind="PERSON", value="Tremlow")
+    assert _outside_english_law(text, [party, witness], EN) == [witness]
+
+
+def test_canary_never_drops_a_person_word_inside_a_party_of_several_words():
+    text = "The court followed Corwin Tremlow Haulage Ltd v Ashgate [1994] 2 WLR 77 in this matter."
+    hit = _hit(text, "Tremlow", "PERSON")
     assert _outside_english_law(text, [hit], EN) == [hit]
+
+
+def test_canary_keeps_a_jurisdiction_word_of_a_county_readable():
+    text = "Venue lies in the Circuit Court in and for Okeelanta County, Florida, as agreed in writing."
+    hit = _hit(text, "Florida", "PERSON")
+    assert _outside_english_law(text, [hit], EN) == []
 
 
 def test_canary_drops_a_one_word_company_value_inside_a_county_or_rule():

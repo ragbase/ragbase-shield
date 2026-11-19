@@ -80,41 +80,56 @@ def _touches(spans: list[tuple[int, int]], start: int, end: int) -> bool:
 
 def _outside_english_law(text: str, hits: list, primary: Optional["Dossier"],
                          cache: Optional[dict] = None) -> list:
-    """0.4.5 round 2 (refs): the last canary leaves alone a ONE-WORD COMPANY value that lies wholly inside the name
-    of the law in an English text: a court, a county, a public body, a statute, a section or a rule
-    (``locale.law_name_intervals_en``): "in and for Pinellas County" stays readable when a client company is
-    "Pinellas Bay Awning LLC". Never a person value, never a value of two words or more, never a cited-case party:
-    those are always replaced. Only for a dossier whose locale is English and a text read as English, so French
-    outputs never change. ``cache`` holds the intervals of ``text``, built once for all dossiers."""
+    """0.4.5 round 2 (refs): the last canary keeps the public law of an English text readable, and nothing else.
+    It leaves a registered value alone only in these three cases:
+    1. a COMPANY value of one to three words that lies wholly inside the name of the law (a court, a county, a public
+       body, a statute, a section or a rule: ``locale.law_name_intervals_en``): "in and for Pinellas County" when a
+       client company is "Pinellas Bay Awning LLC";
+    2. a ONE-WORD value of any kind that is the name of a jurisdiction ("Texas", "Florida") inside such a span;
+    3. a ONE-WORD value of any kind that is exactly a cited-case party written as a surname alone
+       (``locale.cited_surname_spans_en``: "Tremlow v Ashgate [1994] 2 WLR 77"), as the masker keeps it.
+    A person value of two words or more, and any value inside a party of several words, is always replaced: a
+    protected span that swallowed a person name never hides it. Only for a dossier whose locale is English and a
+    text read as English, so French outputs never change. ``cache`` holds the spans of ``text``, built once."""
     if primary is None or str(getattr(primary, "locale", "")).lower()[:2] != "en":
         return hits
-    cand = [h for h in hits if getattr(h, "kind", None) == "ORG" and 0 <= h.start < h.end <= len(text)
-            and _ONE_WORD_RE.fullmatch(text, h.start, h.end)]
+    cand = []
+    for h in hits:
+        if not (0 <= h.start < h.end <= len(text)):
+            continue
+        words = len(_WORDS_RE.findall(text, h.start, h.end))
+        kind = getattr(h, "kind", None)
+        if words == 1 or (kind == "ORG" and words <= 3):
+            cand.append((h, words, kind))
     if not cand:
         return hits
     if cache is None:
         cache = {}
-    iv = cache.get(text)
-    if iv is None:
+    got = cache.get(text)
+    if got is None:
         from .engine import locale as _lc
 
         if _lc.detect_language(text, default="fr") != "en":
-            iv = False
+            got = False
         else:
-            iv = _lc.law_name_intervals_en(text)
+            got = (_lc.law_name_intervals_en(text), _lc.cited_surname_spans_en(text), _lc._JURISDICTIONS)
         cache.clear()
-        cache[text] = iv
-    if iv is False:
+        cache[text] = got
+    if got is False:
         return hits
+    iv, surnames, jur = got
     skip = set()
-    for h in cand:
+    for h, words, kind in cand:
         i = bisect.bisect_right(iv._starts, h.start) - 1
-        if i >= 0 and iv._ends[i] >= h.end:
-            skip.add(id(h))  # inside the name of a court, county, statute or rule: public law
+        in_law = i >= 0 and iv._ends[i] >= h.end
+        if in_law and (kind == "ORG" or (words == 1 and text[h.start:h.end].lower() in jur)):
+            skip.add(id(h))
+        elif words == 1 and (h.start, h.end) in surnames:
+            skip.add(id(h))
     return [h for h in hits if id(h) not in skip] if skip else hits
 
 
-_ONE_WORD_RE = re.compile(r"[^\W_][\w'’\-]*")
+_WORDS_RE = re.compile(r"[^\W_][\w'’\-]*")
 
 
 __all__ = [
