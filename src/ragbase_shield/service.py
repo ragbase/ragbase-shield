@@ -1075,7 +1075,7 @@ class Service:
             log.warning("RAGbase Shield: %s: a canary value could not get a code; placeholder kept", d.code)
             return None
 
-    def _foreign_hit(self, d: Dossier, text: str, sp: Span) -> bool:
+    def _foreign_hit(self, d: Dossier, text: str, sp: Span, primary: Optional[Dossier] = None) -> bool:
         """A canary hit of dossier ``d`` in a text that belongs to ANOTHER dossier: True when it must still be
         replaced (R1 correction CL-26).
 
@@ -1089,7 +1089,13 @@ class Service:
         if not word or any(c.isspace() for c in word):
             return True
         if self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word))):
-            return True  # the whole registered value
+            # the whole registered value. 0.4.5 round 2 (B3): not when it is one word written all in lower case in
+            # English prose: English writes a name with a capital, so "base", "premium" or "loop" there is the
+            # ordinary word, even when another dossier registered it as a name by mistake ("Base salary"). Minted
+            # into this dossier it was spread to every later dossier. Chat-like English (names in lower case are
+            # usual there) and French text keep the 0.4.4 rule.
+            surface = text[sp.start:sp.end]
+            return not (surface == surface.lower() and self._english_prose(text, primary or d))
         if sp.start > 0 and text[sp.start - 1] == "@":
             return True
         if not word[0].isupper():
@@ -1097,6 +1103,17 @@ class Service:
         from .engine.normalize import fold_word
 
         return _strong_name_word(fold_word(word))
+
+    def _english_prose(self, text: str, d: Dossier) -> bool:
+        """True when ``text`` (a text of dossier ``d``) is English and not chat-like (round 2, B3). The language is
+        read as the masker of ``d`` reads it: the language setting of the dossier, else the text itself (a short
+        text takes the dossier's locale)."""
+        from .engine import locale as _lc
+
+        lang = self._dossier_language(d)
+        if lang not in ("fr", "en"):
+            lang = _lc.detect_language(text, default="en" if d.locale == "en" else "fr")
+        return lang == "en" and not _lc.casual_text(text)
 
     def _guard(self, text: str, primary: Optional[Dossier] = None) -> str:
         """Last canary on a model-facing string: no registered value of any dossier may remain."""
@@ -1129,7 +1146,7 @@ class Service:
             hits = self._leftovers(d, text, prep)
             own = primary is not None and d.code == primary.code
             if hits and primary is not None and not own:
-                hits = [h for h in hits if self._foreign_hit(d, text, h)]
+                hits = [h for h in hits if self._foreign_hit(d, text, h, primary)]
             if hits:
                 log.warning("RAGbase Shield: %d leftover value(s) of %s replaced in an output", len(hits), d.code)
                 text, edits = self._redact(text, hits, d, own=own, mint_into=primary)
@@ -1155,7 +1172,7 @@ class Service:
                 prep = prepare_scan(text)
             hits = self._leftovers(d, text, prep)
             if hits and primary is not None and d.code != primary.code:
-                hits = [h for h in hits if self._foreign_hit(d, text, h)]
+                hits = [h for h in hits if self._foreign_hit(d, text, h, primary)]
             if hits:
                 return True
         return False
