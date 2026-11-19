@@ -248,13 +248,13 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
         last = m.end()
         word = wm.group(1)
         s, e = wm.start(1), m.end()
-        if _COLUMN_GAP_RE.search(text, wm.end(1), m.start()):
-            continue  # r2: a tab or 2+ spaces: two cells of a table ("Witnesses to Codicil   Surname"), not one name
         sur = m.group(1)
         if word.isupper() != sur.isupper() or (not word.isupper() and sur.isupper()):
             continue
         if not given_word_ok(word, b):
             continue
+        if _COLUMN_GAP_RE.search(text, wm.end(1), m.start()):
+            continue  # r2: a tab or 2+ spaces: two cells of a table ("Witnesses to Codicil   Surname"), not one name
         if (lc._starts_sentence(text, s) or _COLON_BEFORE_RE.search(text, max(0, s - 6), s)) \
                 and _verb_at_sentence_start(text, word, e, b, lower_seen):
             continue  # "Loop Mehta into the call", "Trails Mehta by 3 points": a verb that starts the sentence
