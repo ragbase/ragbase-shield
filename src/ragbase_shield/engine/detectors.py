@@ -2515,19 +2515,37 @@ _US_STREET_TYPES = (
     r"Glen|Gln|Green|Grn|Haven|Hvn|Hollow|Holw|Meadow|Mdw|Oval|Ranch|Rnch|Skyway|Skwy|Stravenue|Stra|"
     r"Throughway|Trwy|Trafficway|Trfy|Viaduct|Vdct|"
     # v0.4.5: UK thoroughfare words of Royal Mail PAF and Ordnance Survey road names that the list above lacks
-    r"Rise|Wynd|Brae|Quay|Wharf|Parade|Embankment|Vennel|Garth|Croft|Drove|Dene|Buildings|Cottages|Villas)"
+    r"Rise|Wynd|Brae|Quay|Wharf|Parade|Embankment|Vennel|Garth|Croft|Drove|Dene|Buildings|Cottages|Villas|"
+    # v0.4.5 round 2 (addr): regional thoroughfare words of Ordnance Survey and Royal Mail road names (Scotland:
+    # Loan, Gait; North East and Yorkshire: Chare, Ginnel, Snicket, Ghyll, Fold; Norfolk: Loke; Sussex: Twitten;
+    # Somerset: Batch; Irish estates: Lawn, Lawns, Demesne) and more PAF thoroughfare words (Chase, Mead, Spinney,
+    # Paddock, Circus...). The ones that are also common nouns are in _US_STREET_TYPES_WEAK.
+    r"Loan|Gait|Chare|Ginnel|Snicket|Ghyll|Fold|Loke|Twitten|Batch|Lawns?|Demesne|Wend|Chase|Mead|Spinney|"
+    r"Copse|Coppice|Paddock|Pastures|Leys|Holme|Glade|Dell|Nook|Quadrant|Circus|Approach|Mount|Vale|Heath|Ride|"
+    r"Reach|Strand|Gate|Yard|Mall)"
 )
+# v0.4.5 round 2 (addr): a house number may carry a fraction ("123 1/2 Elm Street") or be a Wisconsin and Illinois
+# grid number ("N89W16758 Appleton Ave"), both in USPS Publication 28 (sections 232 and 233).
+_US_HOUSE_NUM = r"(?:[NSEW]\d{1,3}[NSEW]\d{1,6}|\d{1,6}[A-Za-z]?(?:-\d{1,4})?(?:[  ]1/[234](?![\w/]))?)"
+# The street name is read greedily (v0.4.5 round 2): the LAST street word ends it, "4410 Cedar Hollow Rd.".
 _US_ADDR_RE = re.compile(
-    r"(?<![\w\-/$#.])(?P<num>\d{1,6}[A-Za-z]?(?:-\d{1,4})?)[  ]+"
+    r"(?<![\w\-/$#.])(?P<num>" + _US_HOUSE_NUM + r")[  ]+"
     r"(?:(?P<dir1>" + _US_DIRS + r")\.?[  ]+)?"
-    r"(?P<name>(?:(?:[A-Z][\w'’\-]*|\d{1,3}(?:st|nd|rd|th)|of|the|and|de|la|del|du|des)[  ]+){0,5}?)"
+    r"(?P<name>(?:(?:[A-Z][\w'’\-]*|\d{1,3}(?:st|nd|rd|th)|of|the|and|de|la|del|du|des)[  ]+){0,5})"
     r"(?P<type>" + _US_STREET_TYPES + r")\.?"
     r"(?:[  ]+(?P<dir2>" + _US_DIRS + r")\.?)?"
     r"(?![\w])"
 )
+# v0.4.5 round 2 (addr): all the USPS Publication 28 appendix C2 designators that take a number (Lot, Space,
+# Trailer, Hangar, Slip, Pier, Department, Penthouse "PH 2"), a unit number with a dot or a slash ("Suite 5.02",
+# "Flat 2/1"), and the C2 designators that take no number (Basement, Front, Lobby, Lower, Penthouse, Rear, Side,
+# Upper) when a comma or a line end follows them.
 _US_UNIT_RE = re.compile(
-    r",?[ \t ]*(?:(?:(?i:suite|ste\.?|apt\.?|apartment|unit|floor|fl\.?|bldg\.?|building|room|rm\.?|no\.?)"
-    r"[ \t ]*#?|#[ \t ]*)(?P<id>[\w\-]{1,8})(?![\w])"
+    r",?[ \t ]*(?:(?:(?i:suite|ste\.?|apt\.?|apartment|unit|floor|fl\.?|bldg\.?|building|room|rm\.?|no\.?|"
+    r"lot|spc\.?|space|trlr\.?|trailer|hngr\.?|hangar|slip|pier|dept\.?|department|ph|penthouse)"
+    r"[ \t ]*#?|#[ \t ]*)(?P<id>[\w\-]{1,8}(?:[./]\d{1,3})?)(?![\w])"
+    r"|(?:Basement|BASEMENT|Bsmt|BSMT|Front|FRONT|Frnt|FRNT|Lobby|LOBBY|Lbby|LBBY|Lower|LOWER|Lowr|LOWR|"
+    r"Penthouse|PENTHOUSE|Rear|REAR|Side|SIDE|Upper|UPPER|Uppr|UPPR)(?=[ \t\u00a0]*(?:,|\r?\n))"
     # v0.4.5: a floor written before its word, "9th Floor", "Ground Floor" (USPS Publication 28 C2 "FL")
     r"|(?:\d{1,3}(?:st|nd|rd|th)|Ground|First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|Top|"
     r"Upper|Lower|Lobby|Basement|Mezzanine)[ \u00a0]+(?i:floor|fl\.?)(?![\w]))"
@@ -2746,17 +2764,38 @@ def _en_case_forms(words: str, lower: str = "") -> str:
 # Sub-building parts (Royal Mail PAF sub-building name; USPS Publication 28 appendix C2 secondary unit designators)
 _EN_SUB_WORDS = _en_case_forms(
     r"Flat|Apartment|Apt\.?|Unit|Studio|Suite|Ste\.?|Room|Rm\.?|Floor|Fl\.?|Level|Block|Building|Bldg\.?|Penthouse|"
-    r"Office", lower="Flat|Apartment|Apt|Suite|Ste")
+    r"Office|"
+    # v0.4.5 round 2 (addr): the other USPS Publication 28 appendix C2 designators that take a number, and the UK
+    # sub-building words of Royal Mail PAF (Plot, Shop, Workshop, Berth, Stall, Kiosk)
+    r"Lot|Space|Spc\.?|Trailer|Trlr\.?|Hangar|Pier|Slip|Dept\.?|Department|Plot|Shop|Workshop|Berth|Stall|Kiosk",
+    lower="Flat|Apartment|Apt|Suite|Ste")
 _EN_FLOOR_WORDS = _en_case_forms(
     r"Ground|First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|Top|Upper|Lower|Lobby|Basement|"
     r"Mezzanine")
+# v0.4.5 round 2 (addr): a unit number may hold a dot or a slash ("Suite 5.02", "Flat 2/1": the Glasgow
+# tenement form floor/position)
+_EN_UNIT_ID = r"[A-Z\d][\w\-]{0,5}(?:[./][A-Z\d]{1,3})?"
+# v0.4.5 round 2 (addr): floors in one sub-building part (Royal Mail PAF sub-building names): "Lower Ground Floor",
+# "Ground Floor and Basement", "Ground and First Floors", "First Floor Rear", "Basement"
+_EN_FLOOR_ONE = r"(?:" + _EN_FLOOR_WORDS + "|" + _EN_ORDW + r")"
+_EN_FLOOR_PART = (
+    r"(?:(?:" + _en_case_forms("Lower|Upper") + r")[ \u00a0]+)?" + _EN_FLOOR_ONE
+    + r"(?:[ \u00a0]+(?:and|AND|&)[ \u00a0]+" + _EN_FLOOR_ONE + r")?[ \u00a0]+(?:" + _en_case_forms("Floors|Floor") + r")"
+    r"(?:[ \u00a0]+(?:and|AND|&)[ \u00a0]+(?:" + _en_case_forms("Basement|Mezzanine") + "|" + _EN_FLOOR_ONE + r"[ \u00a0]+(?:"
+    + _en_case_forms("Floors|Floor") + r")))?"
+    r"(?:[ \u00a0]+(?:" + _en_case_forms("Front|Rear|Left|Right") + r"))?"
+    r"|" + _en_case_forms("Basement|Penthouse|Mezzanine")
+)
+# v0.4.5 round 2 (addr): the Edinburgh tenement flat position, floor then door: "1F1", "2F3", "GF1", "PF2", "BF1"
+# (the form used in Scottish conveyancing and on the Edinburgh council street register)
+_EN_SCOT_FLAT = r"(?:\d{1,2}|G|B|M|P)[Ff](?:\d{1,2}|[LRC])(?![\w])"
 _EN_SUB_PART_RE = re.compile(
     # "Basement Flat", "Garden Flat 2", "Ground Floor Flat", "Top Floor Flat": the flat named by its floor (PAF)
     r"(?:(?:(?:" + _EN_FLOOR_WORDS + "|" + _EN_ORDW + r")[ \u00a0]+(?:" + _en_case_forms("Floor") + r")[ \u00a0]+|"
     r"(?:" + _en_case_forms("Basement|Garden|Upper|Lower") + r")[ \u00a0]+)(?:" + _en_case_forms("Flat") + r")"
-    r"(?:[ \u00a0]+[A-Z\d][\w\-]{0,5})?"
-    r"|(?:" + _EN_SUB_WORDS + r")[ \u00a0]*#?[ \u00a0]*[A-Z\d][\w\-]{0,5}"
-    r"|(?:" + _EN_ORDW + "|" + _EN_FLOOR_WORDS + r")[ \u00a0]+(?:" + _en_case_forms("Floor") + r"))"
+    r"(?:[ \u00a0]+" + _EN_UNIT_ID + r")?"
+    r"|(?:" + _EN_SUB_WORDS + r")[ \u00a0]*#?[ \u00a0]*" + _EN_UNIT_ID
+    + r"|" + _EN_FLOOR_PART + r"|" + _EN_SCOT_FLAT + r")"
 )
 _EN_SUB_PART_END_RE = re.compile(r"(?:^|(?<=[ \u00a0]))(?:" + _EN_SUB_PART_RE.pattern + r")$")
 _EN_NAME_PART_RE = re.compile(_EN_CAPW + r"(?:(?:[ \u00a0]+|-)(?:" + _EN_CAPW + "|" + _EN_LINK + r")){0,3}")
@@ -2772,6 +2811,10 @@ _EN_BUILDING_WORDS = frozenset({
     "barns", "villa", "villas", "tower", "towers", "building", "buildings", "mansions", "manor", "grange", "works",
     "rectory", "vicarage", "stables", "granary", "gatehouse", "lofts", "apartments", "flats", "studios", "wharf",
     "quay", "yard", "centre", "center",
+    # v0.4.5 round 2 (addr): more PAF building and site names ("Kilncroft Trading Estate", "Ardmore Business Park",
+    # "Old Forge", "Hop Oast"; Scottish steading, bothy, manse; US condominium and plaza buildings)
+    "estate", "park", "campus", "forge", "oast", "steading", "bothy", "manse", "smithy", "byre", "bungalow", "chalet",
+    "exchange", "condominium", "condominiums", "plaza", "arcade", "workshops", "schoolhouse", "coachhouse",
 })
 # First word of a Welsh house name: the article and the house words (Y Bwthyn, Yr Hen Ysgol, Ty Gwyn, Plas Newydd)
 _EN_WELSH_HOUSE_START = frozenset({"y", "yr", "tŷ", "ty", "plas", "bwthyn", "hafod", "hendre"})
@@ -2808,6 +2851,10 @@ _EN_MONTHS = frozenset({
 # "5 Percent Rise", "2 Holiday Cottages"): a street with one of them needs a tail or an address label (D4)
 _US_STREET_TYPES_WEAK = frozenset({
     "Green", "Crest", "Dale", "Haven", "Rise", "Parade", "Beach", "Buildings", "Cottages", "Villas", "Oval", "Ranch",
+    # v0.4.5 round 2 (addr): the new regional and PAF street words that are also common nouns
+    "Loan", "Fold", "Batch", "Lawn", "Lawns", "Chase", "Mead", "Circus", "Approach", "Mount", "Vale", "Heath", "Ride",
+    "Reach", "Strand", "Gate", "Yard", "Mall", "Gait", "Dell", "Nook", "Holme", "Leys", "Pastures", "Paddock",
+    "Copse", "Glade",
 })
 # Thoroughfare words that make a part with no house number a street ("Mill Lane", "Fen Drove") inside an address
 # that ends in a postcode (Royal Mail PAF thoroughfares; rural UK addresses often have no house number). Words that
@@ -2842,7 +2889,10 @@ _EN_NEUTRAL_CIT_RE = re.compile(r"\[\d{4}\][ \u00a0]+[A-Z][A-Za-z]{1,8}(?:[ \u00
 _EN_WORD_BEFORE_RE = re.compile(r"([A-Za-z][A-Za-z'’]*)\.?[ \u00a0]*$")
 _EN_YEAR_RE = re.compile(r"(?:1[89]|20)\d{2}")
 # No space run before the line end: the caller trims the spaces at the end of a part (linear on long space runs, D9)
-_EN_PART_SEP_RE = re.compile(r",[ \t\u00a0]*(?:\r?\n[ \t\u00a0]*)?|\r?\n[ \t\u00a0]*")
+# v0.4.5 round 2 (addr): a bar with a space on each side is a line break of a one-line letterhead address
+# ("1200 Harbour Mall | Suite 140 | Fresno, CA 93799"); a bar with no space stays a hard stop (_EN_HARD_RE). The
+# match starts at the bar (look-behind for the space), so the scan stays linear on long space runs (D9).
+_EN_PART_SEP_RE = re.compile(r",[ \t\u00a0]*(?:\r?\n[ \t\u00a0]*)?|\r?\n[ \t\u00a0]*|\|(?<=[ \t\u00a0]\|)[ \t\u00a0]+")
 _EN_HARD_RE = re.compile(r"\t|[ \u00a0]{2,}|[|:;(\[\]<>\"“”]")
 # The look-behinds stand after the first character, so the scan skips most positions at once (D9)
 _EIRCODE_RE = re.compile(
@@ -2857,8 +2907,12 @@ _EN_PREFIX_WORDS = ("Heol", "Lôn", "Stryd", "Ffordd", "Rhodfa", "Clos", "Maes",
 _EN_TOWN_AFTER_RE = re.compile(
     r",[ \u00a0]*(?P<town>" + _EN_CAPW + r"(?:[ \u00a0]+" + _EN_CAPW + r"){0,2})(?=[ \u00a0]*(?:[.;:()]|\r?\n|$))"
 )
-_EN_DX_RE = re.compile(r"DX(?<![\w]DX)(?P<colon>:[ \u00a0]*|[ \u00a0]?)\d{1,6}(?![\w])")
-_EN_DX_WORD_RE = re.compile(r"[ \u00a0]+(" + _EN_CAPW + r")")
+# v0.4.5 round 2 (addr): the Scottish Legal Post box, written like a DX ("LP 44 Edinburgh 2", "LP-12, Glasgow 3";
+# Legal Post is the document exchange of Scottish solicitors). A comma may stand before the town.
+_EN_DX_RE = re.compile(
+    r"(?P<kind>DX|LP)(?<![\w]DX)(?<![\w]LP)(?P<colon>:[ \u00a0]*|[ \u00a0]?|(?<=P)-)(?P<n>\d{1,6})(?![\w])"
+)
+_EN_DX_WORD_RE = re.compile(r",?[ \u00a0]+(" + _EN_CAPW + r")")
 _EN_DX_STOP = frozenset({"tel", "telephone", "fax", "email", "e-mail", "phone", "mobile", "ref", "our", "your",
                          "web", "website", "dx", "t", "f", "e"})
 
@@ -3080,8 +3134,9 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
     cur = pos
     first = need = True
     for i in range(len(seps), -1, -1):
-        if i == 0 and w0 > 0:
-            break  # the window starts inside a part
+        # the window starts inside a long part (a long line of prose): v0.4.5 round 2 still reads the end of that
+        # part, but only a sub-building part or a street that does not start it ("... are at Unit 12, ...")
+        cut = i == 0 and w0 > 0
         ps = seps[i - 1].end() if i > 0 else w0
         pe = cur
         cur = seps[i - 1].start() if i > 0 else w0
@@ -3092,7 +3147,21 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
                 first = False
                 continue  # ", NY 10013": the part before the state
             break  # a blank line
+        if cut:
+            # only the last 60 characters: a sub-building part or a street is short (keeps the scan linear)
+            cs = max(ps, pe - 60)
+            sb = _EN_SUB_PART_END_RE.search(text, cs, pe)
+            sm = None if sb else _en_street_part(text, cs, pe, in_address=True) if not street or nonum else None
+            if sb and sb.start() > cs:
+                found, pending, start = True, None, sb.start()
+            elif sm and sm.start() > 0:
+                found = street = True
+                pending, start = None, cs + sm.start()
+            break
         line_start = i == 0 or "\n" in seps[i - 1].group()
+        # v0.4.5 round 2: a part before a letterhead bar is never a house name with no building word: the first
+        # segment of "Firm Name Town | 6 Mill Street, Town CF99 9ZZ | 029 ..." is the firm and its office
+        bar_after = i < len(seps) and "|" in seps[i].group()
         lead = False
         for hb in _EN_HARD_RE.finditer(text, ps, pe):
             ps, lead = hb.end(), True
@@ -3146,7 +3215,7 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
             n_head += 1
             start = ps + nm
             lead = lead or nm > 0
-        elif street and not head and _en_house_name_part(p):
+        elif street and not head and not bar_after and _en_house_name_part(p):
             n_head += 1
             if not line_start:
                 pending = start  # "Harbour View" mid-line: kept only when "Apartment 4" stands before it
@@ -3194,6 +3263,45 @@ def _en_street_tail(text: str, pos: int) -> int:
     return end
 
 
+# v0.4.5 round 2 (addr): Royal Mail PAF orders the localities after the street: dependent locality, post town,
+# county ("23 Kiln Vennel, Portobello, Edinburgh", "12 Main Street, Dingle, Co. Kerry"). With no postcode the
+# address ends at its last locality, and in prose a comma or a lower-case word may follow it ("..., Wells, on 3
+# May", "..., Edinburgh registered in ..."). Up to 3 localities; a month, a weekday, a first name, a role, a firm or
+# a salutation word is never one.
+_EN_CHAIN_PART_RE = re.compile(
+    r",[ \u00a0]*(?P<town>(?:(?:Co\.|County)[ \u00a0]+)?" + _EN_CAPW + r"(?:[ \u00a0]+(?:" + _EN_CAPW + "|" + _EN_LINK
+    + r")){0,3})"
+)
+_EN_CHAIN_END_RE = re.compile(r"[ \u00a0]*(?:[.;:()\[\]]|\r?\n|$)|,|[ \u00a0]{1,4}[a-z]")
+_EN_WEEKDAYS = frozenset({"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"})
+
+
+def _en_chain_town_ok(town: str) -> bool:
+    if not _en_locality_part(town):
+        return False
+    words = _en_folded_words(re.sub(r"^(?:Co\.|County)[ \u00a0]+", "", town))
+    if any(w in _EN_MONTHS or w in _EN_WEEKDAYS or w in _EN_NOT_HOUSE_WORDS or w in _EN_LEGAL_UNITS for w in words):
+        return False  # "..., Assessor's Parcel No. 12": a legal or document unit is no town
+    if town.startswith(("Co.", "County")):
+        return True  # "Co. Kerry": the county word names a place, also when the name is a first name
+    from . import locale as _lc  # here: locale imports this module
+    b = _lc.bundle("en")
+    return not any(_lc.is_first_name(w, b) for w in town.split())
+
+
+def _en_town_chain(text: str, pos: int) -> int:
+    """End of the localities that follow an address ending at ``pos`` with no postcode (see above)."""
+    end = pos
+    for _ in range(3):
+        m = _EN_CHAIN_PART_RE.match(text, end)
+        if not m or not _EN_CHAIN_END_RE.match(text, m.end()) or not _en_chain_town_ok(m.group("town")):
+            break
+        if re.match(r"\.[ \u00a0]?\d", text[m.end():m.end() + 3]):
+            break  # "..., Parcel No. 12": a dot then a number ends an abbreviation, not a town
+        end = m.end()
+    return end
+
+
 def _en_dx_place_ok(text: str, m: "re.Match[str]") -> bool:
     """A DX address starts a line, follows a comma, a bar, a colon, a tab, a column gap or a postcode, or is
     written "DX:" (D8 of the review: "Sony DX 100 Camera" is a product)."""
@@ -3220,8 +3328,8 @@ def _find_address_en_parts(text: str) -> Iterator[Candidate]:
         if _EN_YEAR_RE.fullmatch(m.group("num")) or _en_street_refused(text, m.start(), m.group("name").strip()):
             continue
         s = _en_parts_back(text, m.start(), head=True)
-        yield Candidate(m.start() if s is None else s, _en_street_tail(text, m.end()), "ADDRESS", True, pr,
-                        "address_en_prefix")
+        yield Candidate(m.start() if s is None else s, _en_town_chain(text, _en_street_tail(text, m.end())),
+                        "ADDRESS", True, pr, "address_en_prefix")
     for m in _us_addr_matches(text):
         if not m.group("name").strip() or _en_street_refused(text, m.start(), m.group("name"), m.group("type"),
                                                              m.end("type")):
@@ -3230,23 +3338,29 @@ def _find_address_en_parts(text: str) -> Iterator[Candidate]:
         e = _en_street_tail(text, m.end())
         if s is None and _en_weak_street(text, m.start(), m.group("name"), m.group("type"), m.end(), e):
             continue  # "2 Holiday Cottages", "4 July Parade" (D2, D4)
+        e = _en_town_chain(text, e)  # v0.4.5 round 2: "..., Portobello, Edinburgh registered in ..."
         if s is not None or e > _us_tail(text, m.end()):  # "Flat 7, 19 Kilnworth Road", "Kestrel House, 40 ..."
             yield Candidate(m.start() if s is None else s, e, "ADDRESS", True, pr, "address_en_head")
-    for m in (_EN_DX_RE.finditer(text) if "DX" in text else ()):
+    for m in (_EN_DX_RE.finditer(text) if "DX" in text or "LP" in text else ()):
         if not _en_dx_place_ok(text, m):
             continue
+        lp = m.group("kind") == "LP"
+        if lp and (len(m.group("n")) > 3 or m.group("colon").startswith(":")):
+            continue  # a Legal Post box has 1 to 3 digits; "LP: 2026" is no box
         end, n = m.end(), 0
         while n < 3:
             w = _EN_DX_WORD_RE.match(text, end)
-            if not w or fold_word(w.group(1)) in _EN_DX_STOP:
-                break
+            if not w or fold_word(w.group(1)) in _EN_DX_STOP or (n and w.group().startswith(",")):
+                break  # a comma may stand only between the number and the town
             end, n = w.end(), n + 1
         if not n:
             continue
-        d = re.match(r"[ \u00a0]+\d{1,3}(?![\w])", text[end:end + 5])
+        d = re.match(r"(?:[ \u00a0]+|-)\d{1,3}(?![\w])", text[end:end + 5])
         end += d.end() if d else 0
         if re.match(r"[ \u00a0]+[a-z]", text[end:end + 3]):
             continue  # "A DX 99 Pro scanner": a lower-case word goes on, so this is prose (D8)
+        if lp and not d and not re.match(r"[ \t\u00a0]*(?:[,|;]|\r?\n|$)", text[end:end + 4]):
+            continue  # "Fund, LP 12 Months Report": a Legal Post box ends with its exchange number or its line
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "dx")
 
 
@@ -3467,3 +3581,6 @@ DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_IDS
 from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
 from .detectors_refs_en import prefer_ref_labels as _prefer_ref_labels  # noqa: E402  (English texts only)
 DETECTORS_EN = DETECTORS_EN + _DETECTORS_REFS_EN
+# 0.4.5 round 2 (group addr): US rural routes, military, grid and Puerto Rico addresses (English texts only).
+from .detectors_addr_en import DETECTORS_ADDR_EN as _DETECTORS_ADDR_EN  # noqa: E402  (imports this module)
+DETECTORS_EN = DETECTORS_EN + _DETECTORS_ADDR_EN
