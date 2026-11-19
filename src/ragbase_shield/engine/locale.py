@@ -542,6 +542,25 @@ _BUSINESS_NOUNS = frozenset({
     "servers", "data", "systems", "infrastructure", "network", "engineers", "developers", "support",
 })
 _TRIGGER_AT_LABELS = frozenset({"at", "joined", "joining"})
+# v0.4.5 (legal): office words of job titles ("Chief Financial Officer", "Services Manager") and document words of
+# document titles ("Support Services Agreement"); a clause heading line ("12. GOVERNING LAW").
+_OFFICE_WORDS = frozenset({"officer", "officers", "director", "directors", "manager", "managers", "controller",
+                           "counsel", "partner", "head", "lead", "coordinator", "administrator", "adviser", "advisor",
+                           "consultant", "analyst", "engineer", "specialist", "supervisor", "clerk"})
+_DOCUMENT_WORDS = frozenset({"agreement", "agreements", "contract", "deed", "terms", "policy", "schedule",
+                             "addendum", "statement", "licence", "license", "memorandum", "plan", "letter", "notice",
+                             "order", "exhibit", "annex", "appendix", "protocol", "charter", "rules"})
+# Words of contract titles that the vocabulary lacks: "Master", "Framework" agreements, and common nouns made with
+# an English noun ending ("Hosting", "Processing", "Implementation", "Partnership").
+_DOC_TITLE_WORDS = frozenset({"master", "framework", "umbrella", "standard", "general", "global", "mutual"})
+_NOUN_ENDINGS = ("ing", "ion", "ment", "ance", "ence", "ity", "ship")
+# Titles that are also adjectives or nouns of contract titles ("Master Services Agreement", "General Terms").
+_TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
+_PREPOSITIONS = frozenset({"to", "of", "for", "at", "in", "on", "by", "from", "with", "per", "into", "upon"})
+_HEADING_LINE_RE = re.compile(
+    r"[ \t]*(?P<num>(?:\d{1,3}(?:\.\d{1,3})*\.?|[A-Z]\.|[IVXivx]{1,5}\.|\(?[a-zA-Z0-9]{1,3}\))[ \t]+)?"
+    r"(?P<h>[A-Z][A-Z'’\-&]*(?:[ \t]+(?:[A-Z][A-Z'’\-&]*|&)){0,7})[ \t]*:?[ \t]*"
+)
 # Words right after a sentence-initial first name that make it an imperative verb ("Ping me", "Bill them").
 _IMPERATIVE_OBJECTS = frozenset({"me", "him", "her", "them", "us", "it", "the", "a", "an", "this", "that", "these",
                                  "those", "my", "your", "our", "his", "their", "its", "everyone", "everybody",
@@ -779,6 +798,9 @@ class _Rules:
             return True
         if t.low in _US_STATE_CODES and len(t.low) == 2 and (t.comma or _STATE_AFTER_RE.match(after)):
             return True
+        if i + 1 < len(run) and len(t.low) == 2 and not run[i + 1].comma and not run[i + 1].newline \
+                and run[i + 1].upper and run[i + 1].low in _PREPOSITIONS:
+            return True  # v0.4.5 (legal): "SAVE AS TO COSTS": a word in a line of capitals, a form ends a name
         if t.comma and i > 0 and run[i - 1].upper and not self.form(run[i - 1]) and i + 1 < len(run):
             nxt = run[i + 1]
             if not nxt.newline and not nxt.column and not nxt.digit and (
@@ -852,7 +874,21 @@ class _Rules:
                 end = self.take_person(run, i + 2)
             if end is None:
                 continue
+            if t.low in _TITLE_ADJECTIVES and self.document_title_after(run, end):
+                continue  # v0.4.5 (legal): "Master Hosting and Support Services Agreement", a contract title
             self.add(run[i + 1], run[end - 1], "PERSON", 5, "title")
+
+    def document_title_after(self, run: list[_Tok], k: int) -> bool:
+        """v0.4.5 (legal): capitalised words and connectors from ``run[k]`` lead to a document word."""
+        for j in range(k, min(len(run), k + 6)):
+            w = run[j]
+            if w.comma or w.newline or w.column:
+                return False
+            if w.cap and w.low in _DOCUMENT_WORDS:
+                return True
+            if not (w.cap or w.amp or w.low in _NAME_CONNECT):
+                return False
+        return False
 
     def rule_first_last(self, run: list[_Tok]) -> None:
         n = len(run)
@@ -1201,6 +1237,39 @@ class _Rules:
                     self.add(run[s], run[i - 1], "ORG", 6, "legal_form")
             i += width
 
+    def suffix_not_a_name(self, run: list[_Tok], s: int, i: int) -> bool:
+        """v0.4.5 (legal): the words ``run[s..i]`` that end with a company suffix word are not a company name:
+        - a job title: an office word follows ("Chief Financial Officer", "Services Director");
+        - a document title: a document word follows and no word is distinctive ("Master Hosting and Support
+          Services Agreement");
+        - a heading: words of the language in capitals ("PROFESSIONAL SERVICES"), or a line that holds only a
+          clause number and these words in capitals ("12. GOVERNING LAW")."""
+        n = len(run)
+        nxt = run[i + 1] if i + 1 < n and not (run[i + 1].comma or run[i + 1].newline or run[i + 1].column) else None
+        if nxt is not None and nxt.cap and (nxt.low in _COMPANY_OFFICES or nxt.low in _OFFICE_WORDS):
+            return True
+        if nxt is not None and nxt.cap and nxt.low in _DOCUMENT_WORDS \
+                and not any(self.distinctive(run[k]) and run[k].low not in _DOC_TITLE_WORDS
+                            and not run[k].low.endswith(_NOUN_ENDINGS) for k in range(s, i)):
+            return True
+        if not all(run[k].upper or run[k].amp or run[k].low in _NAME_CONNECT for k in range(s, i + 1)):
+            return False
+        if all(run[k].amp or self.dict_word(run[k].low) for k in range(s, i + 1)):
+            return True  # "PROFESSIONAL SERVICES, October 2026": words of the language in capitals
+        text = self.text
+        ls = text.rfind("\n", 0, run[s].start) + 1
+        le = text.find("\n", run[i].end)
+        le = len(text) if le < 0 else le
+        m = _HEADING_LINE_RE.fullmatch(text, ls, le)
+        if m is None or m.start("h") != run[s].start:
+            return False
+        return bool(m.group("num"))
+
+    def dict_word(self, low: str) -> bool:
+        b = self.b
+        return (low in b.vocab or low in b.legal_terms or low in b.org_generic or low in b.org_suffixes
+                or low in b.stopwords or low in b.roles)
+
     def rule_suffixes(self, run: list[_Tok]) -> None:
         n = len(run)
         for i, t in enumerate(run):
@@ -1238,6 +1307,8 @@ class _Rules:
             if all(h.low in self.b.vocab and h.low not in self.b.common_words and h.low not in self.b.places
                    and h.low not in self.b.all_first_names and not h.upper for h in heads):
                 continue
+            if self.suffix_not_a_name(run, s, i):
+                continue  # v0.4.5 (legal): a job title, a document title or a clause heading
             self.add(run[s], t, "ORG", 4, "suffix")
 
     def rule_partnerships(self, run: list[_Tok]) -> None:
@@ -1520,6 +1591,19 @@ _DISTRICT_RE = re.compile(
 _NHS_RE = re.compile(
     r"(?<![\w])(?:" + _CAPW + r"[  ](?:and[  ])?){1,7}(?:NHS[  ](?:Foundation[  ])?Trust|University[  ]Health[  ]Board|"
     r"Health[  ]Board)(?![\w])"
+)
+# v0.4.5 (legal): UK Crown bodies named "HM ..." (gov.uk organisation names: "HM Land Registry", "HM Revenue and
+# Customs", "HM Courts & Tribunals Service", "HM Prison and Probation Service").
+_HM_BODY_RE = re.compile(
+    r"(?<![\w])(?:HM|His Majesty's|Her Majesty's|His Majesty’s|Her Majesty’s)[  ](?:" + _CAPW
+    + r"[  ](?:(?:and|&)[  ])?){0,3}(?:Registry|Treasury|Customs|Service|Office|Inspectorate|Coastguard|Government|"
+    r"Courts|Revenue)(?![\w])"
+)
+# v0.4.5 (legal): a class or a collective a pleading defines ('(the "Ohio Class")', '(the "FLSA Collective")'):
+# Federal Rule of Civil Procedure 23 classes and 29 U.S.C. 216(b) collectives are defined terms, never companies.
+_CLASS_TERM_RE = re.compile(
+    r"\((?:the|each[  ]a|a)[  ][\"“](?P<t>(?:[A-Z][\w'’\-]*[  ]){0,4}(?:Class|Subclass|Sub-Class|Collective|"
+    r"Class[  ]Members|Collective[  ]Members|Settlement[  ]Class|Class[  ]Period|Collective[  ]Period))[\"”]\)"
 )
 # v0.4.5 (legal): a UK statutory instrument named "Order" needs its year ("The Civil Procedure (Amendment) Order
 # 2026", legislation.gov.uk titles); without a year "Order" is too common ("Purchase Order", "Court Order").
@@ -1825,12 +1909,19 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         if released and phrase in released:
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
-    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _COURT_SEAT_RE, _DISTRICT_RE, _NHS_RE):
+    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _COURT_SEAT_RE, _DISTRICT_RE, _NHS_RE,
+               _HM_BODY_RE):
         for m in rx.finditer(text):
             spans.append((m.start(), m.end()))
     b = bundle("en")
     spans.extend(_statute_spans(text, b))  # v0.4.5 (legal)
     spans.extend(_citation_spans(text, b))
+    if "(" in text:
+        terms = {m.group("t") for m in _CLASS_TERM_RE.finditer(text)
+                 if not any(is_distinctive(w, b) for w in m.group("t").split())}  # not "the Brasklin Class"
+        for term in terms:
+            for m in re.finditer(r"(?<![\w\-])" + re.escape(term) + r"(?![\w\-])", text):
+                spans.append((m.start(), m.end()))
     spans.extend(_statute_alias_spans(text, spans))
     spans.sort()
     merged: list[list[int]] = []
