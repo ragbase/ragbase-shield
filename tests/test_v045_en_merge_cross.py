@@ -182,3 +182,66 @@ def test_f_a_citation_signal_is_not_a_given_name():
     r, spans = _spans(text)
     assert "Compare" in r.text, (r.text, spans)
     assert len({c for c in r.codes if c.startswith("PERSON_")}) == 1, r.codes
+
+
+# --- merge 2: more checks of points a, c and d ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("text, addr", [
+    ("The claimant lives at Flat 3, 12 Court Road, Harrow HA1 2AB. See [2014] UKSC 13 for the test.",
+     "Flat 3, 12 Court Road, Harrow HA1 2AB"),
+    ("Served at 200 Supreme Court Drive, Albany, NY 12207 under Index No. 604417/2027, Supreme Court of the State of "
+     "New York.", "200 Supreme Court Drive, Albany, NY 12207"),
+    ("Registered office: 1 Chancery Lane, London WC2A 1LS. Cited: [2019] EWCA Civ 1234, Court of Appeal.",
+     "1 Chancery Lane, London WC2A 1LS"),
+    ("The property at 7 Appeal Court Mews, Bristol BS1 4QA was let in 2014.", "7 Appeal Court Mews, Bristol BS1 4QA"),
+])
+def test_a_real_address_next_to_a_citation_or_court_is_kept_whole(text, addr):
+    r, spans = _spans(text)
+    assert ("ADDRESS", addr) in spans, spans
+    for court in ("Supreme Court of the State", "Court of Appeal", "UKSC 13"):
+        if court in text:
+            assert court in r.text
+
+
+_C_LABELS = ["Client no.", "Client ID", "Client #", "Client ref:", "Matter no.", "Matter ID", "Matter number",
+             "File no.", "File ref:", "Case No.", "Claim No.", "Index No.", "Docket No.", "Account no.", "Customer ID",
+             "Member no.", "Policy no.", "Our ref:", "Your ref:", "Employee ID", "Staff no.", "Employee no.",
+             "Registration no.", "Loan no.", "Policy ID", "Matter ref:", "Claim ref:"]
+_C_VALUES = ["448812", "AB-77812", "2231/004", "77310.0042", "QX/LIT/7731", "07123456", "12-3456789"]
+
+
+@pytest.mark.parametrize("label", _C_LABELS)
+def test_c_no_label_gives_a_part_mask_or_two_codes(label):
+    # every value is masked whole or left as it is, and never gets two spans or two codes (two detectors that
+    # both claim a label must agree on one span)
+    for value in _C_VALUES:
+        text = "The " + label + " " + value + " is noted."
+        r, spans = _spans(text)
+        vs = text.index(value)
+        ve = vs + len(value)
+        touching = [s for s in r.spans if s.start < ve and s.end > vs]
+        assert len(touching) <= 1, (label, value, spans)
+        assert len(set(r.codes)) <= 1, (label, value, r.codes)
+        for s in touching:
+            assert s.start <= vs and s.end >= ve, (label, value, spans)
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("Davies v Underwood [2001] 1 AC 596 was applied.", "Davies v Underwood"),
+    ("The court followed Davies v Underwood [2001] 1 AC 596 and Smith v. Jones, 410 U.S. 113 (1973).",
+     "Smith v. Jones"),
+    ("Jones v Taylor [2019] EWHC 1234 (Ch) at [12].", "Jones v Taylor"),
+])
+def test_d_known_surnames_in_a_cited_case_name_stay_readable(text, kept):
+    r, spans = _spans(text)
+    assert kept in r.text, (r.text, spans)
+
+
+def test_d_a_party_of_the_file_with_the_same_surname_keeps_one_code():
+    # when a person of the file has the same surname, every mention of that surname gets the person's code, also
+    # inside a case name: leaving it readable there would show the client's surname
+    text = "Davies v Underwood [2001] 1 AC 596 was applied. Mr Gareth Davies, the claimant, disagreed."
+    r, _ = _spans(text)
+    assert "Davies" not in r.text
+    assert "Underwood [2001] 1 AC 596" in r.text
+    assert len({c for c in r.codes if c.startswith("PERSON_")}) == 1
