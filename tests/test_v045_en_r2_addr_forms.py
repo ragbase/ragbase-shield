@@ -9,7 +9,7 @@ Rules and their sources:
 - USPS Publication 28: rural routes and highway contract routes with a box, overseas military addresses
   (APO / FPO / DPO), grid addresses, fractional and Wisconsin grid house numbers, Puerto Rico urbanizations;
 - a bar with a space on each side is a line break of a one-line letterhead address;
-- a house name with a building word before a numbered street ("Bluebell Cottage, 7 Mill Batch, Wells");
+- a house name with a building word before a numbered street ("The Granary, 31 Quarry Loke, Holt");
 - regional street words of Ordnance Survey and Royal Mail road names (Vennel, Wynd, Batch, Loke, Twitten, Chare,
   Ginnel, Loan, Lawns, Chase...), the common nouns among them only with a town, a postcode or an address cue;
 - the localities after a street with no postcode (PAF order: locality, post town, county), up to the last one.
@@ -38,8 +38,8 @@ def masked(text: str, language: str = "en", locale: str = "en") -> str:
 
 
 @pytest.mark.parametrize("text,value", [
-    ("Premises: Ground Floor and Basement, 14 Brackley Wynd, Portobello, Edinburgh EH99 9ZZ (title)",
-     "Ground Floor and Basement, 14 Brackley Wynd, Portobello, Edinburgh EH99 9ZZ"),
+    ("Premises: FIRST FLOOR AND MEZZANINE, 52 Tolbooth Wynd, Kirkcaldy KY99 9ZZ (title)",
+     "FIRST FLOOR AND MEZZANINE, 52 Tolbooth Wynd, Kirkcaldy KY99 9ZZ"),
     ("Lower Ground Floor, 9 Rodney Place, Clifton, Bristol BS99 9ZZ",
      "Lower Ground Floor, 9 Rodney Place, Clifton, Bristol BS99 9ZZ"),
     ("let of the Ground and First Floors, 18 Kettle Lane, Ware SG99 9ZZ.",
@@ -49,7 +49,7 @@ def masked(text: str, language: str = "en", locale: str = "en") -> str:
     ("He lives at Flat 2/1, 14 Cathcart Street, Glasgow G99 9ZZ.", "Flat 2/1, 14 Cathcart Street, Glasgow G99 9ZZ"),
     ("the flat at 2F2, 8 Marchmont Vennel, Edinburgh EH99 9ZY.", "2F2, 8 Marchmont Vennel, Edinburgh EH99 9ZY"),
     ("GF1, 40 Easter Road, Edinburgh EH99 9ZX", "GF1, 40 Easter Road, Edinburgh EH99 9ZX"),
-    ("Basement, 22 Royal Crescent, Bath BA99 9ZZ", "Basement, 22 Royal Crescent, Bath BA99 9ZZ"),
+    ("Upper Ground Floor Rear, 9 Gower Mews, Bath BA99 9ZZ", "Upper Ground Floor Rear, 9 Gower Mews, Bath BA99 9ZZ"),
     ("Plot 14, 2 Meadow Rise, Didcot OX99 9ZZ", "Plot 14, 2 Meadow Rise, Didcot OX99 9ZZ"),
 ])
 def test_sub_building_before_street(text: str, value: str) -> None:
@@ -65,7 +65,7 @@ def test_edinburgh_flat_position_in_brackets_without_postcode() -> None:
     ("Send it to 1400 Ridge Road, Lot 12, Wheatfield, KS 99901.", "1400 Ridge Road, Lot 12, Wheatfield, KS 99901"),
     ("He rents 55 Sage Trail Trlr 7, Tumbleweed, NV 89999.", "55 Sage Trail Trlr 7, Tumbleweed, NV 89999"),
     ("Mail: 300 Harbor Way Slip 9, Port Edwin, ME 04999", "300 Harbor Way Slip 9, Port Edwin, ME 04999"),
-    ("at 900 Lake Shore Dr, Rear, Calloway, IL 60999", "900 Lake Shore Dr, Rear, Calloway, IL 60999"),
+    ("at 4100 Desert Bloom Rd Spc 14, Mesa Verde, AZ 85999", "4100 Desert Bloom Rd Spc 14, Mesa Verde, AZ 85999"),
     ("Office: 77 Grant Ave Ste 5.10, Orchard City, CA 95999", "77 Grant Ave Ste 5.10, Orchard City, CA 95999"),
 ])
 def test_usps_secondary_designators(text: str, value: str) -> None:
@@ -151,22 +151,22 @@ def test_bar_letterhead_is_one_address() -> None:
 
 
 def test_bar_letterhead_keeps_the_firm_and_its_office_town_out() -> None:
-    text = "Penhallow Rees Swansea | 6 Heol Draenog, Swansea SA99 9ZZ | 01792 000000"
-    assert "6 Heol Draenog, Swansea SA99 9ZZ" in found(text)
-    assert not any("Penhallow" in v for v in found(text))
+    text = "Tallis Wyn Llanelli | 6 Heol Draenog, Llanelli SA99 9ZZ | 01554 000000"
+    assert "6 Heol Draenog, Llanelli SA99 9ZZ" in found(text)
+    assert not any("Tallis" in v for v in found(text))
 
 
 @pytest.mark.parametrize("text,value", [
-    ("2. You inspected Bluebell Cottage, 7 Mill Batch, Wells, on 3 August 2026 for us.",
-     "Bluebell Cottage, 7 Mill Batch, Wells"),
-    ("the subjects at 14 Brackley Vennel, Portobello, Edinburgh registered in the Land Register",
-     "14 Brackley Vennel, Portobello, Edinburgh"),
+    ("2. You inspected The Granary, 31 Quarry Loke, Holt, on 3 August 2026 for us.",
+     "The Granary, 31 Quarry Loke, Holt"),
+    ("the subjects at 6 Netherbow Wynd, Musselburgh registered in the Land Register",
+     "6 Netherbow Wynd, Musselburgh"),
     ("Mr Hale lives at 41 Kingfisher Chase, Thornbury, Bristol with his wife.",
      "41 Kingfisher Chase, Thornbury, Bristol"),
     ("Their office is at 12 Main Street, Dingle, Co. Kerry.", "12 Main Street, Dingle, Co. Kerry"),
     ("She moved to 9 Tinker's Loke, Aylsham, Norfolk.", "9 Tinker's Loke, Aylsham, Norfolk"),
     ("He lives at 3 Bellows Twitten, Lewes.", "3 Bellows Twitten, Lewes"),
-    ("Property: 4410 Cedar Hollow Rd., Placerton (APN 123-456)", "4410 Cedar Hollow Rd., Placerton"),
+    ("Property: 87 Juniper Bend Rd., Paso Lindo (lot 4)", "87 Juniper Bend Rd., Paso Lindo"),
     ("They live at 27 Oakfield Lawns, Naas, Co. Kildare.", "27 Oakfield Lawns, Naas, Co. Kildare"),
 ])
 def test_streets_and_localities(text: str, value: str) -> None:
@@ -175,16 +175,15 @@ def test_streets_and_localities(text: str, value: str) -> None:
 
 def test_long_prose_line_reads_the_unit_before_the_street() -> None:
     lead = "We walked along the lane and noted the state of the wall for the schedule of dilapidations. " * 4
-    text = lead + "Brodie are at Unit 12, Pentland Trading Estate, Loanhead EH99 9ZQ, tel. 07700 900902."
-    assert "Unit 12, Pentland Trading Estate, Loanhead EH99 9ZQ" in found(text)
+    text = lead + "Harlow and Pike trade from Shop 4, Kestrel Business Park, Rosyth KY99 9ZW, tel. 01383 000000."
+    assert "Shop 4, Kestrel Business Park, Rosyth KY99 9ZW" in found(text)
 
 
 # --- e. legal and ordinary text stays readable --------------------------------------------------------------
 
 
 @pytest.mark.parametrize("text,kept", [
-    ("The property commonly known as 12 Oak Lane, Placerton, Assessor's Parcel No. 076-418, is the subject.",
-     "Assessor's Parcel No"),
+    ("The property known as 9 Birch Way, Ridgeford, Folio No. 4471, is the subject.", "Folio No. 4471"),
     ("The claim under 12 Main Street, Dingle, Monday was listed.", "Monday"),
     ("The 3 Next Steps for the board are listed below.", "3 Next Steps"),
     ("Clause 4 Gate Fees apply to every load.", "4 Gate Fees"),
@@ -205,19 +204,27 @@ def test_courts_and_citations_stay_readable_next_to_new_street_words() -> None:
     assert "[2021] EWHC 12" in out and "Court of Session" in out
 
 
-# --- f. French text is not touched --------------------------------------------------------------------------
+# --- f. French text is not touched: the masked output is the output of 0.4.4, written out here -------------
 
 
-@pytest.mark.parametrize("text", [
-    "Le bail porte sur le rez-de-chaussée et le sous-sol du 14 rue des Lilas.",
-    "Le fonds LP 12 Lyon 2 a été cédé.",
-    "Voir RR 3 Box 1184 du dossier, pièce 4.",
-    "Il habite 3F1, 8 place Bellecour, Lyon.",
-    "Le Batch 7 Mill Batch a été livré à Wells, le 3 août.",
+@pytest.mark.parametrize("text,expected", [
+    ("Le bail porte sur le rez-de-chaussée et le sous-sol du 14 rue des Lilas, 69003 Lyon.",
+     "Le bail porte sur le rez-de-chaussée et le sous-sol du ADRESSE_1."),
+    ("Le fonds LP 12 Lyon 2 a été cédé.", "Le fonds LP 12 Lyon 2 a été cédé."),
+    ("Voir RR 7 Box 52 du dossier, pièce 4.", "Voir RR 7 Box 52 du dossier, pièce 4."),
+    ("Il habite 3F1, 8 place Bellecour, Lyon.", "Il habite 3F1, ADRESSE_1, Lyon."),
+    ("Le lot 7 Moulin Batch a été livré à Wells, le 3 août.", "Le lot 7 Moulin Batch a été livré à Wells, le 3 août."),
+    ("Bureau : 2e étage · 5 avenue Foch • 75016 Paris", "Bureau : 2e étage · ADRESSE_1 • 75016 Paris"),
+    ("Le Housing Act, Kent et Clare sont cités par M. Durand, 12 rue Verte, Nantes, Code civil.",
+     "Le Housing Act, Kent et Clare sont cités par M. PERSONNE_A, ADRESSE_1, Nantes, Code civil."),
+    ("Adresse : 1450 State Route 18, Millbury, OH 43999", "Adresse : 1450 State Route 18, Millbury, OH 43999"),
+    ("Le navire USNS Mercure (T-AH 3), FPO AP 96601 a accosté.",
+     "Le navire IDENT_1 (T-AH 3), FPO AP 96601 a accosté."),
+    ("Le cabinet Ardent Partners, LP 2 Holdings, a signé le 3 mai 2026.",
+     "Le cabinet SOCIETE_A, LP 2 Holdings, a signé le 3 mai 2026."),
 ])
-def test_french_text_unchanged(text: str) -> None:
-    fr = det.detect_candidates(text, lang="fr")
-    assert not any(c.detector.startswith(("en_", "address_en", "dx")) for c in fr)
+def test_french_text_unchanged(text: str, expected: str) -> None:
+    assert masked(text, language="fr", locale="fr") == expected
 
 
 # --- g. speed: the new rules stay linear on hostile text ----------------------------------------------------
