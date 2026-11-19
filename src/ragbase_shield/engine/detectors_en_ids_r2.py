@@ -19,7 +19,7 @@ Rules and their public sources (all examples in comments and tests are invented)
    ("Fenmoor Credit Union Ltd (55102938)"). Source: the head nouns of regulated deposit takers (Bank, Credit Union,
    Building Society, Savings and Loan, Thrift and Loan, Trust Company).
 3. ``en_account_ending``: the last digits of a bank account after "account ending (in)" ("acct. ending xxxx4410").
-   ("savings account, number ending 1182" too). A year after a bare "ending" is refused unless the digits are
+   ("savings account, number ending 6604" too). A year after a bare "ending" is refused unless the digits are
    masked ("xx").
 4. ``en_plate``: a DVLA current registration mark with its space and a real age identifier ("BK19 TXP": two
    letters, the half-year digits 02 to 29 or 51 to 79, three letters), and an Irish registration with its dashes

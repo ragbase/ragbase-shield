@@ -50,7 +50,7 @@ BLIND = [
     ("K08", "Herd No. 372114 (Department of Agriculture)", ["372114"]),
     ("K11", "Payments to account ending with 0419 have stopped.", ["0419"]),
     ("K11", "her checking account ending in x7781", ["x7781"]),
-    ("K11", "Hollins Vale roll number 004417822", ["004417822"]),
+    ("K11", "Hollins Vale roll number 003915822", ["003915822"]),
     ("K11", "Premium Bond holder's number 551209874", ["551209874"]),
     ("K13", "The Audi (YD21 KXW) was parked outside", ["YD21 KXW"]),
     ("K13", "Georgia license tag CXR 9104", ["CXR 9104"]),
