@@ -364,6 +364,18 @@ _PERSON_CUE_BEFORE_RE = re.compile(
     r"said|says|per|attn|with|w/|bonjour|bonsoir|salut|merci|coucou|cher|ch[èe]re|dis|dit|demande|demand[ée]|"
     r"pr[ée]viens|pr[ée]venir)\b[ \u00a0]*[,:]?[ \u00a0]*)$")
 _COMMA_GAP = r" ?, ?|[ \-]"
+def _prefix_max_ends(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """Starts of ``spans`` in order, and for each position the largest end of the spans up to it: an overlap or a
+    cover test is then one binary search (v0.4.5, speed of the given-name rule on long texts)."""
+    spans = sorted(spans)
+    starts, max_end, top = [], [], -1
+    for a, z in spans:
+        top = max(top, z)
+        starts.append(a)
+        max_end.append(top)
+    return starts, max_end
+
+
 # v0.4.5 (English): a single letter, a quote, then a space inside a person span ("'Dan T' Pell"): the quote closes
 # a nickname, so the letter is not an initial of the surname that follows
 _EN_QUOTE_INITIAL_RE = re.compile(r"(?<![\w])[^\W\d_]['’‘][ \t]")
@@ -1832,11 +1844,18 @@ class Masker:
         full = [(c.start, c.end) for c in rule_cands if c.kind == "PERSON"] \
             + [(d.start, d.end) for d in known_dict if d.kind == "PERSON" and d.priority > 2]
 
+        org_starts, org_max_end = _prefix_max_ends(orgs)
+        full_starts, full_max_end = _prefix_max_ends(full)
+
         def blocked(s: int, e: int) -> bool:
-            return protected.overlaps(s, e) or any(a < e and s < z for a, z in orgs)
+            # an ORG span [a, z) with a < e and z > s: among the spans that start before e, the largest end
+            i = bisect.bisect_left(org_starts, e)
+            return protected.overlaps(s, e) or (i > 0 and org_max_end[i - 1] > s)
 
         def covered(s: int, e: int) -> bool:
-            return any(a <= s and e <= z for a, z in full)
+            # a PERSON span [a, z) with a <= s and z >= e: among the spans that start at or before s, the largest end
+            i = bisect.bisect_right(full_starts, s)
+            return i > 0 and full_max_end[i - 1] >= e
 
         return [_Cand(s, e, "PERSON", "rule", 4, rule="given_surname")
                 for s, e in enp.names_before_surname(text, persons, blocked=blocked, covered=covered)]

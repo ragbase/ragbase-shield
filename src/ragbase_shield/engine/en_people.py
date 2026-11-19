@@ -197,6 +197,11 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
     return got
 
 
+_WORD_BEFORE_RE = re.compile(r"([^\W\d_][\w'’\-]*)[ \t]+$")
+_WORD_BEFORE_WINDOW = 120  # a longer "word" is no given name
+_NOT_BEFORE_WORD_RE = re.compile(r"[\w'’\-.@/]")
+
+
 def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[[int, int], bool],
                          covered: Callable[[int, int], bool]) -> list[tuple[int, int]]:
     """Spans "Given Surname" where ``Surname`` is the surname of a known person and ``Given`` passes
@@ -214,13 +219,22 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
     if not forms:
         return []
     alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
-    rx = re.compile(r"(?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(" + alt + r")(?![\w'’\-@])")
+    # Speed (merge review B4): find the surnames first, then read the one word before each, instead of trying the
+    # surname alternation after every word of the text. Same matches as the pattern
+    # (?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(<surname>)(?![\w'’\-@]) read from left to right without overlap.
+    rx = re.compile(r"(?<=[ \t])(" + alt + r")(?![\w'’\-@])")
     out: list[tuple[int, int]] = []
     lower_seen: dict[str, bool] = {}
+    last = 0
     for m in rx.finditer(text):
-        word = m.group(1)
-        s, e = m.start(1), m.end()
-        sur = m.group(2)
+        w0 = max(last, m.start() - _WORD_BEFORE_WINDOW)
+        wm = _WORD_BEFORE_RE.search(text, w0, m.start())
+        if wm is None or (wm.start() > 0 and _NOT_BEFORE_WORD_RE.match(text, wm.start() - 1)):
+            continue
+        last = m.end()
+        word = wm.group(1)
+        s, e = wm.start(1), m.end()
+        sur = m.group(1)
         if word.isupper() != sur.isupper() or (not word.isupper() and sur.isupper()):
             continue
         if not given_word_ok(word, b):

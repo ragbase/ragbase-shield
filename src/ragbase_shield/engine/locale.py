@@ -114,6 +114,32 @@ _FR_ACCENTED = frozenset("éèêëàâäùûüôöîïçœæÉÈÊËÀÂÄÙÛÜ
 _MIN_LETTERS = 40
 
 
+# v0.4.5 (speed): the masker and the English id detectors score the same text one after the other (with two
+# different defaults). One slot keeps the last text and its scores as ONE tuple, read once, so a thread that writes
+# the slot at the same time never gives the scores of another text; the text is compared by identity ("is").
+_LAST_SCORES: list = [None]
+
+
+def _language_scores(text: str) -> tuple[int, float, float]:
+    """(letters, English score, French score) of ``text``; see :func:`detect_language`."""
+    last = _LAST_SCORES[0]
+    if last is not None and last[0] is text:
+        return last[1]
+    letters = 0
+    en = fr = 0.0
+    for m in _LETTER_RE.finditer(text):
+        w = m.group()
+        letters += len(w)
+        key = fold_word(w)
+        en += _EN_WORDS.get(key, 0)
+        fr += _FR_WORDS.get(key, 0)
+    if letters >= _MIN_LETTERS:
+        fr += 0.5 * sum(1 for ch in text if ch in _FR_ACCENTED)
+    got = (letters, en, fr)
+    _LAST_SCORES[0] = (text, got)
+    return got
+
+
 def detect_language(text: str, default: str = "fr") -> str:
     """``"fr"`` or ``"en"`` for one text. Deterministic, standard library only.
 
@@ -124,17 +150,9 @@ def detect_language(text: str, default: str = "fr") -> str:
     default = "en" if str(default).lower().startswith("en") else "fr"
     if not text:
         return default
-    letters = 0
-    en = fr = 0.0
-    for m in _LETTER_RE.finditer(text):
-        w = m.group()
-        letters += len(w)
-        key = fold_word(w)
-        en += _EN_WORDS.get(key, 0)
-        fr += _FR_WORDS.get(key, 0)
+    letters, en, fr = _language_scores(text)
     if letters < _MIN_LETTERS:
         return default
-    fr += 0.5 * sum(1 for ch in text if ch in _FR_ACCENTED)
     if en >= 3 and en >= 1.5 * fr:
         return "en"
     if fr >= 3 and fr >= 1.5 * en:
