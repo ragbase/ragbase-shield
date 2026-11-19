@@ -175,7 +175,7 @@ def test_post_nominal_letters_stay_readable(line, name):
     assert name.split()[-1] in r.text, r.text
 
 
-@pytest.mark.parametrize("name", ["Lin Ma", "Ode Ba", "Bram Ace", "Jiro Kc", "Uche Mba", "PAUL MBA", "KWAME CPA",
+@pytest.mark.parametrize("name", ["Xiu Ma", "Ode Ba", "Bram Ace", "Jiro Kc", "Uche Mba", "PAUL MBA", "YAW CPA",
                                   "Ngozi CPA"])
 def test_short_surnames_are_not_post_nominals(name):
     assert eml.cut_post_nominals(name, 0, len(name)) == (0, len(name))
@@ -305,7 +305,7 @@ def test_ordinary_words_need_a_court_head(surface):
 
 @pytest.mark.parametrize("name,kept", [
     ("Rowan Stagg CBE", "Rowan Stagg"), ("Ilona Fairweather FRCR", "Ilona Fairweather"),
-    ("Gideon Ashcombe, MRCVS", "Gideon Ashcombe"), ("Sir Torquil Vane KBE", "Sir Torquil Vane"),
+    ("Leofric Ashcombe, MRCVS", "Leofric Ashcombe"), ("Sir Torquil Ruthven KBE", "Sir Torquil Ruthven"),
     ("Magnus Ellery OBE DL", "Magnus Ellery"), ("Odile Pruett ACII", "Odile Pruett"),
     ("Anwen Corsley FCMA", "Anwen Corsley"), ("Cressida Holm FREng", "Cressida Holm"),
 ])
@@ -317,7 +317,7 @@ def test_honours_and_college_letters_are_cut(name, kept):
 def test_post_nominal_cut_is_linear_on_long_runs():
     import time
     for body in (" " * 200000, "," * 200000, ", " * 100000):
-        text = "Ann Lee" + body + "KC"
+        text = "Ann Odey" + body + "KC"
         t0 = time.perf_counter()
         eml.cut_post_nominals(text, 0, len(text))
         assert time.perf_counter() - t0 < 0.5
