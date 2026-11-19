@@ -38,6 +38,7 @@ from typing import Collection, Iterator, Optional
 from . import lexicon as lx
 from .detectors import IntervalSet
 from .normalize import Folded, PhraseMatcher, fold_word, phrase_tokens
+from .protect_refs_en import legal_ref_spans_en
 
 __all__ = [
     "LANGUAGES",
@@ -2161,8 +2162,12 @@ def _statute_alias_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[
 #   UK neutral:   " [2014] UKSC 13", " [2003] EWCA Civ 1234", " [2026] EWHC 99 (KB)";
 #   UK report:    " [1957] 1 WLR 582", " [2001] 1 AC 596", " (1854) 9 Exch 341".
 # The title of the client's own matter ("A v B, Claim No. ...") has no report and stays maskable.
-_V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z])")
-_PARTY_TOK = r"(?:[A-Z][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp)"
+_V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(])")
+# round 2 (refs): a party name may hold a bracketed part ("Harlow Brickworks (Midlands) Ltd", "R (Miller) v ...":
+# OSCOLA 2.1.1 keeps the registered company name whole), a series number ("(No 2)", OSCOLA 2.1.1), a name that
+# starts with "@" or a lower-case brand letter ("@Home Lettings Ltd", "eBay Inc"; Companies House allows "@").
+_PARTY_TOK = (r"(?:[A-Z][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp"
+              r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")
 _FORM_TOK = r"(?:Inc\.?|Ltd\.?|L\.?L\.?C\.?|LLP|L\.?P\.?|Co\.|Corp\.?|plc|PLC|N\.A\.|S\.A\.|AG|GmbH)"
 _PARTY_X_RE = re.compile(r"(?:" + _PARTY_TOK + r"(?:,[  ](?=" + _FORM_TOK + r"(?:[\s,]|$))|[  ])){0,9}" + _PARTY_TOK
                          + r"$")
@@ -2170,11 +2175,24 @@ _PARTY_Y_TOK_RE = re.compile(r"(?:,[  ](?=" + _FORM_TOK + r"[\s,]))?[  ]?" + _PA
 _REPORT_TOK = r"[A-Z0-9][A-Za-z0-9.'’]{0,9}"
 _CITE_AFTER_RE = re.compile(
     # merge 0.4.5: the report may start on the next line after the comma (", <line break> 288 F.3d 101 (...)")
+    # round 2 (refs): parallel cites before the parenthetical (The Bluebook rule 10.3.1: "347 U.S. 483, 74 S. Ct.
+    # 686 (1954)"), and the subsequent or writ history after the year inside it (rule 10.7 and the Texas Rules of
+    # Form: "(Tex. App.—Houston [14th Dist.] 2003, pet. denied)", "(Tex. Comm'n App. 1931, holding approved)")
     r"(?:,?[  ]|,[ \t]{0,3}\r?\n[ \t]{0,3})\d{1,4}[  ](?P<rep>" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3})[  ]\d{1,5}"
-    r"(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?[  ]\((?:[^()\n]{0,40}[  ])?(?:1[6-9]|20)\d{2}\)"
+    r"(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?"
+    r"(?:,[  ]\d{1,4}[  ]" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3}[  ]\d{1,5}(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?){0,2}"
+    r"[  ]\((?:[^()\n]{0,60}[  ])?(?:1[6-9]|20)\d{2}(?:,[  ][^()\n]{1,60})?\)"
     r"|,?[  ]?\[(?:1[6-9]|20)\d{2}\][  ](?:\d{1,3}[  ])?[A-Z][A-Za-z]{0,6}(?:[  ][A-Z][A-Za-z]{0,6}){0,2}"
     r"[  ]\d{1,5}(?:[  ]\([A-Za-z ]{1,12}\))?"
-    r"|,?[  ]\((?:1[6-9]|20)\d{2}\)[  ]\d{1,4}[  ][A-Z][A-Za-z.]{0,8}(?:[  ][A-Z][A-Za-z.]{0,8}){0,2}[  ]\d{1,5}"
+    # round 2 (refs): the year in brackets before the report, for the old English "Law Reports" series ("(1870)
+    # LR 5 QB 549", OSCOLA 2.2.2) and the California official reports ("(2011) 202 Cal.App.4th 89", California
+    # Style Manual 1.1)
+    r"|,?[  ]\((?:1[6-9]|20)\d{2}\)[  ](?:L\.?R\.?[  ])?\d{1,4}[  ][A-Z][A-Za-z0-9.]{0,14}(?:[  ][A-Z][A-Za-z0-9.]{0,14}){0,2}"
+    r"[  ]\d{1,5}"
+    # round 2 (refs): Scottish reports cite the year without brackets ("1992 SC (HL) 104", "1997 SLT 1213",
+    # "2001 SCLR 12", "1999 JC 77"; the Session Cases, Scots Law Times and Justiciary Cases series)
+    r"|,?[  ](?:18|19|20)\d{2}[  ](?:SC|SLT|SCLR|SCCR|JC|GWD|SLCR|S\.C\.|S\.L\.T\.)"
+    r"(?:[  ]\((?:HL|PC|J|Sh[  ]Ct|Land[  ]Ct|Lands[  ]Tr|Notes)\))?[  ]\d{1,5}(?:-\d{1,5})?"
     # Westlaw and Lexis cites of unreported cases: ", 2019 WL 1234567", ", 2019 U.S. Dist. LEXIS 12345"
     # (The Bluebook rule 18.3.1)
     r"|,?[  ](?:19|20)\d{2}[  ](?:WL|U\.S\.[  ]Dist\.[  ]LEXIS|U\.S\.[  ]App\.[  ]LEXIS|LEXIS)[  ]\d{1,8}"
@@ -2215,6 +2233,34 @@ _SHORT_CITE_AFTER_RE = re.compile(r",[ \u00a0](?:supra\b|\d{1,4}[ \u00a0]" + _RE
                                   + r"){0,3},?[ \u00a0]at[ \u00a0]\*{0,2}\d)")
 
 
+_CAMEL_RE = re.compile(r"[a-z]{1,2}[A-Z]")
+_PROC_RE = re.compile(r"(?<![\w])(?:In[  ]re|IN[  ]RE|In[  ]the[  ]Matter[  ]of|Matter[  ]of|Ex[  ]parte|Re)[  ](?=[A-Z@])")
+
+
+def _party_then_cite(text: str, p: int) -> "tuple[int, Optional[re.Match[str]]]":
+    """Party Y that starts at ``p`` and the report citation right after it: (end of Y, citation match or None)."""
+    y_end = p
+    for _ in range(10):
+        tm = _PARTY_Y_TOK_RE.match(text, y_end)
+        if tm is None:
+            break
+        y_end = tm.end()
+        cm = _CITE_AFTER_RE.match(text, y_end)
+        if cm is not None:
+            rep = cm.groupdict().get("rep")
+            if rep is not None and (any(_low(w) in _MONTHS_EN for w in rep.split())
+                                    or not any("." in w or (w.isupper() and len(w) >= 2) for w in rep.split())):
+                continue  # "A v B, 12 March 2026 (2026)": a date, not a reporter
+            return y_end, cm
+    return y_end, None
+
+
+def _surname_party(party: str) -> bool:
+    """One name word and no legal form: The Bluebook (rule 10.2.1(g)) and OSCOLA (2.1.1) cite a person by the
+    surname alone, so the same surname elsewhere in the file is no proof that the file's person is the party."""
+    return len(_KEY_WORD_RE.findall(party)) == 1 and _FORM_AFTER_RE.search(party) is None
+
+
 def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     """v0.4.5 (legal): published case citations, from the first party to the end of the report, and the short
     forms the same text uses later: the "X v Y" title again anywhere, and a party name alone only in the short
@@ -2225,22 +2271,7 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     found: list[tuple[int, int, int, int, int]] = []
     for vm in _V_RE.finditer(text):
         # party Y and the citation after it
-        p = vm.end()
-        cite = None
-        y_end = p
-        for _ in range(10):
-            tm = _PARTY_Y_TOK_RE.match(text, y_end)
-            if tm is None:
-                break
-            y_end = tm.end()
-            cm = _CITE_AFTER_RE.match(text, y_end)
-            if cm is not None:
-                rep = cm.groupdict().get("rep")
-                if rep is not None and (any(_low(w) in _MONTHS_EN for w in rep.split())
-                                        or not any("." in w or (w.isupper() and len(w) >= 2) for w in rep.split())):
-                    continue  # "A v B, 12 March 2026 (2026)": a date, not a reporter
-                cite = cm
-                break
+        y_end, cite = _party_then_cite(text, vm.end())
         if cite is None:
             continue
         # party X before " v "
@@ -2256,15 +2287,24 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
             xs = fm.end()
         x0 = xs
         for tok in re.finditer(r"[\w.'’\-&]+", text[x0:vm.start()]):
-            if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&":
+            if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&" \
+                    and not _CAMEL_RE.match(tok.group()):  # round 2 (refs): "eDelmar Inc." opens a party
                 xs = x0 + tok.end()
                 continue
             break
-        while xs < vm.start() and not text[xs].isalnum():
-            xs += 1
+        while xs < vm.start() and not text[xs].isalnum() and not (text[xs] == "@" and _WORDCH_RE.match(text, xs + 1)):
+            xs += 1  # round 2 (refs): "@Home Lettings Ltd" keeps its "@"
         if xs >= vm.start():
             continue
         found.append((xs, vm.start(), vm.end(), y_end, cite.end()))
+    # round 2 (refs): a case name with a procedural phrase and one party ("In re Hartwell Casualty Co., 633 S.W.3d
+    # 120 (Tex. 2022)", "Ex parte Ollard, 12 So. 3d 4 (Ala. 2009)", "Re Brantmoor Ltd [2005] UKHL 41"; The Bluebook
+    # rule 10.2.1(b), OSCOLA 2.1.1). Stored with an empty party X, so the rules below treat it as "X v Y".
+    if "re " in text or "Re " in text or "RE " in text or "parte" in text or "atter of" in text:
+        for pm in _PROC_RE.finditer(text):
+            y_end, cite = _party_then_cite(text, pm.end())
+            if cite is not None:
+                found.append((pm.start(), pm.start(), pm.end(), y_end, cite.end()))
     if not found:
         return out
     cites = IntervalSet()
@@ -2358,9 +2398,12 @@ def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     titles: set[str] = set()
     parties: set[str] = set()
     for (xs, vs, ve, ye, ce), (xc, yc), title in zip(found, cores, title_of):
-        x_own = xc in bare or own(xc)
-        y_own = yc in bare or own(yc)
-        if not x_own:
+        # round 2 (refs): a party cited by a surname alone stays readable even when the file names a person with
+        # that surname ("Banks v Goodfellow (1870) LR 5 QB 549" and "the witness Mr Banks"): the citation is
+        # public law; the person of the file is masked where the file names him.
+        x_own = (xc in bare or own(xc)) and not _surname_party(text[xs:vs])
+        y_own = (yc in bare or own(yc)) and not _surname_party(text[ve:ye])
+        if not x_own and xs < vs:
             out.append((xs, vs))
             parties.add(xc)
         out.append((vs, ve))
@@ -2406,6 +2449,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
     spans.extend(_statute_spans(text, b))
     spans.extend(_place_spans(text, b))
     spans.extend(_citation_spans(text, b))
+    spans.extend(legal_ref_spans_en(text, _JURISDICTIONS))  # round 2 (refs): US county courts, rules by number
     if "(" in text:
         terms = {m.group("t") for m in _CLASS_TERM_RE.finditer(text)
                  if not any(is_distinctive(w, b) and _low(w) not in _CLASS_SCOPE_WORDS

@@ -100,6 +100,12 @@ def entity_norm(kind: str, value: str) -> str:
 _OBJECT_ID_PREFIXES = ("DOC_", "DOSSIER_", "OUTPUT_")
 
 
+def _inside(iv: "det.IntervalSet", s: int, e: int) -> bool:
+    """``[s, e)`` lies wholly inside one interval of ``iv`` (merged, sorted intervals)."""
+    i = bisect.bisect_right(iv._starts, s) - 1
+    return i >= 0 and iv._ends[i] >= e
+
+
 def _comma_order(value: str) -> str:
     """"Varlamov, Constantine" -> "Constantine Varlamov": one comma between two name parts is the "Last, First" order
     (v0.3, S2), so both written orders key to one entity. Any other value is returned as it is."""
@@ -1703,6 +1709,10 @@ class Masker:
             if code_like.overlaps(c.start, c.end):
                 continue
             if c.kind in ("CASE_REF", "ID_CODE") and c.detector not in ("isin", "lei") and protected.overlaps(c.start, c.end):
+                continue
+            if lang == "en" and c.kind in ("USERNAME", "ADDRESS") and _inside(protected, c.start, c.end):
+                # round 2 (refs): wholly inside a cited case, a court or a statute: "@Home Lettings Ltd v ..." is a
+                # company name, not a handle; "73 S. Ct. 212" is the Supreme Court Reporter, not a street
                 continue
             cands.append(_Cand(c.start, c.end, c.kind, "regex", c.priority))
         regex_cands = list(cands)

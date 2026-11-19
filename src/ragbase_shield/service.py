@@ -78,6 +78,30 @@ def _touches(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return any(a < end and start < b for a, b in spans)
 
 
+def _outside_english_law(text: str, hits: list, primary: Optional["Dossier"]) -> list:
+    """0.4.5 round 2 (refs): the last canary leaves alone a value word that lies wholly inside a court name, a
+    county, a statute, a rule or a cited case of an English text (the intervals the English masker never masks):
+    "in and for Pinellas County" stays readable when a client company is "Pinellas Bay Awning LLC". Only for a
+    dossier whose locale is English and a text read as English, so French outputs never change."""
+    if primary is None or str(getattr(primary, "locale", "")).lower()[:2] != "en":
+        return hits
+    from .engine import locale as _lc
+    from .engine.normalize import fold, tokens
+
+    if _lc.detect_language(text, default="fr") != "en":
+        return hits
+    folded = fold(text)
+    iv = _lc.protected_intervals_en(text, folded, tokens(folded.text))
+    starts, ends = iv._starts, iv._ends
+    out = []
+    for h in hits:
+        i = bisect.bisect_right(starts, h.start) - 1
+        if i >= 0 and ends[i] >= h.end:
+            continue  # inside a legal reference: public law, not a value of the file
+        out.append(h)
+    return out
+
+
 __all__ = [
     "ShieldError",
     "Service",
@@ -1127,6 +1151,8 @@ class Service:
             if prep is None:
                 prep = prepare_scan(text)
             hits = self._leftovers(d, text, prep)
+            if hits:
+                hits = _outside_english_law(text, hits, primary)
             own = primary is not None and d.code == primary.code
             if hits and primary is not None and not own:
                 hits = [h for h in hits if self._foreign_hit(d, text, h)]

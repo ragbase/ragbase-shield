@@ -74,10 +74,13 @@ def test_party_of_the_file_is_masked_inside_its_own_reported_case():
     assert "Ostrander Supply Co., 134 S.W.3d 777 (Tex. 2004)" in out
 
 
-def test_person_party_of_the_file_is_masked_inside_the_citation():
-    text = "Halvorsen v Pike [2026] EWHC 9999 (KB) was decided for our client Mr Halvorsen."
+def test_person_named_like_a_cited_party_is_masked_but_the_citation_stays():
+    # 0.4.5 round 2 (refs): a citation names a person by the surname alone (The Bluebook 10.2.1(g), OSCOLA
+    # 2.1.1), so the same surname in the file is no proof that it is the same person: the citation of a published
+    # case stays whole, the person of the file is masked where the file names him.
+    text = "Halvorsen v Pike [2026] EWHC 9999 (KB) was decided long ago; our witness is Mr Halvorsen."
     out = masked(text)
-    assert "Halvorsen" not in out and "Pike [2026] EWHC 9999 (KB)" in out
+    assert "Halvorsen v Pike [2026] EWHC 9999 (KB)" in out and "Mr Halvorsen" not in out
 
 
 def test_dossier_company_is_masked_inside_a_citation():
