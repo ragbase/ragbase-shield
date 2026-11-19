@@ -432,6 +432,7 @@ _SLOT_RE = re.compile(
     r"from|by|author|initials|distribution|circulation|copy[ \t]+to|cc|owner|assigned[ \t]+to|"
     r"action[ \t]+by|who|(?:hourly[ \t]+|billing[ \t]+|charge[ \t]+)?rates?)[ \t]*:[ \t]*")
 _SLOT_ITEM_RE = re.compile(r"[ \t]*(" + _GROUP + r")(?:[ \t]*\([^()\n]{0,60}\))?"
+                           r"(?:[ \t]+(?:\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{1,2}[ \t]+[A-Z][a-z]{2,8}\.?[ \t]+\d{4}))?"
                            r"(?:[ \t]*[$£€][ \t]?\d[\d,]*(?:\.\d{1,2})?(?:[ \t]*(?:/|per)[ \t]*(?:h|hr|hour))?)?"
                            r"[ \t]*(?:[,;&/]|and(?=[ \t])|$)")
 # Action lists: a heading "Action(s):", "Action points", "Next steps", "To do", then lines "- XX: task" or
