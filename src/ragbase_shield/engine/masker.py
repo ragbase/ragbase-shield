@@ -1229,6 +1229,11 @@ class Masker:
         case rule ("financière" in lower case is not the company "Financière Kervalen") (R1, CL-18a)."""
         out: list[_Cand] = []
         seen: set[tuple[int, int, int]] = set()
+        # B4 (0.4.5): many known names share a word (a first name, a surname): the case, compound and context
+        # tests of one span are read once per call, not once per owner (they depend on the span, not the owner)
+        case_memo: dict = {}
+        compound_memo: dict = {}
+        context_memo: dict = {}
         views = [ftoks] + list(split or [])
         for toks in views:
             for group in matchers:
@@ -1250,14 +1255,21 @@ class Masker:
                         seen.add(key)
                         # v0.4.5 (English): initials keep their capitals in the canary too ("a.m." is not "A. M.")
                         case_ok = (lenient and not (j - i == 1 and self._dict_word(v.tokens[0]))
-                                   and not (self._lang == "en" and (v.initials or v.need in _INITIAL_NEEDS))) \
-                            or self._case_ok(text, folded, toks, i, j, v)
+                                   and not (self._lang == "en" and (v.initials or v.need in _INITIAL_NEEDS)))
+                        if not case_ok:
+                            ck = (id(toks), i, j, v.case, v.initials, v.tokens)
+                            case_ok = case_memo.get(ck)
+                            if case_ok is None:
+                                case_ok = case_memo[ck] = self._case_ok(text, folded, toks, i, j, v)
                         if v.partial and ref.kind == "ORG" and self._lang == "en" \
                                 and self._domain_form_partial(ref.full_text, v.tokens):
                             continue  # v0.4 (T4): not "Pacific" alone for "Pacific Quay" of pacificquay.example
                         if ref.kind in _NAME_KINDS:
                             strong = lenient and v.need == "" and v.case != "upper" and _strong_tokens(v.tokens)
-                            if not strong and _inside_compound(text, s, e):
+                            inside = compound_memo.get((s, e))
+                            if inside is None:
+                                inside = compound_memo[(s, e)] = _inside_compound(text, s, e)
+                            if not strong and inside:
                                 # "Dupont" inside "Dupont-Morvanti" is another name: never masked in part; with a
                                 # strong known name the whole compound becomes a new name (R1, CL-07)
                                 if compounds is not None and case_ok and v.need == "" and v.case != "upper" \
@@ -1271,8 +1283,12 @@ class Masker:
                         if v.initials and ref.kind == "PERSON" and toks[i][0] == "m" and j - i >= 2 \
                                 and _PLAIN_TITLE_M.match(text, s):
                             continue  # "M. Ouardi" is the title + surname, not the initial of "Mehdi"
-                        if not (lenient and v.need.startswith("slot:")) and not self._context_ok(text, s, e, v.need):
-                            continue  # the canary (lenient) finds a registered login name or id anywhere
+                        if not (lenient and v.need.startswith("slot:")):
+                            ok = context_memo.get((s, e, v.need))
+                            if ok is None:
+                                ok = context_memo[(s, e, v.need)] = self._context_ok(text, s, e, v.need)
+                            if not ok:
+                                continue  # the canary (lenient) finds a registered login name or id anywhere
                         if v.need == "dotted":
                             e += 1  # "L. P." is replaced with its last dot
                         out.append(_Cand(s, e, ref.kind, "dictionary", 3 if not v.partial else 2,
