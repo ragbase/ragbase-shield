@@ -84,7 +84,7 @@ _PUBLIC_ORDER_BEFORE_RE = re.compile(
     r"[ \u00a0]+$"
 )
 # round 2 (refs): dot leaders of a form between a label and its value ("MRN ......... 00412233").
-_LEADER_RE = re.compile(r"[ \u00a0\t]*(?:\.{3,}|\u2026+|_{3,})[ \u00a0\t]*:?[ \u00a0\t]*")
+_LEADER_RE = re.compile(r"[ \u00a0\t]*(?:\.{3,}|\u2026+|_{3,}|\|)[ \u00a0\t]*:?[ \u00a0\t]*")  # or a table border
 
 # The value: groups of capital letters and digits joined by "/", "-", "." or ":"; a lower-case group only for a
 # CM/ECF case type ("1:27-cv-00417").
