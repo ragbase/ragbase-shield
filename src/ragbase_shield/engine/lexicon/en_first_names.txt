@@ -6857,7 +6857,8 @@ jano = jan
 # [broad]
 # v0.4.5: first names from the Faker package person lists (MIT License), locales en, en_US, en_GB, en_IE, ga_IE, en_NZ, en_IN, hi_IN, ta_IN, pl_PL, es, es_ES, es_MX, es_CO, pt_PT, pt_BR, it_IT, ro_RO, lt_LT, lv_LV, tr_TR, tw_GH, de_DE, nl_NL, fr_FR, cs_CZ, hr_HR, hu_HU, sl_SI, fi_FI, sv_SE, no_NO, dk_DK, et_EE, id_ID.
 # Folded, Latin letters only, 4+ letters (3 letters when two national lists give the name), not already above;
-# ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped.
+# ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped; surname-like
+# common words and metro, ties, indie dropped after the merge review (filter pass, same rule as the script).
 # Rebuilt with bench/tools/build_en_first_names_broad.py.
 aada	F
 aaden	M
@@ -6875,7 +6876,6 @@ aayush	U
 abagail	F
 abbi	F
 abbigail	F
-abbott	M
 abdiel	M
 abdis	M
 abdulahat	M
@@ -6922,7 +6922,6 @@ adalbert	M
 adalynn	F
 adamaris	F
 adamo	M
-adams	M
 adasal	M
 addisyn	F
 addyson	F
@@ -8105,7 +8104,6 @@ burnell	M
 burnett	M
 burney	M
 burnice	U
-burns	M
 burrell	M
 busranur	F
 buyrukhan	M
@@ -9681,7 +9679,6 @@ gantar	M
 garan	M
 garang	M
 garda	M
-gardner	M
 garech	M
 garett	M
 garey	M
@@ -9899,7 +9896,6 @@ graziella	F
 greca	F
 grecia	F
 greco	M
-greene	M
 grega	M
 greggory	M
 gregorian	M
@@ -10337,7 +10333,6 @@ hobson	M
 hoke	M
 holger	M
 holland	M
-holmes	M
 homero	U
 honora	F
 honore	M
@@ -10479,7 +10474,6 @@ inaya	F
 incifir	F
 indah	F
 indi	F
-indie	F
 indra	M
 indrajit	U
 indranil	U
@@ -12096,7 +12090,6 @@ metin	M
 metinkaya	M
 metka	F
 metod	M
-metro	M
 metta	F
 mettie	F
 meveddet	F
@@ -12153,7 +12146,6 @@ milburn	M
 milena	F
 miley	F
 milka	F
-mills	M
 miloslav	M
 miloslava	F
 milosz	M
@@ -12433,7 +12425,6 @@ nevise	F
 nevsal	M
 nevsale	F
 newell	M
-newman	M
 neyran	F
 neysa	U
 neza	F
@@ -14066,7 +14057,6 @@ tiburcio	M
 ticen	F
 tiegan	F
 tiernan	M
-ties	M
 tigin	M
 tiia	F
 tiit	M
@@ -14564,7 +14554,6 @@ wayland	M
 waymon	M
 webb	M
 weena	F
-wells	M
 welton	M
 wenche	F
 wencke	F

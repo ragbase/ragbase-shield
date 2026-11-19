@@ -23,7 +23,8 @@ Rules:
 - a word of legal Latin (the maxims and phrases of English legal writing, as listed in OSCOLA and in legal
   dictionaries: "durante", "lata", "ratio"...) is dropped (``LEGAL_LATIN``);
 - a name that is also an ordinary English word is dropped: the English word lists of Shield (stop words, months,
-  vocabulary, legal terms, roles, places, titles) and, when ``--words`` is given, every lower-case entry of that
+  vocabulary, legal terms, roles, places, titles, and since the merge review also the surname-like common words
+  of the [common] section, "Wells", "Mills", "Burns", plus ``EXTRA_WORDS``) and, when ``--words`` is given, every lower-case entry of that
   word list (on macOS and most Linux systems /usr/share/dict/words, Webster's Second International, public domain);
 - a name that is also the name of a place is dropped (v0.4.5 review): the Shield place list (the [places] section of
   en_common_words.txt) and the one-word place names of the Faker address lists of the same package (countries,
@@ -56,7 +57,8 @@ HEADER = (
     "# [broad]\n"
     "# v0.4.5: first names from the Faker package person lists (MIT License), locales {locales}.\n"
     "# Folded, Latin letters only, 4+ letters (3 letters when two national lists give the name), not already above;\n"
-    "# ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped.\n"
+    "# ordinary English words, legal Latin and place names (Shield places, Faker address lists) dropped; surname-like\n"
+    "# common words and metro, ties, indie dropped after the merge review (filter pass, same rule as the script).\n"
     "# Rebuilt with bench/tools/build_en_first_names_broad.py.\n"
 )
 _NAME_RE = re.compile(r"[a-z]+(?:['\-][a-z]+)*")
@@ -71,6 +73,11 @@ LEGAL_LATIN = frozenset("""
     servanda sic sine situs sociis standi stare sui sunt supra temporis testandi tunc ultra unius versus vide vires
     vis viz volenti
 """.split())
+
+
+# English words that the word lists miss but that read as a word in business text ("NY Metro", "Indie label",
+# "family ties"): never a first name of this section (v0.4.5 merge review, S4)
+EXTRA_WORDS = frozenset({"metro", "ties", "indie"})
 
 
 def fold(text: str) -> str:
@@ -106,8 +113,6 @@ def english_words(extra: str | None) -> set[str]:
     words: set[str] = set()
     for fname in ("en_stopwords.txt", "en_common_words.txt", "en_whitelist.txt", "en_legal_forms.txt"):
         for sec, lines in read_sections((LEXICON / fname).read_text(encoding="utf-8")).items():
-            if fname == "en_common_words.txt" and sec == "common":
-                continue  # surname-like words ("Brown", "Hill"): not a reason to drop a first name
             for line in lines:
                 for w in line.split():
                     words.add(fold(w))
@@ -149,7 +154,7 @@ def main() -> None:
             name = line.split("\t")[0].split("=")[0].strip()
             if name:
                 have.add(fold(name))
-    stop = english_words(args.words) | place_names()
+    stop = english_words(args.words) | place_names() | EXTRA_WORDS
     sex: dict[str, set[str]] = {}
     three_locales: dict[str, set[str]] = {}
     used, missing = [], []

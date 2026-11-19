@@ -150,3 +150,36 @@ def test_s3_lower_case_first_name_gets_the_code_of_the_same_first_name_alone():
         codes.setdefault(text[s.start:s.end], set()).add(m.group())
     assert codes["ezra"] == codes["Ezra"]
     assert len(codes["Ezra"]) == 1
+
+
+# --- S4: the [broad] first names hold no English word, surname-like word or place ----------------------------------
+
+def test_s4_no_broad_first_name_is_a_common_word_whitelist_word_or_place():
+    import re
+
+    from ragbase_shield.engine import detectors as det
+    from ragbase_shield.engine.lexicon import read_sections
+    from ragbase_shield.engine.normalize import fold_word
+
+    broad = {line.split("\t")[0].strip() for line in read_sections("en_first_names.txt")["broad"]}
+    banned = {"metro", "ties", "indie"}
+    for fname in ("en_common_words.txt", "en_whitelist.txt"):
+        for lines in read_sections(fname).values():
+            for line in lines:
+                banned.update(fold_word(w) for w in re.split(r"[ \t]+", line) if w)
+    banned.update(fold_word(w) for s in det._US_STATE_NAMES for w in s.split())
+    assert sorted(broad & banned) == []
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("Our NY Metro team will call you.", "NY Metro"),
+    ("Metro Boston sales were up.", "Metro Boston"),
+])
+def test_s4_broad_words_are_not_first_names(text, kept):
+    r, spans = _spans(text)
+    assert kept in r.text
+
+
+def test_s4_bank_name_with_a_surname_word_is_not_a_person():
+    r, spans = _spans("Our bank is Wells Fargo Commercial Banking. Commercial terms apply.")
+    assert not [v for k, v in spans if k == "PERSON"]
