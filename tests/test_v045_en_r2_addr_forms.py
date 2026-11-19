@@ -234,3 +234,8 @@ def test_new_rules_are_fast_on_hostile_text():
         for f in ad.DETECTORS_ADDR_EN:
             list(f(text))
         assert time.perf_counter() - t0 < 3.0, text[:30]
+
+
+def test_locality_chain_stops_before_an_abbreviation():
+    text = "Mail to 88 Pelican Way West, Suite 12, St. Augustine, FL 32999 today."
+    assert not any(v.endswith(", St") for v in found(text))

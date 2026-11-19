@@ -3298,6 +3298,8 @@ def _en_town_chain(text: str, pos: int) -> int:
             break
         if re.match(r"\.[ \u00a0]?\d", text[m.end():m.end() + 3]):
             break  # "..., Parcel No. 12": a dot then a number ends an abbreviation, not a town
+        if text[m.end():m.end() + 1] == "." and len(m.group("town").split()[-1]) <= 3:
+            break  # "..., St. Petersburg", "..., Mt. Vernon": a short word before a dot is an abbreviation
         end = m.end()
     return end
 
