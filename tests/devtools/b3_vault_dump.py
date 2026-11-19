@@ -73,8 +73,8 @@ def main() -> int:
 
     orig_foreign = sv.Service._foreign_hit
 
-    def foreign_hit(self, d, text, sp):
-        res = orig_foreign(self, d, text, sp)
+    def foreign_hit(self, d, text, sp, *rest):
+        res = orig_foreign(self, d, text, sp, *rest)
         if res:
             for w in hit_words(sp.value):
                 foreign_cnt[(w, state["task"])] += 1

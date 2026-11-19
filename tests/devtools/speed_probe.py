@@ -16,8 +16,8 @@ from pathlib import Path
 
 CASES = ("ordinary", "oneline", "table", "cites", "junk", "french")
 
-GIVEN = ["Aldous", "Briony", "Caspian", "Delphine", "Eamon", "Fenella", "Gideon", "Hester", "Ignatius", "Juniper",
-         "Kester", "Lowenna", "Mordecai", "Nerys", "Oriel", "Peregrine", "Quilla", "Rufus", "Saffron", "Tobias"]
+GIVEN = ["Aldous", "Briony", "Caspian", "Orsolya", "Eamon", "Fenella", "Ulfric", "Hester", "Ignatius", "Juniper",
+         "Kester", "Lowenna", "Mordecai", "Nerys", "Oriel", "Peregrine", "Quilla", "Rufus", "Saffron", "Benedek"]
 SURN = ["Ashcombe", "Brackley", "Corrigan", "Dunstable", "Ellery", "Fairweather", "Gorringe", "Hartnoll", "Ingleby",
         "Jessop", "Kilbride", "Lanyon", "Merriweather", "Northcott", "Ormerod", "Pendleton", "Quarrell", "Rowntree",
         "Satterthwaite", "Trelawney", "Underhill", "Vosper", "Wetherall", "Yeardley"]
