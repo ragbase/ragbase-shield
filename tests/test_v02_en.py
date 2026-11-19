@@ -210,7 +210,8 @@ def test_bundle_is_cached():
     ("Inc.", "strong"), ("Inc", "strong"), ("INC", "strong"), ("LLC", "strong"), ("Ltd", "strong"),
     ("Limited", "strong"), ("Corp.", "strong"), ("Co.", "strong"), ("Co", None), ("CO", "weak"),
     ("co", None), ("L.P.", "strong"), ("LP", "weak"), ("lp", None), ("S.A.", "strong"), ("SA", "weak"),
-    ("Company", "weak"), ("GmbH", "strong"), ("PLC", "strong"), ("plc", None), ("Street", None),
+    # v0.4.5: lower-case "plc" is a legal form (Companies Act 2006 s.58); "co" and "lp" stay refused
+    ("Company", "weak"), ("GmbH", "strong"), ("PLC", "strong"), ("plc", "strong"), ("Street", None),
 ])
 def test_legal_form(en, word, expected):
     assert lc.legal_form(word, en) == expected

@@ -384,25 +384,121 @@ def _connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
-class _Db:
-    """One SQLite connection guarded by a lock; explicit IMMEDIATE write transactions (safe across processes)."""
+#: v0.4.5 (fix): at most this many dossier vaults keep an open SQLite connection in one process. A vault in WAL
+#: mode holds 3 open files (the file, "-wal" and "-shm"). Before, every dossier opened in a process kept its
+#: connection until the process ended, so after about 338 dossiers a process with the usual limit of 1,024 open
+#: files could not open one more vault ("vault error"). Now, over this number, an unused vault connection is
+#: closed (parked) and opened again on its next use. The registry connection is not counted. None: computed from
+#: the open-file limit of the process (a third of what is left after 128 files, between 16 and 1,024 vaults).
+VAULT_CONNECTIONS_MAX: Optional[int] = None
 
-    def __init__(self, path: Path):
+_pool_lock = threading.Lock()
+_pool: "dict[int, _Db]" = {}  # id -> pooled _Db with an open connection, in order of last use
+_pool_auto: list[int] = []    # the computed maximum, once
+
+
+def _vault_connections_max() -> int:
+    if VAULT_CONNECTIONS_MAX is not None:
+        return max(1, int(VAULT_CONNECTIONS_MAX))
+    if not _pool_auto:
+        soft = 512  # Windows: no resource module; the C runtime default
+        try:
+            import resource
+
+            soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+            if soft == resource.RLIM_INFINITY or soft <= 0:
+                soft = 1 << 20
+        except (ImportError, OSError, ValueError):
+            pass
+        _pool_auto.append(max(16, min(1024, (soft - 128) // 3)))
+    return _pool_auto[0]
+
+
+def _pool_touch(db: "_Db") -> None:
+    """Mark ``db`` as just used; over the maximum, park other connections, the most recently used first.
+
+    Most recently used first: the service checks every dossier in turn on each call, and with this order such a
+    round reopens only the vaults over the maximum (the oldest-first order would reopen every vault of the
+    round). Only a connection that no thread is using is parked: its lock is taken without waiting, and a lock
+    that the current thread already holds (an outer transaction) is skipped."""
+    with _pool_lock:
+        _pool.pop(id(db), None)
+        _pool[id(db)] = db
+        over = len(_pool) - _vault_connections_max()
+        if over <= 0:
+            return
+        for other in reversed(list(_pool.values())):
+            if over <= 0:
+                break
+            if other is db:
+                continue
+            owned = getattr(other.lock, "_is_owned", None)
+            if owned is None or owned():
+                continue
+            if not other.lock.acquire(blocking=False):
+                continue
+            try:
+                other._park()
+            finally:
+                other.lock.release()
+            _pool.pop(id(other), None)
+            over -= 1
+
+
+def _pool_forget(db: "_Db") -> None:
+    with _pool_lock:
+        _pool.pop(id(db), None)
+
+
+class _Db:
+    """One SQLite connection guarded by a lock; explicit IMMEDIATE write transactions (safe across processes).
+
+    ``pooled`` (v0.4.5, dossier vaults): the connection may be closed while unused (see
+    :data:`VAULT_CONNECTIONS_MAX`) and is opened again on the next use. An explicit :meth:`close` is final."""
+
+    def __init__(self, path: Path, pooled: bool = False):
         self.path = path
         self.lock = threading.RLock()
-        self.conn = _connect(path)
+        self.pooled = pooled
+        self._closed = False
+        self._epoch = 0  # how many times the connection was opened again (data_version restarts each time)
+        self._conn: Optional[sqlite3.Connection] = _connect(path)
         self.writes = 0
+        if pooled:
+            _pool_touch(self)
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        with self.lock:
+            if self._conn is None:  # parked: open it again (never after close())
+                if self._closed:
+                    raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+                self._conn = _connect(self.path)
+                self._epoch += 1
+            if self.pooled and not self._closed:
+                _pool_touch(self)
+            return self._conn
+
+    def _park(self) -> None:
+        """Close the connection while nobody uses it (caller holds ``self.lock``); the next use opens it again."""
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
 
     @contextmanager
     def write(self) -> Iterator[sqlite3.Connection]:
         with self.lock:
-            self.conn.execute("BEGIN IMMEDIATE")
+            conn = self.conn
+            conn.execute("BEGIN IMMEDIATE")
             try:
-                yield self.conn
+                yield conn
             except BaseException:
-                self.conn.execute("ROLLBACK")
+                conn.execute("ROLLBACK")
                 raise
-            self.conn.execute("COMMIT")
+            conn.execute("COMMIT")
             self.writes += 1
 
     def schema(self, script: str) -> None:
@@ -414,30 +510,40 @@ class _Db:
         with self.lock:
             return self.conn.execute(sql, args).fetchall()
 
-    def version(self) -> tuple[int, int]:
+    def version(self) -> tuple[Any, int]:
         """Changes by other connections (data_version) and by this one (writes)."""
         with self.lock:
-            return self.conn.execute("PRAGMA data_version").fetchone()[0], self.writes
+            return self.data_version(), self.writes
 
-    def data_version(self) -> int:
-        """Changes committed by OTHER connections since this one opened (cheap)."""
+    def data_version(self) -> Any:
+        """Changes committed by OTHER connections since this one opened (cheap). Compare for equality only.
+
+        v0.4.5: SQLite starts data_version again when a parked connection is opened again, so the value carries
+        the number of reopenings too: a value seen before a reopening never equals one seen after it."""
         with self.lock:
-            return self.conn.execute("PRAGMA data_version").fetchone()[0]
+            dv = self.conn.execute("PRAGMA data_version").fetchone()[0]
+            return dv if self._epoch == 0 else (self._epoch, dv)
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
         """A read transaction: every query inside sees the same state of the file."""
         with self.lock:
-            self.conn.execute("BEGIN")
+            conn = self.conn
+            conn.execute("BEGIN")
             try:
-                yield self.conn
+                yield conn
             finally:
-                self.conn.execute("COMMIT")
+                conn.execute("COMMIT")
 
     def close(self) -> None:
         with self.lock:
+            self._closed = True
+            if self.pooled:
+                _pool_forget(self)
+            if self._conn is None:  # parked: nothing is open; keep a closed handle so that later use fails
+                return
             try:
-                self.conn.close()
+                self._conn.close()
             except sqlite3.Error:
                 pass
 
@@ -569,7 +675,7 @@ class Dossier:
         self._mac_key = _subkey(data_key, b"norm index v1")
         self._synth_seed = _subkey(data_key, b"synthetic v1")  # seed of the fake values (v0.2), never stored
         self._snap: Optional[_Snapshot] = None
-        self._snap_dv: Optional[int] = None   # data_version when the snapshot was last known to be current
+        self._snap_dv: Any = None   # data_version when the snapshot was last known to be current (int or tuple)
         self._snap_rev: Optional[int] = None  # the vault's "rev" counter the snapshot reflects
         self._snap_local = -1                 # this object's own entity writes the snapshot reflects
         self._local = 0
@@ -579,7 +685,7 @@ class Dossier:
         #: too long for Windows, "other": any other cause}. Counts only.
         self.skipped: dict[str, int] = {"long": 0, "other": 0}
         try:
-            self._db = _Db(db_path)
+            self._db = _Db(db_path, pooled=True)
         except sqlite3.Error:
             raise VaultError(f"{self.code}: coffre illisible (vault unreadable)") from None
         try:
