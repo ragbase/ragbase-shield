@@ -890,8 +890,10 @@ class _Rules:
         if t.low in _US_STATE_CODES and len(t.low) == 2 and (t.comma or _STATE_AFTER_RE.match(after)):
             return True
         if i + 1 < len(run) and len(t.low) == 2 and not run[i + 1].comma and not run[i + 1].newline \
-                and run[i + 1].upper and run[i + 1].low in _PREPOSITIONS:
-            return True  # v0.4.5 (legal): "SAVE AS TO COSTS": a word in a line of capitals, a form ends a name
+                and run[i + 1].upper and run[i + 1].low in _PREPOSITIONS and t.low in self.b.stopwords:
+            # v0.4.5 (legal): "SAVE AS TO COSTS": an English word in a line of capitals, not a form. Merge: only a
+            # form that is also an English word ("AS"); "<NAME> AG BY ..." keeps its legal form
+            return True
         if t.comma and i > 0 and run[i - 1].upper and not self.form(run[i - 1]) and i + 1 < len(run):
             nxt = run[i + 1]
             if not nxt.newline and not nxt.column and not nxt.digit and (
@@ -989,8 +991,12 @@ class _Rules:
                 end = self.take_person(run, i + 2, lead_ok=True)
             if end is None:
                 continue
-            if t.low in _TITLE_ADJECTIVES and self.document_title_after(run, end):
-                continue  # v0.4.5 (legal): "Master Hosting and Support Services Agreement", a contract title
+            if t.low in _TITLE_ADJECTIVES and self.document_title_after(run, end) \
+                    and all(self.title_word(run[k]) for k in range(i + 1, end)):
+                # v0.4.5 (legal): "Master Hosting and Support Services Agreement", a contract title. Merge: only
+                # when every word after the title word is a word of a title, so "Major <surname> Statement" is
+                # still a person
+                continue
             self.add(run[i + 1], run[end - 1], "PERSON", 5, "title")
 
     def document_title_after(self, run: list[_Tok], k: int) -> bool:

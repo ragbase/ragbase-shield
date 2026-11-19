@@ -102,6 +102,44 @@ def test_c_same_value_twice_gets_one_code():
     assert len(set(r.codes)) == 1
 
 
+# --- e. two changes of the legal builder outside its scope ---------------------------------------------------------
+
+@pytest.mark.parametrize("text, kept", [
+    ("The parties signed the Master Hosting and Support Services Agreement.",
+     "Master Hosting and Support Services Agreement"),
+    ("The parties signed the General Terms and Conditions Agreement.", "General Terms and Conditions Agreement"),
+])
+def test_e_contract_title_after_a_title_word_stays_readable(text, kept):
+    r, _ = _spans(text)
+    assert kept in r.text
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Please read the Major Pellow Statement before the hearing.", "Pellow"),
+    ("Exhibit 4 is the Counsel Anna Ressick Letter of 3 May.", "Anna Ressick"),
+    ("The General Thornbury Order was served.", "Thornbury"),
+])
+def test_e_a_person_after_a_title_word_is_masked_before_a_document_word(text, name):
+    r, spans = _spans(text)
+    assert name not in r.text, spans
+    assert ("PERSON", name) in spans
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("WITHOUT PREJUDICE SAVE AS TO COSTS\nDear Sirs,", "WITHOUT PREJUDICE SAVE AS TO COSTS"),
+])
+def test_e_two_letter_word_before_a_capital_preposition_is_not_a_form(text, kept):
+    r, _ = _spans(text)
+    assert kept in r.text
+
+
+def test_e_two_letter_legal_form_before_a_capital_preposition_is_still_a_form():
+    # "AG" is a legal form, not an English word: the company before it is still found (0.4.4 behaviour)
+    text = "THE CLAIMANT SHALL TRANSFER THE SHARES TO VELMARK AG BY 4 PM."
+    r, _ = _spans(text)
+    assert "VELMARK" not in r.text
+
+
 # --- d. a surname inside a published case name stays readable -----------------------------------------------------
 
 @pytest.mark.parametrize("text, kept", [
