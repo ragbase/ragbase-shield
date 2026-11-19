@@ -55,19 +55,36 @@ _CASE_TYPES = r"(?:cv|cr|mj|mc|md|ml|bk|ap|po|gj|sw|dp|cb|tp|pt|adv)"
 _EN_LABEL_RE = re.compile(
     r"(?i)(?<![\w\-/])(?P<w>"
     r"(?P<strong>(?:our|your|my|their|client|matter|file|court|claim|case|tribunal|counsel'?s?|solicitors?'?)"
-    r"[ \u00a0]+ref(?:erence)?s?\.?|ref(?:erence)?s?\.?|client[ \u00a0\-/]matter)"
+    r"[ \u00a0]+ref(?:erence)?s?\.?|ref(?:erence)?s?\.?|client[ \u00a0\-/]matter|mrn|medical[ \u00a0]+record)"
     r"|case|claim|index|docket|cause|charge|client|file|record|appeal|petition|indictment|complaint|"
     r"(?:ucc[ \u00a0]+)?filing|civil[ \u00a0]+action|criminal|misc\.?|miscellaneous|"
     r"adv(?:ersary|\.)?[ \u00a0]*pro(?:c\.?|ceeding)?|adversary|bankruptcy|bankr\.|"
-    r"chapter[ \u00a0]+\d{1,2}[ \u00a0]+case|tribunal[ \u00a0]+case|matter|quoting|quote"
+    r"chapter[ \u00a0]+\d{1,2}[ \u00a0]+case|tribunal[ \u00a0]+case|matter|quoting|quote|"
+    # round 2 (refs): records named after the transaction or the event they track (title and escrow orders,
+    # loans, insurance policies and claims, police crash and incident reports, probate caveats, bookings)
+    r"order|escrow|loan|policy|crash|accident|incident|caveat(?:or)?|booking|reservation|confirmation|tracking|"
+    r"transaction"
     r")(?![A-Za-z])"
-    r"(?P<mk>(?:[ \u00a0]*(?:no\.?|nos\.?|number|num\.?|id|#)(?![A-Za-z]))?[ \u00a0]*:?)"
+    # round 2 (refs): the marker may open a bracket ("caveator (no. 2027/PB/0123)")
+    r"(?P<mk>(?:[ \u00a0]*\(?(?:no\.?|nos\.?|number|num\.?|id|#)(?![A-Za-z]))?[ \u00a0]*:?)"
 )
-_BARE_WORDS = frozenset({"matter", "file", "quoting", "quote"})
+_BARE_WORDS = frozenset({"matter", "file", "quoting", "quote", "claim", "order", "escrow", "loan", "policy"})
 # The stems where the label pattern is tried ("civil" for "Civil Action No.").
 _EN_LABEL_STEMS = ("ref", "matter", "case", "claim", "index", "docket", "cause", "charge", "client", "file",
                    "filing", "record", "appeal", "petition", "indictment", "complaint", "action", "criminal",
-                   "misc", "adversary", "adv", "bankr", "chapter", "tribunal", "quot", "civil")
+                   "misc", "adversary", "adv", "bankr", "chapter", "tribunal", "quot", "civil",
+                   "order", "escrow", "loan", "policy", "crash", "accident", "incident", "caveat", "booking",
+                   "reservation", "confirmation", "tracking", "transaction", "mrn")
+# round 2 (refs): an order of a public authority is public law, not a file reference ("Executive Order No.
+# 14067", "General Order No. 12", "Standing Order 2026-03", "Administrative Order No. AOSC26-1"; The Bluebook
+# rule 14.7 and the court rules of US states).
+_PUBLIC_ORDER_BEFORE_RE = re.compile(
+    r"(?i)(?:executive|general|standing|administrative|statutory|procedural|practice|emergency|joint|judicial|"
+    r"ministerial|presidential|special|amended|local|chief[ \u00a0]+judge'?s?|governor'?s?|public[ \u00a0]+health)"
+    r"[ \u00a0]+$"
+)
+# round 2 (refs): dot leaders of a form between a label and its value ("MRN ......... 00412233").
+_LEADER_RE = re.compile(r"[ \u00a0\t]*(?:\.{3,}|\u2026+|_{3,})[ \u00a0\t]*:?[ \u00a0\t]*")
 
 # The value: groups of capital letters and digits joined by "/", "-", "." or ":"; a lower-case group only for a
 # CM/ECF case type ("1:27-cv-00417").
@@ -139,7 +156,12 @@ def find_en_refs(text: str) -> Iterator["Candidate"]:
         colon_only = lab.group("strong") is None and lab.group("mk").strip() == ":"
         if bare and lab.group("w").lower() not in _BARE_WORDS:
             continue  # "the case", "a claim": a common noun with no marker
-        g = _GAP_RE.match(text, lab.end())
+        word = lab.group("w").lower()
+        if word == "order" and _PUBLIC_ORDER_BEFORE_RE.search(text, max(0, lab.start() - 30), lab.start()):
+            continue  # "Executive Order No. 14067": public law
+        if "(" in lab.group("mk") and not text.startswith(")", _value_end(text, lab.end())):
+            continue  # "caveator (no. X)": a bracket opened before the marker must close after the value
+        g = _LEADER_RE.match(text, lab.end()) or _GAP_RE.match(text, lab.end())
         found = _value_at(text, g.end())
         if found is None:
             continue
@@ -172,6 +194,12 @@ def find_en_refs(text: str) -> Iterator["Candidate"]:
                 break
             yield det.Candidate(s2, e2, "CASE_REF", True, pr, "en_ref_label")
             pos = e2
+
+
+def _value_end(text: str, pos: int) -> int:
+    """End of the value after a label that ends at ``pos`` (``pos`` when there is none)."""
+    found = _value_at(text, _GAP_RE.match(text, pos).end())
+    return found[1] if found else pos
 
 
 def _value_at(text: str, pos: int) -> "tuple[int, int] | None":
