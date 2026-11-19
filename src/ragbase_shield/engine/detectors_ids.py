@@ -333,6 +333,8 @@ def find_street_addresses(text: str) -> Iterator[Candidate]:
             continue
         if not m.group("name").strip() and not m.group("dir1"):
             continue  # "5 Street" alone
+        if det._en_street_refused(text, m.start(), m.group("name"), m.group("type"), m.end("type")):
+            continue  # v0.4.5: "[2020] UKSC 9 the Supreme Court", "Schedule 2 Court": legal text
         end = m.end()
         units = 0
         for _ in range(2):
