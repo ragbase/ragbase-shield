@@ -105,6 +105,18 @@ def test_own_one_word_value_stays_in_lower_case_english_prose(tmp_path, monkeypa
     assert "quarrington" not in svc.guard_output("ok\nquarrington called\nthx", mine)
 
 
+def test_own_lower_case_part_of_a_longer_name_is_still_replaced(tmp_path, monkeypatch):
+    # an informal e-mail inside a formal file: "told nkemdi" is the client's own person "Nkemdi Arrowsmith"
+    monkeypatch.setenv("RAGBASE_SHIELD_LOCALE", "en")
+    service.reset()
+    mine = _dossier(tmp_path, "solo2", "File note.\n", people=["Nkemdi Arrowsmith"], orgs=["Vellacott Data Ltd"])
+    svc = service.default()
+    text = ("Dear Ms Pryce,\nThank you for your letter of 3 May.\nI also told nkemdi about the vellacott files.\n"
+            "Yours sincerely,\nA. Pryce\n")
+    out = svc.guard_output(text, mine)
+    assert "nkemdi" not in out and "vellacott" not in out
+
+
 # ------------------------------------------------------------------------------------------- French: unchanged
 
 @pytest.fixture

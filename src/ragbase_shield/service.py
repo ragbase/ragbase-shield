@@ -1106,8 +1106,10 @@ class Service:
     def _lower_word_in_prose(self, text: str, sp: Span, d: Dossier) -> bool:
         """Round 2 (B3): a canary hit that is one name word written all in lower case in English prose of dossier
         ``d`` ("touch base", "the premium"), not a handle ("@base"): English writes a name with a capital, so the
-        canary leaves it. Used for the values of other dossiers and for the text's own dossier: a word minted there
-        once ("Base" from "Base salary") was otherwise replaced in every lower-case use of that dossier."""
+        canary leaves it. Used for the whole one-word values of other dossiers and of the text's own dossier: a word
+        minted there once ("Base" from "Base salary") was otherwise replaced in every lower-case use of that
+        dossier. A lower-case part of a longer name of the own dossier ("told mbali", for "Mbali Khumalo") is still
+        replaced: it is the name the masker found, written informally."""
         if sp.kind not in ("PERSON", "ORG"):
             return False
         surface = text[sp.start:sp.end]
@@ -1115,6 +1117,13 @@ class Service:
                 or not any(c.isalpha() for c in surface) or (sp.start > 0 and text[sp.start - 1] == "@"):
             return False
         return self._english_prose(text, d)
+
+    def _own_lower_word(self, d: Dossier, text: str, sp: Span) -> bool:
+        """A canary hit of the text's own dossier ``d`` that is a whole one-word value of ``d`` written in lower case
+        in English prose (see :meth:`_lower_word_in_prose`)."""
+        word = sp.value.strip()
+        return bool(word) and bool(self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word)))) \
+            and self._lower_word_in_prose(text, sp, d)
 
     def _english_prose(self, text: str, d: Dossier) -> bool:
         """True when ``text`` (a text of dossier ``d``) is English and not chat-like (round 2, B3). The language is
@@ -1160,7 +1169,7 @@ class Service:
             if hits and primary is not None and not own:
                 hits = [h for h in hits if self._foreign_hit(d, text, h, primary)]
             elif hits and own:
-                hits = [h for h in hits if not self._lower_word_in_prose(text, h, d)]
+                hits = [h for h in hits if not self._own_lower_word(d, text, h)]
             if hits:
                 log.warning("RAGbase Shield: %d leftover value(s) of %s replaced in an output", len(hits), d.code)
                 text, edits = self._redact(text, hits, d, own=own, mint_into=primary)
@@ -1188,7 +1197,7 @@ class Service:
             if hits and primary is not None and d.code != primary.code:
                 hits = [h for h in hits if self._foreign_hit(d, text, h, primary)]
             elif hits and primary is not None:
-                hits = [h for h in hits if not self._lower_word_in_prose(text, h, d)]
+                hits = [h for h in hits if not self._own_lower_word(d, text, h)]
             if hits:
                 return True
         return False
