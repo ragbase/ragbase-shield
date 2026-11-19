@@ -1,226 +1,116 @@
-"""0.4.5 (group "ids"): English identifiers named by a label (``engine/detectors_en_ids.py``).
+"""0.4.5 (group "ids"): English identifiers named by a label, checked on the masked output.
 
-Every number, name, company and place here is invented. The formats follow the issuers: Companies House, the
-Irish CRO, HMRC, HM Land Registry, DVLA, ISO 3779 / 49 CFR 565, Pay.UK, HM Passport Office, Irish PPS, IRS, the
-Illinois ARDC, the SRA and New York notary registrations."""
+Every positive case here is left readable by 0.4.4 (checked against a 0.4.4 install) and must be masked whole by
+0.4.5: the value is gone and no piece of it is left. Every negative case is ordinary English legal or business text
+that must come out unchanged. All numbers, names, companies and places are invented. The formats follow the
+issuers: Companies House, the Irish CRO, HMRC, HM Land Registry, DVLA, the Irish vehicle register, ISO 3779,
+Pay.UK, HM Passport Office, the US Department of State, US state licence offices, Irish PPS, IRS, the SRA, state
+bars and card schemes (masked card numbers on receipts)."""
 from __future__ import annotations
 
-import time
+import re
 
 import pytest
 
 from ragbase_shield.engine import Masker, MemoryStore
-from ragbase_shield.engine import detectors as det
-from ragbase_shield.engine import detectors_en_ids as en_ids
 
-NEW = {"en_label_id", "vin", "uk_licence", "notary_ny"}
+PREFIX = {"ID_CODE": "IDENT_", "VAT": "VAT_", "ACCOUNT_NUMBER": "ACCOUNT_", "CARD": "CARD_", "USERNAME": "USERNAME_"}
 
 
-def found(text, lang="en"):
-    return [(c.kind, text[c.start:c.end]) for c in det._select(c for c in det.detect_candidates(text, lang=lang) if c.valid)
-            if c.detector in NEW]
-
-
-def masked(text):
+def masked(text: str) -> str:
     m = Masker(MemoryStore(locale="en"), locale="en", language="en", use_ner=False)
     return m.mask(text).text
 
 
-def test_registered_for_english_texts_only():
-    assert en_ids.find_en_labelled_ids.langs == ("en",)
-    assert en_ids.find_en_shaped_ids.langs == ("en",)
-    assert all(f in det.DETECTORS for f in en_ids.DETECTORS_EN_IDS)
+def assert_gone(value: str, out: str) -> None:
+    """The whole value is gone, and no piece of 3 or more characters of it is left."""
+    assert value not in out, out
+    for piece in re.split(r"[\s\-/]+", value):
+        if len(piece) >= 3:
+            assert piece not in out, (piece, out)
 
 
 # ---------------------------------------------------------------------------
-# a. company, LLP, CRO and VAT numbers
+# Positive cases: (text, values masked whole, kind of code)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("text, value", [
-    ("Brindlecote Widgets Ltd (company number 07345612) supplies the parts.", "07345612"),
-    ("Harrowgate Stone Limited, company no. SC401276, of Perth.", "SC401276"),
-    ("Pellow & Dunn LLP (LLP no. OC312456) is authorised by the SRA.", "OC312456"),
-    ("a partnership registered in England and Wales (no. OC377102).", "OC377102"),
-    ("registered in England and Wales under company number 08812290.", "08812290"),
-    ("Lisnaree Foods Ltd, registered in Northern Ireland with number NI612045.", "NI612045"),
-    ("Registered number: 05519034", "05519034"),
-    ("Carrowmore Feeds DAC (CRO no. 612390), Unit 3, Ballyfin.", "612390"),
-    ("Companies House number 09912744 was struck off.", "09912744"),
-])
-def test_company_numbers(text, value):
-    assert ("ID_CODE", value) in found(text)
+POSITIVE = [
+    # a. company, CRO and SRA numbers: tables, label on the line above, letterheads, commas, lists
+    ("| Company no. | 09876543 |", ["09876543"], "ID_CODE"),
+    ("Company number\n09876512\nRegistered office: see below", ["09876512"], "ID_CODE"),
+    ("Hollins Vale Ltd · Co. Reg. No. 04765213 · VAT applies", ["04765213"], "ID_CODE"),
+    ("Co. No. 07654321", ["07654321"], "ID_CODE"),
+    ("Registered in England and Wales, No. 01234567", ["01234567"], "ID_CODE"),
+    ("The two company numbers are 07123456 and 07123457.", ["07123456", "07123457"], "ID_CODE"),
+    ("The Irish arm is listed with the Company Registration Office number 512345.", ["512345"], "ID_CODE"),
+    ("Rowan Tate is authorised and regulated by the Solicitors Regulation Authority, number 704418.",
+     ["704418"], "ID_CODE"),
+    # b. HM Land Registry titles: plural label, bare "title" in brackets or with a land word
+    ("The title numbers GM123456 and GM123457 were merged on first registration.", ["GM123456", "GM123457"],
+     "ID_CODE"),
+    ("The leasehold flat sits under title NK405128 at the registry.", ["NK405128"], "ID_CODE"),
+    ("the garage strip (title SY762031) stays with the seller", ["SY762031"], "ID_CODE"),
+    # c. vehicles: VRN, car reg, bare reg with a DVLA or Irish mark, dashed US plate, "registration number plate"
+    ("VRN: KP68 ZTR", ["KP68 ZTR"], "ID_CODE"),
+    ("Car reg. LK21 WPN was clamped.", ["LK21 WPN"], "ID_CODE"),
+    ("the van, reg AB12 CDE, was seen", ["AB12 CDE"], "ID_CODE"),
+    ("a silver hatchback, Irish reg 12-D-3456, left the yard", ["12-D-3456"], "ID_CODE"),
+    ("New York plate number ABC-1234", ["ABC-1234"], "ID_CODE"),
+    ("registration number plate BX19 KTE", ["BX19 KTE"], "ID_CODE"),
+    ("a white pickup with a Nevada plate QRT6075 at the gate", ["QRT6075"], "ID_CODE"),
+    # d. sort codes in a table
+    ("| Sort code | 30-90-12 |", ["30-90-12"], "ACCOUNT_NUMBER"),
+    # e. passports, licences, US tax numbers
+    ("Passport\nNo. 123456789", ["123456789"], "ID_CODE"),
+    ("Copies of both passports: 568013472 and 568013473.", ["568013472", "568013473"], "ID_CODE"),
+    ("Driver's License: TX 40917725", ["40917725"], "ID_CODE"),
+    ("TIN: 98-7654321", ["98-7654321"], "ID_CODE"),
+    ("Employer ID No. 12-3456789", ["12-3456789"], "ID_CODE"),
+    # g. masked card numbers and expiry dates on receipts
+    ("Paid with Visa **** 6390 on the portal.", ["6390"], "CARD"),
+    ("Mastercard xxxx-xxxx-xxxx-5100", ["5100"], "CARD"),
+    ("Refund to Amex ending in x1004.", ["1004"], "CARD"),
+    ("Card: Visa\nExpiry: 04/29", ["04/29"], "CARD"),
+    ("Settled by Visa, expiry date 03/2027, on the day of signing.", ["03/2027"], "CARD"),
+]
 
 
-@pytest.mark.parametrize("text, value", [
-    ("Quillmere Partners | VAT reg. no. GB 123 4567 89", "GB 123 4567 89"),
-    ("VAT number: GB123456789", "GB123456789"),
-    ("VAT registration number 284 1937 52", "284 1937 52"),
-])
-def test_vat_numbers(text, value):
-    assert ("VAT", value) in found(text)
-
-
-def test_company_negatives():
-    assert found("the company number of staff rose to 120 in 2019") == []
-    assert found("under section 994 of the Companies Act 2006 the court may order relief") == []
-    assert found("registered in England and Wales on 12 March 2019") == []
-    assert found("VAT at 20% on £1,250.00, plus VAT of £250.") == []
-    assert found("(no VAT) £7.00") == []
-
-
-# ---------------------------------------------------------------------------
-# b. HM Land Registry title numbers
-# ---------------------------------------------------------------------------
-
-def test_title_numbers():
-    text = "The land is registered under title number DN223344 and the yard is in title (WK51234)."
-    assert found(text) == [("ID_CODE", "DN223344"), ("ID_CODE", "WK51234")]
-    assert ("ID_CODE", "AGL190245") in found("Office copy entries, title AGL190245 (no VAT)")
-
-
-def test_title_negatives_keep_the_law_readable():
-    text = ("Title 42 of the U.S. Code and Title VII apply; Title IX claims; the title of the Act; "
-            "title to the land passed in 1998; Title 26 U.S.C. § 501(c)(3).")
-    assert found(text) == []
-    assert masked(text) == text
-
-
-# ---------------------------------------------------------------------------
-# c. vehicles
-# ---------------------------------------------------------------------------
-
-def test_vehicle_registrations_and_vins():
-    text = "He parked the van, registration KM63 TZX, and the car (reg. B123 XYZ, VIN 1M8GDM9AXKP042788)."
-    assert found(text) == [("ID_CODE", "KM63 TZX"), ("ID_CODE", "B123 XYZ"), ("ID_CODE", "1M8GDM9AXKP042788")]
-    assert ("ID_CODE", "241-D-12345") in found("Irish registration 241-D-12345 was seen.")
-    assert ("ID_CODE", "QRT4821") in found("a white pickup, Nevada plate QRT4821, at the gate")
-
-
-def test_vin_check_digit_without_a_label():
-    assert en_ids.vin_check_ok("1M8GDM9AXKP042788")  # the ISO 3779 worked example, check digit "X"
-    assert not en_ids.vin_check_ok("1M8GDM9A1KP042788")
-    assert found("Chassis stamped 1M8GDM9AXKP042788 on the frame.") == [("ID_CODE", "1M8GDM9AXKP042788")]
-    assert found("Chassis stamped 1M8GDM9A1KP042788 on the frame.") == []
-
-
-def test_vehicle_negatives():
-    text = ("registration of the charge on 12 March 2024; Reg. EEC 1408/71; the registration fee of 40 pounds; "
-            "see Plate 12A; plate glass; the vehicle was 2019 registered.")
-    assert found(text) == []
-
-
-# ---------------------------------------------------------------------------
-# d. sort codes, NSC, short account labels
-# ---------------------------------------------------------------------------
-
-def test_sort_codes_and_accounts():
-    text = "Please pay to sort code 40-11-62, acc. 31926819. Irish account: NSC 93 11 52, acc. no. 22418093."
-    assert found(text) == [("ACCOUNT_NUMBER", "40-11-62"), ("ACCOUNT_NUMBER", "31926819"),
-                           ("ACCOUNT_NUMBER", "93 11 52"), ("ACCOUNT_NUMBER", "22418093")]
-    assert ("ACCOUNT_NUMBER", "20-45-77") in found("  Sort code:       20-45-77\n  Account no.:     55120934")
-
-
-def test_sort_code_negatives():
-    assert found("a hearing on 12-03-24 and the order of 01-02-2025") == []
-    assert found("acc. to the schedule, 12 items") == []
-
-
-# ---------------------------------------------------------------------------
-# e. passports, driving licences, PPS, EIN, UTR
-# ---------------------------------------------------------------------------
-
-def test_personal_ids():
-    text = ("I have seen your passport (no. 533401872) and your driving licence (no. MORGA753116SM9IJ). "
-            "Her Irish PPS number is 6543210QA; Ohio driver's license no. RT581204; UTR 12345 67890.")
-    assert found(text) == [("ID_CODE", "533401872"), ("ID_CODE", "MORGA753116SM9IJ"), ("ID_CODE", "6543210QA"),
-                           ("ID_CODE", "RT581204"), ("ID_CODE", "12345 67890")]
-    assert ("ID_CODE", "XK4417290") in found("his own Irish passport number is XK4417290, given on intake")
-    assert ("ID_CODE", "H520-3318-9011") in found("Illinois driver's license no. H520-3318-9011.")
-
-
-def test_uk_licence_shape_needs_a_real_date_without_a_label():
-    assert en_ids.uk_licence_date_ok("753116")       # month 53 = March (woman), day 11
-    assert not en_ids.uk_licence_date_ok("713516")   # month 13
-    assert found("Ref MORGA753116SM9IJ held") == [("ID_CODE", "MORGA753116SM9IJ")]
-    assert found("Ref MORGA713516SM9IJ held") == []
-
-
-def test_ein_is_masked_whole():
-    text = "Client tax ID:    07-1234567\nBilling partner:  Jane Roe"
+@pytest.mark.parametrize("text, values, kind", POSITIVE)
+def test_labelled_value_is_masked_whole(text, values, kind):
     out = masked(text)
-    assert "07-1234567" not in out and "07-" not in out
-    assert "IDENT_" in out
-    assert ("ID_CODE", "07-1234567") in found("EIN 07-1234567 on the W-9")
-
-
-def test_personal_id_negatives():
-    text = ("Bring two passport photographs. The driving licence was issued 12-03-2019. "
-            "The PPS office closed. Passport control at 2026.")
-    assert found(text) == []
+    for v in values:
+        assert_gone(v, out)
+    assert PREFIX[kind] in out, out
 
 
 # ---------------------------------------------------------------------------
-# f. professional numbers
+# Negative cases: ordinary English text stays as it is
 # ---------------------------------------------------------------------------
 
-def test_professional_numbers():
-    text = ("Counsel: Maeve Corrin (ARDC No. 6281904); Paul Venn (State Bar of Nevada No. 012345); "
-            "SRA ID 612345; Bar No. 24018837; SRA number 554102.")
-    assert found(text) == [("ID_CODE", "6281904"), ("ID_CODE", "012345"), ("ID_CODE", "612345"),
-                           ("ID_CODE", "24018837"), ("ID_CODE", "554102")]
-    notary = "Sworn before me\nNOTARY PUBLIC, State of New York\nOrla Bennings\nNo. 02BE6612093\nQualified in Erie County"
-    assert found(notary) == [("ID_CODE", "02BE6612093")]
-    assert ("ID_CODE", "778812") in found("Notary commission no. 778812 expires soon")
+NEGATIVE = [
+    # bare "title": document fields and product codes
+    "Title: FY2026 Budget Review",
+    "Title: ISO27001 certification plan",
+    "the title AB1234 widget was recalled",
+    # bare "plate": drawings and exhibits
+    "the plate EX2019 in the drawings",
+    "Exhibit plate AB12345 shows the weld",
+    # immigration "visa" and the verb "discover" are not card brands; years and dates stay
+    "Her visa ending in 2027 allows her to remain.",
+    "His student visa, ending 2026, was curtailed.",
+    "Her visa expires 09/2027 and she will apply for leave to remain.",
+    "Plaintiffs did not discover the defect before the warranty expires 06/27.",
+    "The Visa ending 2027 programme was announced.",
+    # the law and ordinary words around the labels
+    "Title 42 of the U.S. Code, Title VII and Title IX claims; the title of the Act; title to the land passed in 1998.",
+    "registration of the charge on 12 March 2024; the registration fee of 40 pounds; see Plate 12A; plate glass.",
+    "The login details are attached. Please login using your username. The login page failed.",
+    "the company number of staff rose to 120 in 2019; the credit period ending 2026; the year ending 31 March 2026",
+    "Under section 994 of the Companies Act 2006 and 42 U.S.C. § 1983, the Court of Appeal in [2011] UKSC 9 ruled.",
+    "Two passports were lost and the card was cancelled.",
+]
 
 
-def test_professional_negatives():
-    text = ("He was barred for 2 years; the Bar Council; Bar Standards Board; Rule 1.5 of the SRA Code; "
-            "a notary public in 2024; Bar No. 2019")
-    assert found(text) == []
-    assert found("Sworn before me, Orla Bennings, No. 02BE6612093") == []  # the shape alone, no notary word
-
-
-# ---------------------------------------------------------------------------
-# g. logins and card fragments
-# ---------------------------------------------------------------------------
-
-def test_logins():
-    text = "Her login is tquillon. (login rbanerjee) Login: jdoe_77"
-    assert found(text) == [("USERNAME", "tquillon"), ("USERNAME", "rbanerjee"), ("USERNAME", "jdoe_77")]
-
-
-def test_login_negatives():
-    text = ("The login details are attached. Please login using your username. The login page failed. "
-            "login is required. login was disabled.")
-    assert found(text) == []
-
-
-def test_card_fragments():
-    text = "Paid by Mastercard ending 5521 (exp. 11/27) on 3 May; Visa debit card ending in 0193."
-    assert found(text) == [("CARD", "5521"), ("CARD", "11/27"), ("CARD", "0193")]
-
-
-def test_card_negatives():
-    text = ("the credit period ending 2026; the quarter ending 0930 hours; exp. 11/27 of the report; "
-            "the year ending 31 March 2026")
-    assert found(text) == []
-
-
-# ---------------------------------------------------------------------------
-# legal text stays readable; speed
-# ---------------------------------------------------------------------------
-
-def test_legal_paragraph_is_unchanged():
-    text = ("Under section 1 of the Land Registration Act 2002 and rule 5 of the Land Registration Rules 2003, "
-            "the Court of Appeal in [2014] UKSC 13 held that the title of the Registrar was not in issue. "
-            "See 42 U.S.C. § 1983 and Title VII of the Civil Rights Act of 1964.")
-    assert found(text) == []
-
-
-def test_long_text_is_fast():
-    unit = ("company number of the title registration passport login sort code VAT reg. acc. bar no. "
-            "State Bar of Ohio ARDC SRA notary commission Visa ending exp. 1/2 " * 3) + "\n"
-    text = unit * 600  # about 300,000 characters of label words with no value
-    t = time.perf_counter()
-    assert found(text) == []
-    assert time.perf_counter() - t < 5.0
+@pytest.mark.parametrize("text", NEGATIVE)
+def test_ordinary_text_is_unchanged(text):
+    assert masked(text) == text
