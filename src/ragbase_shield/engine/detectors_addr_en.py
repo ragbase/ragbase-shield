@@ -38,7 +38,9 @@ _RR_RE = re.compile(
     r"" + _SP + r"{0,2}#?" + _SP + r"{0,2}\d{1,4},?" + _SP + r"{1,3}(?i:box)" + _SP + r"{1,3}#?\d{1,5}[A-Z]?(?![\w])"
 )
 
-_MIL_RE = re.compile(r"(?<![\w])(?:APO|FPO|DPO)" + _SP + r"{1,3}(?:AA|AE|AP)" + _SP + r"{1,3}\d{5}(?:-\d{4})?(?![\w\-])")
+_MIL_RE = re.compile(
+    r"(?<![\w])(?:APO|FPO|DPO)" + _SP + r"{1,3}(?:AA|AE|AP)" + _SP + r"{1,3}\d{5}(?:-\d{4})?(?![\w\-])"
+)
 _MIL_HEAD_RE = re.compile(
     r"(?<![\w])(?:(?:PSC|CMR|UMR|OMC|Unit|UNIT)" + _SP + r"\d{1,5}(?:,?" + _SP + r"{1,3}(?i:box)" + _SP
     + r"{1,3}\d{1,5})?"
@@ -59,7 +61,10 @@ _PR_AREA_RE = re.compile(
 )
 
 # A Puerto Rico street named by a number after its street word ("45 Calle 12", "8 Ave 3"; Publication 28 section 29)
-_PR_NUM_STREET_RE = re.compile(r"\d{1,5}" + _SP + r"{1,3}(?:Calle|CALLE|Avenida|AVENIDA|Ave\.?|AVE)" + _SP + r"{1,3}\d{1,3}[A-Z]?(?![\w])")
+_PR_NUM_STREET_RE = re.compile(
+    r"\d{1,5}" + _SP + r"{1,3}(?:Calle|CALLE|Avenida|AVENIDA|Ave\.?|AVE)" + _SP + r"{1,3}\d{1,3}[A-Z]?(?![\w])"
+)
+
 
 def find_en_rural_route(text: str) -> Iterator[Candidate]:
     for m in _RR_RE.finditer(text):

@@ -2778,11 +2778,13 @@ _EN_UNIT_ID = r"[A-Z\d][\w\-]{0,5}(?:[./][A-Z\d]{1,3})?"
 # v0.4.5 round 2 (addr): floors in one sub-building part (Royal Mail PAF sub-building names): "Lower Ground Floor",
 # "Ground Floor and Basement", "Ground and First Floors", "First Floor Rear", "Basement"
 _EN_FLOOR_ONE = r"(?:" + _EN_FLOOR_WORDS + "|" + _EN_ORDW + r")"
+_EN_FLOORS = r"(?:" + _en_case_forms("Floors|Floor") + r")"
+_EN_AND = r"[ \u00a0]+(?:and|AND|&)[ \u00a0]+"
 _EN_FLOOR_PART = (
     r"(?:(?:" + _en_case_forms("Lower|Upper") + r")[ \u00a0]+)?" + _EN_FLOOR_ONE
-    + r"(?:[ \u00a0]+(?:and|AND|&)[ \u00a0]+" + _EN_FLOOR_ONE + r")?[ \u00a0]+(?:" + _en_case_forms("Floors|Floor") + r")"
-    r"(?:[ \u00a0]+(?:and|AND|&)[ \u00a0]+(?:" + _en_case_forms("Basement|Mezzanine") + "|" + _EN_FLOOR_ONE + r"[ \u00a0]+(?:"
-    + _en_case_forms("Floors|Floor") + r")))?"
+    + r"(?:" + _EN_AND + _EN_FLOOR_ONE + r")?[ \u00a0]+" + _EN_FLOORS
+    + r"(?:" + _EN_AND + r"(?:" + _en_case_forms("Basement|Mezzanine") + "|" + _EN_FLOOR_ONE + r"[ \u00a0]+"
+    + _EN_FLOORS + r"))?"
     r"(?:[ \u00a0]+(?:" + _en_case_forms("Front|Rear|Left|Right") + r"))?"
     r"|" + _en_case_forms("Basement|Penthouse|Mezzanine")
 )
@@ -3273,6 +3275,8 @@ _EN_CHAIN_PART_RE = re.compile(
     + r")){0,3})"
 )
 _EN_CHAIN_END_RE = re.compile(r"[ \u00a0]*(?:[.;:()\[\]]|\r?\n|$)|,|[ \u00a0]{1,4}[a-z]")
+# Post-nominals of English, Scottish and Irish judges ("Smith J", "Ward LJ", "Lord Reed P"): never a town
+_EN_JUDGE_SUFFIXES = frozenset({"j", "jj", "lj", "ljj", "mr", "p", "cj", "lcj", "dj", "hhj", "sc", "qc", "kc"})
 _EN_WEEKDAYS = frozenset({"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"})
 
 
@@ -3282,6 +3286,8 @@ def _en_chain_town_ok(town: str) -> bool:
     words = _en_folded_words(re.sub(r"^(?:Co\.|County)[ \u00a0]+", "", town))
     if any(w in _EN_MONTHS or w in _EN_WEEKDAYS or w in _EN_NOT_HOUSE_WORDS or w in _EN_LEGAL_UNITS for w in words):
         return False  # "..., Assessor's Parcel No. 12": a legal or document unit is no town
+    if any(len(w) == 1 or w in _EN_JUDGE_SUFFIXES for w in words):
+        return False  # "..., Smith J held": a judge (J, LJ, MR) or an initial is no town
     if town.startswith(("Co.", "County")):
         return True  # "Co. Kerry": the county word names a place, also when the name is a first name
     from . import locale as _lc  # here: locale imports this module

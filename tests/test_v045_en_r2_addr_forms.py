@@ -40,8 +40,10 @@ def masked(text: str, language: str = "en", locale: str = "en") -> str:
 @pytest.mark.parametrize("text,value", [
     ("Premises: Ground Floor and Basement, 14 Brackley Wynd, Portobello, Edinburgh EH99 9ZZ (title)",
      "Ground Floor and Basement, 14 Brackley Wynd, Portobello, Edinburgh EH99 9ZZ"),
-    ("Lower Ground Floor, 9 Rodney Place, Clifton, Bristol BS99 9ZZ", "Lower Ground Floor, 9 Rodney Place, Clifton, Bristol BS99 9ZZ"),
-    ("let of the Ground and First Floors, 18 Kettle Lane, Ware SG99 9ZZ.", "Ground and First Floors, 18 Kettle Lane, Ware SG99 9ZZ"),
+    ("Lower Ground Floor, 9 Rodney Place, Clifton, Bristol BS99 9ZZ",
+     "Lower Ground Floor, 9 Rodney Place, Clifton, Bristol BS99 9ZZ"),
+    ("let of the Ground and First Floors, 18 Kettle Lane, Ware SG99 9ZZ.",
+     "Ground and First Floors, 18 Kettle Lane, Ware SG99 9ZZ"),
     ("First Floor Rear, 3 Tanner Row, York YO99 9ZZ", "First Floor Rear, 3 Tanner Row, York YO99 9ZZ"),
     ("Address: Suite 3.04, 18 Copperfield Yard, London EC9 9ZZ", "Suite 3.04, 18 Copperfield Yard, London EC9 9ZZ"),
     ("He lives at Flat 2/1, 14 Cathcart Street, Glasgow G99 9ZZ.", "Flat 2/1, 14 Cathcart Street, Glasgow G99 9ZZ"),
@@ -190,6 +192,8 @@ def test_long_prose_line_reads_the_unit_before_the_street() -> None:
     ("Rule 12 Ride Along Policy", "Rule 12 Ride"),
     ("The 2 Main Yard workers went home.", "2 Main Yard"),
     ("Grade 2 Mount Pleasant listing", "Grade 2 Mount"),
+    ("The tenant, of 4 Ash Chase, Bristol, Ward LJ held, had no claim.", "Ward LJ held"),
+    ("The client, of 9 Elm Lawns, Naas, Hogan J found, was absent.", "Hogan J found"),
 ])
 def test_legal_and_ordinary_text_stays_readable(text: str, kept: str) -> None:
     assert kept in masked(text)
