@@ -2673,7 +2673,19 @@ _EN_DOB_MORE_RE = re.compile(
 )
 
 
+# Merge 0.4.5 (speed): every label of _EN_DOB_RE holds one of these strings once the text is in lower case
+# ("date of birth", "DOB", "D.O.B.", "born", "(b. 1977", ", b. 1977"). A text with none of them has no match, so
+# the long pattern is not run on it.
+# The pattern ignores case the way Python's re does, where "i" also matches the Turkish dotted and dotless i
+# (U+0130, U+0131); lower() does not map them to "i", so a text with one of them always runs the pattern.
+_EN_DOB_HINTS = ("birth", "dob", "d.o.b", "born", "(b.", ", b.")
+
+
 def _find_birthdate_en(text: str) -> Iterator[Candidate]:
+    if "\u0130" not in text and "\u0131" not in text:
+        low = text.lower()
+        if not any(h in low for h in _EN_DOB_HINTS):
+            return
     for m in _EN_DOB_RE.finditer(text):
         g = "d" if m.group("d") is not None else "d2"
         yield Candidate(m.start(g), m.end(g), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birthdate_en")

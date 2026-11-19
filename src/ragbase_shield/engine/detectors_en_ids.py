@@ -183,14 +183,27 @@ def _english_word():
     return lambda tok: lc.dictionary_word(tok, "en")
 
 
+# Merge 0.4.5 (speed): both English id detectors ask this question for the same text, one after the other. One
+# slot keeps the last text and its answer as ONE tuple: a reader takes the tuple once, so another thread that
+# writes the slot at the same time can never give it the answer of a different text. The text is compared by
+# identity ("is"), and the slot holds a reference to it, so a new text can never look like the old one.
+_LAST_FRENCH: list = [None]
+
+
 def _french_text(text: str) -> bool:
     """A text with French accented letters that reads as French when French is the default. The English rules
     then do not run, even when the document language fell back to an English locale default."""
     from . import locale as lc
 
+    last = _LAST_FRENCH[0]
+    if last is not None and last[0] is text:
+        return last[1]
     if lc._FR_ACCENTED.isdisjoint(text):
-        return False
-    return lc.detect_language(text, default="fr") == "fr"
+        got = False
+    else:
+        got = lc.detect_language(text, default="fr") == "fr"
+    _LAST_FRENCH[0] = (text, got)
+    return got
 
 
 def _value_after(text: str, pos: int, group: str) -> Optional[tuple[int, int]]:
