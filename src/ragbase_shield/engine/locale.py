@@ -1681,6 +1681,127 @@ def _statute_alias_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[
     return out
 
 
+# v0.4.5 (legal): published case citations. "X v Y" or "X v. Y" is a published case only when a law report or a
+# neutral citation follows Y (The Bluebook rule 10; OSCOLA 2.1 to 2.3):
+#   US reporter:  ", 577 U.S. 442 (2016)", ", 134 S.W.3d 195 (Tex. 2004)", ", 61 A.D.3d 62 (1st Dep't 2009)";
+#   UK neutral:   " [2014] UKSC 13", " [2003] EWCA Civ 1234", " [2026] EWHC 99 (KB)";
+#   UK report:    " [1957] 1 WLR 582", " [2001] 1 AC 596", " (1854) 9 Exch 341".
+# The title of the client's own matter ("A v B, Claim No. ...") has no report and stays maskable.
+_V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z])")
+_PARTY_TOK = r"(?:[A-Z][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp)"
+_FORM_TOK = r"(?:Inc\.?|Ltd\.?|L\.?L\.?C\.?|LLP|L\.?P\.?|Co\.|Corp\.?|plc|PLC|N\.A\.|S\.A\.|AG|GmbH)"
+_PARTY_X_RE = re.compile(r"(?:" + _PARTY_TOK + r"(?:,[  ](?=" + _FORM_TOK + r"(?:[\s,]|$))|[  ])){0,9}" + _PARTY_TOK
+                         + r"$")
+_PARTY_Y_TOK_RE = re.compile(r"(?:,[  ](?=" + _FORM_TOK + r"[\s,]))?[  ]?" + _PARTY_TOK)
+_REPORT_TOK = r"[A-Z0-9][A-Za-z0-9.'’]{0,9}"
+_CITE_AFTER_RE = re.compile(
+    r",?[  ]\d{1,4}[  ](?P<rep>" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3})[  ]\d{1,5}"
+    r"(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?[  ]\((?:[^()\n]{0,40}[  ])?(?:1[6-9]|20)\d{2}\)"
+    r"|,?[  ]?\[(?:1[6-9]|20)\d{2}\][  ](?:\d{1,3}[  ])?[A-Z][A-Za-z]{0,6}(?:[  ][A-Z][A-Za-z]{0,6}){0,2}"
+    r"[  ]\d{1,5}(?:[  ]\([A-Za-z ]{1,12}\))?"
+    r"|,?[  ]\((?:1[6-9]|20)\d{2}\)[  ]\d{1,4}[  ][A-Z][A-Za-z.]{0,8}(?:[  ][A-Z][A-Za-z.]{0,8}){0,2}[  ]\d{1,5}"
+)
+# Words that open a citation sentence and are not part of a party name ("See", "In", "Following").
+_CITE_SIGNALS = frozenset({"see", "in", "cf", "but", "also", "following", "under", "applying", "per", "after",
+                           "accord", "contra", "compare", "e.g", "as", "and", "the", "citing", "quoting"})
+_MONTHS_EN = frozenset({"january", "february", "march", "april", "may", "june", "july", "august", "september",
+                        "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep",
+                        "sept", "oct", "nov", "dec"})
+
+
+_OWN_TITLE_BEFORE_RE = re.compile(r"(?<![\w])(?:Mr|Mrs|Ms|Mx|Miss|Dr|Sir|Dame|Lord|Lady)\.?[  ]$")
+
+
+def _party_core(party: str) -> str:
+    """A party name without its legal form ("Pellworth Mills, Inc." -> "Pellworth Mills")."""
+    return re.sub(r"(?:,?[  ]" + _FORM_TOK + r")+$", "", party).strip(" ,")
+
+
+def _citation_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """v0.4.5 (legal): published case citations, from the first party to the end of the report, and the short
+    forms the same text uses later: the "X v Y" title again, or a party name of two words or more written without
+    its legal form ("Pellworth Mills" after "Pellworth Mills, Inc. v. Garrowby, 512 U.S. 301 (1994)"). A dossier
+    company or person with exactly that name is still masked by the masker's dictionary pass."""
+    out: list[tuple[int, int]] = []
+    shorts: set[str] = set()
+    found: list[tuple[int, int, int, int, int]] = []
+    for vm in _V_RE.finditer(text):
+        # party Y and the citation after it
+        p = vm.end()
+        cite = None
+        y_end = p
+        for _ in range(10):
+            tm = _PARTY_Y_TOK_RE.match(text, y_end)
+            if tm is None:
+                break
+            y_end = tm.end()
+            cm = _CITE_AFTER_RE.match(text, y_end)
+            if cm is not None:
+                rep = cm.groupdict().get("rep")
+                if rep is not None and (any(_low(w) in _MONTHS_EN for w in rep.split())
+                                        or not any("." in w or (w.isupper() and len(w) >= 2) for w in rep.split())):
+                    continue  # "A v B, 12 March 2026 (2026)": a date, not a reporter
+                cite = cm
+                break
+        if cite is None:
+            continue
+        # party X before " v "
+        ls = max(text.rfind("\n", 0, vm.start()) + 1, vm.start() - 120)
+        xm = _PARTY_X_RE.search(text, ls, vm.start())
+        if xm is None:
+            continue
+        xs = xm.start()
+        for tok in re.finditer(r"[\w.'’\-&]+", text[xs:vm.start()]):
+            if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&":
+                xs = xm.start() + tok.end()
+                continue
+            break
+        while xs < vm.start() and not text[xs].isalnum():
+            xs += 1
+        if xs >= vm.start():
+            continue
+        found.append((xs, vm.start(), vm.end(), y_end, cite.end()))
+    if not found:
+        return out
+    cites = IntervalSet()
+    for xs, vs, ve, ye, ce in found:
+        cites.add(xs, ce)
+
+    def own(core: str) -> bool:
+        """The party is named in this text outside any citation with a legal form after it or a courtesy title
+        before it: a party of this file (the client's own reported case), so it stays maskable."""
+        if not core:
+            return False
+        rx = re.compile(r"(?<![\w\-])" + re.escape(core) + r"(?![\w\-])")
+        for m in rx.finditer(text):
+            if cites.overlaps(m.start(), m.end()):
+                continue
+            if re.match(r",?[  ]" + _FORM_TOK + r"(?![\w])", text[m.end():m.end() + 12]) \
+                    or _OWN_TITLE_BEFORE_RE.search(text[max(0, m.start() - 8):m.start()]):
+                return True
+        return False
+
+    for xs, vs, ve, ye, ce in found:
+        x_party, y_party = text[xs:vs], text[ve:ye]
+        x_own, y_own = own(_party_core(x_party)), own(_party_core(y_party))
+        if not x_own:
+            out.append((xs, vs))
+        out.append((vs, ve))
+        if not y_own:
+            out.append((ve, ye))
+        out.append((ye, ce))
+        if not (x_own or y_own):
+            shorts.add(x_party + text[vs:ve] + _party_core(y_party))
+        for party, is_own in ((x_party, x_own), (y_party, y_own)):
+            core = _party_core(party)
+            if not is_own and len(re.findall(r"[A-Z][\w'’\-]*", core)) >= 2:
+                shorts.add(core)
+    for short in shorts:
+        rx = re.compile(r"(?<![\w\-])" + re.escape(short) + r"(?![\w\-])(?!,?[  ]" + _FORM_TOK + r")")
+        out.extend((m.start(), m.end()) for m in rx.finditer(text))
+    return out
+
+
 @lru_cache(maxsize=None)
 def whitelist_matcher_en() -> PhraseMatcher:
     pm = PhraseMatcher(gap=r"[ .'’\-&,]{0,3}")
@@ -1709,6 +1830,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
             spans.append((m.start(), m.end()))
     b = bundle("en")
     spans.extend(_statute_spans(text, b))  # v0.4.5 (legal)
+    spans.extend(_citation_spans(text, b))
     spans.extend(_statute_alias_spans(text, spans))
     spans.sort()
     merged: list[list[int]] = []
