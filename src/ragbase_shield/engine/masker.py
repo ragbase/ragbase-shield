@@ -31,6 +31,7 @@ from typing import Callable, Iterable, Optional
 
 from . import detectors as det
 from . import directory as dr
+from . import en_people as enp
 from . import locale as lc
 from . import merge as mg
 from . import names as nm
@@ -391,6 +392,17 @@ _EN_BARE_VERB_AFTER_RE = re.compile(
     r"(?i)[ \t ]+(?:do|have|be|go|get|take|send|make|see|need|check|run|ping|call|let|try)\b")
 _EN_OBJECT_AFTER_RE = re.compile(
     r"(?i)[ \t ]+(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|it|them|him|me|us)\b")
+# v0.4.5: a verb right after a known first name that is also a common word, at the start of a sentence: the name
+# is the subject of the sentence ("Hope has left", "Grant said")
+_EN_SUBJECT_VERB_RE = re.compile(
+    r"[ \t]+(?:is|was|has|had|does|did|will|would|can|could|should|must|said|says|told|tells|asked|asks|stayed|"
+    r"stays|lives|lived|went|goes|attends|attended|wants|wanted|needs|needed|thinks|thought|agreed|agrees|signed|"
+    r"called|calls|confirmed|confirms|explained|stated|states|wrote|writes|replied|replies|works|worked)\b")
+# v0.4.5: the word after a sentence-initial modal or function word that makes it a question or an order ("Will
+# you", "May I", "Will the court"), not a known person's first name
+_EN_MODAL_NEXT = frozenset({"you", "he", "she", "it", "we", "they", "i", "there", "this", "that", "these", "those",
+                            "the", "a", "an", "not", "be", "have", "any", "all", "someone", "anyone", "everyone",
+                            "your", "his", "her", "their", "its", "our", "my", "me", "us", "them"})
 _EN_PLACE_BEFORE_RE = re.compile(r"(?i)(?:^|[^\w'’])(?:in|from|near|across|around|into|via|throughout)[ \t ]+$")
 # v0.4 (T3): local cues of a company mention for a one-word company of the dossier's e-mail domain that is also
 # a person's name ("at Northvale", "non-Northvale", "Northvale's revenue", "NORTHVALE", "Northvale | 12 | ..."):
@@ -911,6 +923,8 @@ class Masker:
             return not re.match(r"[ \t]+[A-ZÀ-Þ]", after)
         if need == "org":
             return bool(_ORG_BEFORE_RE.search(before) or _ORG_AFTER_RE.match(text[e:e + 14]))
+        if need in ("first", "nick", "mid") and self._lang == "en" and self._en_function_first(text, s, e, before):
+            return False  # v0.4.5: "May", "Will", "June" alone are a month or a modal, not the known person
         if need in ("first", "nick", "mid", "casual"):
             # alone: not glued to another word ("d'Aurore" is fine: an elision, R1 CL-04c), not followed by a
             # capitalised word, never right after a person title ("M. Gaspard" is a surname, R1 CL-20)
@@ -943,6 +957,9 @@ class Masker:
             if need == "nick":
                 return not _PLACE_ONLY_BEFORE_RE.search(before)
             # "mid": a capitalised word in mid-sentence, not after a determiner ("le Boulanger") (R1, CL-04d, CL-05)
+            if self._lang == "en" and _LINE_START_RE.search(before) and not _DETERMINER_BEFORE_RE.search(before) \
+                    and (_possessive_at(text, e) or _EN_SUBJECT_VERB_RE.match(text, e)):
+                return True  # v0.4.5: a known name at the start of a sentence, as its subject ("Hope has left")
             return not (_LINE_START_RE.search(before) or _DETERMINER_BEFORE_RE.search(before))
         if need == "party":
             if (s > 0 and text[s - 1].isalnum()) or (e < len(text) and text[e].isalnum()):
@@ -967,6 +984,26 @@ class Masker:
         if need == "ini_ctx":
             return _initials_context(text, s, e)
         return False
+
+    def _en_function_first(self, text: str, s: int, e: int, before: str) -> bool:
+        """v0.4.5 (English): a known first name written alone that is also an English function word or a month or
+        day name ("May", "Will", "June"). A month or a day is the person only after a greeting or with a
+        possessive ("May's"); a function word only when it is not the first word of a sentence that reads as a
+        question or an order ("Will you", "Will the") (English capitalises such a word in mid-sentence only as a
+        name: "she thinks Will agrees").
+        Returns True when the mention is refused."""
+        low = fold_word(text[s:e])
+        b = lc.bundle("en")
+        if low not in b.stopwords and low not in b.months_days:
+            return False
+        if self._salute_re().search(before) or _possessive_at(text, e):
+            return False
+        if low in b.months_days:
+            return True
+        if not _LINE_START_RE.search(before):
+            return False
+        m = re.match(r"[ \t]+([A-Za-z]+)", text[e:e + 20])
+        return m is None or m.group(1).lower() in _EN_MODAL_NEXT
 
     def _common_word(self, tok: str) -> bool:
         """A vocabulary, function, calendar, place, legal or title word of the language: a first name that is
@@ -1171,7 +1208,9 @@ class Masker:
                         if key in seen:
                             continue
                         seen.add(key)
-                        case_ok = (lenient and not (j - i == 1 and self._dict_word(v.tokens[0]))) \
+                        # v0.4.5 (English): initials keep their capitals in the canary too ("a.m." is not "A. M.")
+                        case_ok = (lenient and not (j - i == 1 and self._dict_word(v.tokens[0]))
+                                   and not (self._lang == "en" and (v.initials or v.need in _INITIAL_NEEDS))) \
                             or self._case_ok(text, folded, toks, i, j, v)
                         if v.partial and ref.kind == "ORG" and self._lang == "en" \
                                 and self._domain_form_partial(ref.full_text, v.tokens):
@@ -1670,6 +1709,9 @@ class Masker:
         known_dict = self._dictionary(text, folded, ftoks, [lex.strict], None, split=split, compounds=compounds)
         known_dict.extend(self._fuzzy(text, folded, ftoks, lex))
         exact = {(d.start, d.end, d.kind) for d in known_dict}
+        if lang == "en":
+            # v0.4.5: a given name right before the surname of a known person ("Orsolwen Treloar")
+            cands.extend(self._en_given_before_surname(text, ents, rule_cands, known_dict, protected))
 
         # Names found by the rules become pending entities, so their variants are found too.
         known = _Known(ents)
@@ -1708,6 +1750,8 @@ class Masker:
             read = [(r.start, r.end) for r in rule_cands if r.kind == "PERSON"]
             known_dict = [d for d in known_dict if not self._lc_mention_is_text(text, d, read)]
         dict_cands = self._disambiguate(text, known_dict, pendings)
+        if lang == "en":
+            dict_cands.extend(self._en_person_forms(text, ents, pendings))  # v0.4.5: initials, lower-case names
         dict_cands.extend(compounds)
         sources = [(tok, e, None) for tok, e in lex.handle_tokens]
         for p in pendings.values():
@@ -1725,6 +1769,8 @@ class Masker:
                 # "Intake Desk, Hexlo Co" for intake.desk@hexlo.co) are not that address: the company rules
                 # read the company name there
                 d.dropped = True
+            elif lang == "en" and self._en_name_misread(text, d):
+                d.dropped = True  # v0.4.5: "Surname First" over a line break, or a list read as "Surname, First"
             elif lang == "en" and self._t5_drop(text, d):
                 d.dropped = True  # v0.4 (T5): a name the dossier refutes, a common word, an undeclared acronym
         cands.extend(d for d in dict_cands if not d.dropped)
@@ -1734,6 +1780,85 @@ class Masker:
         self._learn_shapes(text, raw, final)  # v0.2 (DETECTORS)
         self._tally(text, final)  # v0.3 (S2): what the export shows each surface to be
         return final, known
+
+    # ------------------------------------------------------------------
+    # v0.4.5 (English only): more forms of the people the dossier knows (see ``en_people``)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _en_name_misread(text: str, d: _Cand) -> bool:
+        """v0.4.5 (English): a dictionary match of a person written surname first that is not that person: across
+        a line break ("...Surname" at the end of one line, "First Surname" on the next: two mentions), or the
+        "Surname, First" form followed by the same surname again ("First Surname, First2 Surname": a list)."""
+        if d.kind != "PERSON" or not d.full_text or d.need not in ("", "comma"):
+            return False
+        firsts, sur = nm.split_person(d.full_text)
+        if not firsts or not sur:
+            return False
+        surface = text[d.start:d.end]
+        words = re.findall(r"[^\W\d_][\w'’\-]*", surface)
+        sur_toks = phrase_tokens(" ".join(sur))
+        if not words or tuple(phrase_tokens(words[0])) != tuple(sur_toks[:1]):
+            return False  # written first name first: not this case
+        if "\n" in surface:
+            return True
+        if d.need == "comma":
+            m = re.match(r"[ \t]+([^\W\d_][\w'’\-]*)", text[d.end:d.end + 60])
+            return bool(m) and tuple(phrase_tokens(m.group(1))) == tuple(sur_toks[:1])
+        return False
+
+    def _en_given_before_surname(self, text: str, ents: list[Entity], rule_cands: list[_Cand],
+                                 known_dict: list[_Cand], protected) -> list[_Cand]:
+        """Rule candidates "Given Surname": a capitalised word right before the surname of a person of the
+        store or of a person the rules found in this text. Never over protected text or a company."""
+        items = [(e.value, e, True) for e in ents if e.kind == "PERSON" and e.source != "ner"]
+        items += [(text[c.start:c.end], None, False) for c in rule_cands if c.kind == "PERSON"]
+        persons = enp.people(items)
+        if not persons:
+            return []
+        orgs = [(c.start, c.end) for c in rule_cands if c.kind == "ORG"] \
+            + [(d.start, d.end) for d in known_dict if d.kind == "ORG"]
+        full = [(c.start, c.end) for c in rule_cands if c.kind == "PERSON"] \
+            + [(d.start, d.end) for d in known_dict if d.kind == "PERSON" and d.priority > 2]
+
+        def blocked(s: int, e: int) -> bool:
+            return protected.overlaps(s, e) or any(a < e and s < z for a, z in orgs)
+
+        def covered(s: int, e: int) -> bool:
+            return any(a <= s and e <= z for a, z in full)
+
+        return [_Cand(s, e, "PERSON", "rule", 4, rule="given_surname")
+                for s, e in enp.names_before_surname(text, persons, blocked=blocked, covered=covered)]
+
+    def _en_person_forms(self, text: str, ents: list[Entity], pendings: dict) -> list[_Cand]:
+        """Dictionary candidates for the initials of a known person in an initials context and for a known first
+        name in lower case in an informal message (``en_people``). Model-only finds are left out."""
+        items = [(e.value, e, True) for e in ents if e.kind == "PERSON" and e.source != "ner"]
+        items += [(p.value, p, False) for p in pendings.values()
+                  if p.kind == "PERSON" and not p.mint and (p.source == "rule" or p.signals)]
+        persons = enp.people(items)
+        if not persons:
+            return []
+
+        def cand(s: int, e: int, p: Optional[enp.Person], need: str) -> Optional[_Cand]:
+            if p is None:  # the form of two known people: its own code, never one of theirs
+                m = self._mint(text, s, e, "PERSON", pendings)
+                if m is not None:
+                    m.need = need
+                return m
+            if isinstance(p.owner, Entity):
+                return _Cand(s, e, "PERSON", "dictionary", 2, entity=p.owner, full_text=p.owner.value, need=need)
+            return _Cand(s, e, "PERSON", "dictionary", 2, pending=p.owner, full_text=p.owner.value, need=need)
+
+        def common_ok(t: str, s: int, e: int, tok: str) -> bool:
+            return self._chat_form_ok(t, e, tok, True, t[max(0, s - 40):s])
+
+        out = [cand(s, e, p, "inits_en")
+               for s, e, p in enp.initials_mentions(text, persons, base_context=_initials_context)]
+        if self._chat_hint is not False:  # the caller's "not a chat" (``mask(chat=False)``) keeps lower case as text
+            out += [cand(s, e, p, "casual_en") for s, e, p in
+                    enp.lowercase_mentions(text, persons, common_ok=common_ok, is_common=self._common_word)]
+        return [c for c in out if c is not None]
 
     def _fuzzy(self, text: str, folded: Folded, ftoks: list[tuple[str, int, int]], lex: _Lexicon) -> list[_Cand]:
         """Capitalised words one edit away from exactly one registered name word ("Pradimomt" for "Pradimont"):
@@ -2630,7 +2755,8 @@ class Masker:
             if not (d.kind == "ORG" and ent is not None and self._t5_strong(tags, ent.value)) and not (tags & (_T5_CUE_RULES - {"first_alone"})) \
                     and not any(self._t5_dossier_name(w) for w in low.split()):
                 return "fm10"
-        if d.need not in ("dir", "dir_slot") and _T5_ONE_WORD_RE.fullmatch(surface) and self._t5_common(surface):
+        if d.need not in ("dir", "dir_slot", "casual_en") and _T5_ONE_WORD_RE.fullmatch(surface) \
+                and self._t5_common(surface):
             tags = self._t5_prov.get((d.kind, ent.norm), ()) if ent is not None else ()
             if not ({"domain", "domain_form"} & set(tags)) and not (ent is not None and self._domain_form_value(ent.value)):
                 return "fm7"
