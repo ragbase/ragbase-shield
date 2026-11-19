@@ -264,7 +264,7 @@ class Bundle:
 def _load_en() -> Bundle:
     fn = read_sections("en_first_names.txt")
     sex: dict[str, str] = {}
-    for sec in ("census", "supplement", "default"):
+    for sec in ("census", "supplement", "broad", "default"):  # v0.4.5: "broad" (Faker lists, MIT)
         for entry in fn.get(sec, ()):
             name, _, s = entry.partition("\t")
             name = fold_word(name.strip())
@@ -367,7 +367,45 @@ _GENERATIONAL = frozenset({"jr", "sr", "ii", "iii", "iv", "junior", "senior"})
 _CIVILITY = frozenset({"mr", "mrs", "ms", "mx", "miss", "dr", "prof", "professor", "madam", "madame", "mister",
                        "sir", "dame", "rev", "reverend", "hon", "honorable", "honourable", "esq"})
 _PARTICLES_EN = frozenset({"de", "da", "di", "del", "della", "der", "van", "von", "la", "le", "du", "des", "dos",
-                           "das", "bin", "ibn", "al", "el", "mac", "mc", "st", "te", "ten", "ter", "y"})
+                           "das", "bin", "ibn", "al", "el", "mac", "mc", "st", "te", "ten", "ter", "y",
+                           # v0.4.5: Welsh patronymics (ap, ab, ferch, verch), Dutch "den", Arabic "bint"
+                           "ap", "ab", "ferch", "verch", "den", "bint"})
+# v0.4.5: particles also written with a capital inside a name ("Ó Murchadha", "Ní Dhubhghaill", "St. Aubyn", "Van Dyke",
+# "De Luca"), or in capitals in a name written in capitals ("IOLO AP GWYNFOR"). Inside a name only: after a first
+# name, a title or another name word, and before a name word.
+_CAP_PARTICLES_EN = frozenset({"ap", "ab", "ferch", "verch", "ni", "nic", "o", "ui", "mhic", "ua", "mac", "mc", "st",
+                               "de", "da", "di", "del", "della", "der", "den", "van", "von", "la", "le", "du", "dos",
+                               "das", "bin", "ibn", "bint", "al", "el"})
+# v0.4.5: the particles that by themselves show a Welsh or Irish name, also with an unknown first name: "X ap Y"
+# (Welsh "son of"), "X ferch Y" ("daughter of"), Irish "X Ní Y", "X Ó Y", "X Uí Y". The Irish ones count only with
+# their accent (an "O" or "Ni" without accent is ambiguous); "Nic" and "Mac" are also first names or words.
+_PATRONYMIC_EN = frozenset({"ap", "ab", "ferch", "verch"})
+# v0.4.5: labels of court forms, deeds, statements and records whose value is a person, at the start of a line,
+# with their colon; and the conformed signature "/s/ Name" of US electronic filings (CM/ECF practice). The labels
+# of a party ("party" group: claimant, defendant, tenant, client...) also take a company ("Defendant: Halvex
+# Motors"), so there the first word must be a known first name; the person-only labels (witness, deponent,
+# declarant, affiant, counsel, testator, deceased, signature, /s/) also take a first name the lexicon does not know.
+_LABEL_PERSON_RE = re.compile(
+    r"(?i)^[ \t>*\-|]*(?:(?:(?P<party>name[ \t]+of[ \t]+(?:client|applicant|claimant|defendant|respondent)|"
+    r"client(?:[ \t]+name)?|execut(?:or|rix)|beneficiary|settlor|claimant|defendant|applicant|respondent|appellant|"
+    r"petitioner|plaintiff|tenant|guarantor|borrower|attention|attn)|"
+    r"name(?:[ \t]+of[ \t]+(?:deponent|witness|child|deceased|testator|employee|counsel))?|full[ \t]+name|counsel|"
+    r"witness|deponent|declarant|affiant|testat(?:or|rix)|deceased|patient|child|employee|"
+    r"signed(?:[ \t]+by)?|signature)[ \t]*:|/s/)[ \t]*$")
+_LABEL_MAX = 80  # a label line prefix longer than this is no label: the search reads at most this much
+# v0.4.5: words that end the name of a place or a building, not a surname ("Hampton Wick", "Charlotte Square",
+# "Warwick Castle"): the feature words of UK and US place names (Ordnance Survey Open Names local types, USPS
+# Publication 28 street suffixes, English place-name elements). Words that are also frequent surnames (Hill, Green,
+# Wood, Hall, Heath, Lane, Park, Marsh, Lake, Cross, Bay, Church, Lodge, Mills) are left out on purpose.
+_PLACE_END_EN = frozenset({
+    "castle", "wick", "abbey", "priory", "cathedral", "minster", "palace", "bridge", "quay", "wharf", "harbour",
+    "harbor", "pier", "marina", "airport", "station", "junction", "reservoir", "estuary", "forest", "moor", "downs",
+    "fen", "common", "vale", "valley", "gardens", "square", "crescent", "terrace", "parade", "circus", "barracks",
+    "hospital", "college", "university", "school", "chapel", "village", "town", "city", "county", "borough",
+    "island", "isle", "beach", "sands", "falls", "springs", "heights", "manor", "farm", "gate", "road", "avenue"})
+# v0.4.5: a lower-case preposition of place right before a word ("in", "near", "into", "throughout", "across")
+_PLACE_PREP_BEFORE_RE = re.compile(r"(?<![\w'’])(?:in|near|into|throughout|across)[ \t]+$")
+_PATRONYMIC_ACCENTED = frozenset({"ní", "ó", "uí"})
 _NAME_CONNECT = frozenset({"&", "and", "of", "the", "for"})
 # v0.4 (T3): the word of a firm name after "&" or "and" ("Halberd & Co.", "Velltry and Company")
 _FIRM_WORDS = frozenset({"co", "company", "companies"})
@@ -875,10 +913,28 @@ class _Rules:
 
     # --- person spans ------------------------------------------------------------------------------------
 
+    def particle(self, run: list[_Tok], k: int) -> bool:
+        """``run[k]`` is a name particle: a lower-case one ("de", "van", "ap"), or v0.4.5 one written with a
+        capital ("Ó", "Ní", "St.", "Van") that is followed by a capitalised word. Never a word in capitals."""
+        t = run[k]
+        if t.digit or t.amp or t.upper:
+            return False
+        if not t.cap:
+            return t.low in _PARTICLES_EN and not t.initial
+        return t.low in _CAP_PARTICLES_EN and k + 1 < len(run) and run[k + 1].cap and not run[k + 1].upper \
+            and not run[k + 1].comma and not run[k + 1].newline
+
+    def common_first(self, t: _Tok) -> bool:
+        """v0.4.5: a capitalised first name of the lexicon that is also a common word, a month or a modal ("May",
+        "Will", "Grant", "Hope"): a name only in a name context (after a courtesy title, before a surname)."""
+        return t.cap and not t.upper and not (t.digit or t.amp or t.initial or t.poss) \
+            and t.low in self.b.all_first_names and t.low not in self.b.titles
+
     def take_person(self, run: list[_Tok], j: int, *, max_words: int = 4, need_surname: bool = True,
-                    allow_common: bool = True) -> Optional[int]:
+                    allow_common: bool = True, lead_ok: bool = False) -> Optional[int]:
         """End index (exclusive) of a person name starting at ``run[j]``: name words, initials, particles between
-        name words, a hyphenated surname, a generational suffix. ``need_surname``: at least one non-initial word."""
+        name words, a hyphenated surname, a generational suffix. ``need_surname``: at least one non-initial word.
+        ``lead_ok`` (v0.4.5): the word before ``run[j]`` is a first name, so the name may start with a particle."""
         n = len(run)
         k = j
         words = 0
@@ -890,12 +946,14 @@ class _Rules:
             if t.initial and not (self.title(t)):
                 k += 1
                 continue
-            if t.low in _PARTICLES_EN and not t.cap and (
-                    k > j or (j > 0 and (self.first(run[j - 1], strong=False) or self.title(run[j - 1])))):
+            if self.particle(run, k) and (k > j or lead_ok or (j > 0 and (
+                    self.first(run[j - 1], strong=False) or self.title(run[j - 1])))):
+                if t.low == "y" and words == 0:
+                    break  # v0.4.5: Spanish "y" joins two surnames; right after a first name it is no particle
                 m = k
-                while m < n and run[m].low in _PARTICLES_EN and not run[m].cap and not run[m].comma:
+                while m < n and self.particle(run, m) and not run[m].comma and (m == k or not run[m].newline):
                     m += 1
-                if m < n and m > k and not run[m].comma and self.person_word(run[m]):
+                if m < n and m > k and not run[m].comma and not run[m].newline and self.person_word(run[m]):
                     k = m
                     continue
                 break
@@ -925,6 +983,10 @@ class _Rules:
             end = self.take_person(run, i + 1)
             if end is None and nxt.initial and i + 2 < len(run):
                 end = self.take_person(run, i + 2)
+            if end is None and t.low in _CIVILITY and self.common_first(nxt) and i + 2 < len(run):
+                # v0.4.5: a first name that is also a common word, right after a courtesy title and before a
+                # surname, is part of the name ("Mr Will Thornbury", "Mrs May de Vere")
+                end = self.take_person(run, i + 2, lead_ok=True)
             if end is None:
                 continue
             if t.low in _TITLE_ADJECTIVES and self.document_title_after(run, end):
@@ -942,6 +1004,104 @@ class _Rules:
             if not (w.cap or w.amp or w.low in _NAME_CONNECT):
                 return False
         return False
+
+    def rule_first_particle(self, run: list[_Tok]) -> None:
+        """v0.4.5: a first name that is also a month or a common word, followed by a lower-case particle and a
+        surname ("May de Vere", "April van Loon"): the particle is a name context, so the pair is a person."""
+        n = len(run)
+        for i, t in enumerate(run):
+            if i + 2 >= n or not self.common_first(t) or self.first(t, strong=False):
+                continue  # the plain first names are handled by rule_first_last
+            if i > 0 and (run[i - 1].digit or self.title(run[i - 1])) and not t.comma:
+                continue  # "3 May van ..." is a date; after a title the title rule decides
+            nxt = run[i + 1]
+            if nxt.cap or nxt.comma or nxt.newline or nxt.low == "y" or nxt.low not in _PARTICLES_EN:
+                continue
+            end = self.take_person(run, i + 1, lead_ok=True)
+            if end is not None:
+                self.add(t, run[end - 1], "PERSON", 4, "first_name")
+
+    def rule_label_person(self, run: list[_Tok]) -> None:
+        """v0.4.5: a person written after a label of a legal form or record whose value is a person ("Counsel:",
+        "Witness:", "Deponent:", "Name of client:") or after the conformed signature "/s/" of US court filings
+        (CM/ECF practice), with a first name the lexicon does not know: 2 to 4 capitalised name words alone up to
+        the end of the line, a comma or a bracket. Not a company (a legal form or a company word ends it)."""
+        if not run or not run[0].cap:
+            return
+        start = run[0].start
+        ls = self.text.rfind("\n", max(0, start - _LABEL_MAX), start)
+        if ls < 0 and start > _LABEL_MAX:
+            return
+        label = _LABEL_PERSON_RE.search(self.text[ls + 1:start])
+        if not label:
+            return
+        upper = run[0].upper  # v0.4.5: a value written in capitals ("WITNESS: FFION ELLERBY") is read in capitals
+        n = len(run)
+        k = 0
+        while k < n and k < 4 and not (k and (run[k].comma or run[k].newline or run[k].column)):
+            t = run[k]
+            if upper:
+                ok = self.name_word_as_written(t, True)
+            else:
+                ok = t.cap and not t.upper and not t.poss and self.person_word(t, allow_place=False)
+            if not ok and not (k and not upper and self.particle(run, k)) \
+                    and not (k and upper and t.low in _PATRONYMIC_EN):
+                break
+            k += 1
+        if k < 2 or self.particle(run, k - 1) or run[k - 1].low in _PATRONYMIC_EN:
+            return
+        f0 = run[0].low
+        first_known = f0 in self.b.all_first_names
+        first_word = f0 in self.b.vocab or f0 in self.b.common_words or f0 in self.b.stopwords or f0 in self.b.places
+        if label.group("party") and not first_known:
+            return  # "Defendant: Halvex Motors": a party label needs a known first name
+        last = run[k - 1]
+        if last.low in self.b.vocab or last.low in self.b.places:
+            return  # the surname must be a proper name, not a word ("Counsel: Senior Partner")
+        if last.low in self.b.common_words and first_word:
+            return  # "Claimant: Grace Church": a word before a surname-like word reads as a name of a place
+        if k < n and not (run[k].comma or run[k].newline or run[k].column):
+            return  # more words follow: a sentence or a company, not a name alone
+        if self.text[run[k - 1].raw_end:run[k - 1].raw_end + 1] not in ("", "\n", "\r", ",", "(", " ", "\t", ";"):
+            return
+        self.add(run[0], run[k - 1], "PERSON", 4, "label_person")
+
+    def name_word_as_written(self, t: _Tok, upper: bool) -> bool:
+        """v0.4.5: a name word in the case of its name: capitalised, or in capitals inside a name written in
+        capitals (the capitals then hide the word: its capitalised form must be a name word)."""
+        if t.digit or t.amp or t.initial or t.poss and upper:
+            return False
+        if upper:
+            return t.upper and t.low not in self.b.vocab and is_name_word(
+                t.text[:1] + t.text[1:].lower(), self.b, allow_common=False, allow_place=False)
+        return not t.upper and self.person_word(t, allow_common=False, allow_place=False) \
+            and t.low not in self.b.vocab
+
+    def rule_patronymic(self, run: list[_Tok]) -> None:
+        """v0.4.5: Welsh and Irish names with a patronymic particle, also with a first name the lexicon does not
+        know: "Name ap Name", "Name ferch Name", "Name Ní Name", "Name Ó Name", and the same in capitals
+        ("NAME AP NAME"). The particle is never an English word in this place."""
+        n = len(run)
+        for i, t in enumerate(run):
+            if i == 0 or i + 1 >= n or t.comma or t.newline or run[i + 1].comma or run[i + 1].newline:
+                continue
+            raw = t.text.lower()
+            if t.low in _PATRONYMIC_EN and (not t.cap or t.upper):
+                upper = t.upper
+            elif raw in _PATRONYMIC_ACCENTED and t.cap:
+                upper = run[i - 1].upper and run[i + 1].upper
+            else:
+                continue
+            left, right = run[i - 1], run[i + 1]
+            if self.title(left) or not self.name_word_as_written(left, upper) \
+                    or not self.name_word_as_written(right, upper):
+                continue
+            s = i - 1
+            if s > 0 and not run[s].comma and not run[s].newline and not self.title(run[s - 1]) \
+                    and self.name_word_as_written(run[s - 1], upper) \
+                    and (upper or self.first(run[s - 1], strong=False)):
+                s -= 1  # a second given name before it ("Name Name ap Name")
+            self.add(run[s], right, "PERSON", 4, "patronymic")
 
     def rule_first_last(self, run: list[_Tok]) -> None:
         n = len(run)
@@ -976,6 +1136,8 @@ class _Rules:
                 continue
             if t.upper != sur[-1].upper and t.upper and not sur[-1].upper:
                 continue  # "PRIYA Thurlowe": an acronym or a heading word, not the English name order
+            if sur[-1].low in _PLACE_END_EN and not sur[-1].upper:
+                continue  # v0.4.5: "Hampton Wick", "Warwick Castle": a place, not a first name and a surname
             if not strong:
                 weak_sur = all(s.low in self.b.common_words or s.low in self.b.places or s.low in self.b.vocab
                                for s in sur)
@@ -990,6 +1152,12 @@ class _Rules:
         t = run[i]
         if t.upper or t.poss and False:
             return
+        if i > 0 and run[i - 1].digit and not t.comma:
+            return  # v0.4.5: after a number ("7 Lon y Garn", a house number) a first name alone is a street word
+        if t.newline and (i + 1 >= len(run) or run[i + 1].newline) and self._after_house_number_line(t.start):
+            return  # v0.4.5: the post town line under "12 Some Street" (Royal Mail address layout), not a person
+        if _PLACE_PREP_BEFORE_RE.search(self.text, max(0, t.start - 16), t.start):
+            return  # v0.4.5: "the farm is in Bala", "near Florence": after a place preposition a lone name is a place
         n = len(run)
         if i + 1 < n and not run[i + 1].comma and run[i + 1].cap and not run[i + 1].initial \
                 and (run[i + 1].low in self.b.org_suffixes or self.form(run[i + 1])):
@@ -1007,6 +1175,15 @@ class _Rules:
             if re.match(r"[ \t]+<?@", self.text[t.raw_end:t.raw_end + 3]):
                 return
         self.add(t, t, "PERSON", 2, "first_alone")
+
+    def _after_house_number_line(self, pos: int) -> bool:
+        """v0.4.5: the line before the line of ``pos`` starts with a building number and a word ("31 Mill Row"),
+        and ``pos`` is the first word of its line. Reads at most 160 characters back."""
+        ls = self.text.rfind("\n", max(0, pos - 80), pos)
+        if ls < 0 or self.text[ls + 1:pos].strip(" \t"):
+            return False
+        pls = self.text.rfind("\n", max(0, ls - 80), ls) + 1
+        return bool(re.match(r"[ \t]*\d{1,5}[A-Za-z]?,?[ \t]+[^\W\d_]", self.text[pls:ls]))
 
     def rule_surname_first(self, run: list[_Tok]) -> None:
         """"Thurlowe, Priya" (headers, lists, signatures)."""
@@ -1531,6 +1708,9 @@ class _Rules:
                 self.rule_possessive_orgs(run)
                 self.rule_titles(run)
                 self.rule_first_last(run)
+                self.rule_first_particle(run)
+                self.rule_patronymic(run)
+                self.rule_label_person(run)
                 self.rule_surname_first(run)
                 self.rule_greetings(run, toks, first_index)
                 self.rule_speaker(run)
