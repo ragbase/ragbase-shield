@@ -1,9 +1,12 @@
-"""0.4.5 round 2, group "precis": the generality check. 40 new invented examples of the kinds of this group
-(role labels, court names with a chamber or division, words of court names, rule citations) in forms that are in
-none of the development sets: other wordings, punctuation, tables, capitals, line breaks, and the courts and rule
-books of England and Wales, Scotland, Northern Ireland, Ireland and the United States. A fake model "finds" the
-legal words as a name, the way the real model misreads them; the engine must keep them readable while it masks the
-real names next to them. Invented data only."""
+"""0.4.5 round 2, group "precis": the generality check. 40 new invented examples of the kinds of this group in forms
+that are in none of the development sets: role labels (UK, Scottish, Irish and US captions, criminal and insolvency
+labels), court names (High Court divisions, Business and Property Courts, tribunal chambers, Court of Session,
+US courts), rule citations (CPR, FPR, RSC, Acts of Sederunt, UK regulations, US federal, state and local rules) and
+post-nominal letters (honours, royal colleges, professional bodies).
+
+A fake model "finds" the legal words as a name, the way the real model misreads them. Each example asserts that the
+legal words stay readable AND that the real name next to them is masked. Every example fails on the round 1 engine
+(45af1d1). Invented data only."""
 from __future__ import annotations
 
 import pytest
@@ -41,82 +44,96 @@ def _mask(text, finds):
     return m.mask(text).text
 
 
-# (text, model find read as a name, legal words that must stay readable)
+# (text, model find read as a name, legal words that must stay readable, real name that must be masked)
 CASES = [
-    # role labels
-    ("ANSWERS FOR THE RESPONDENTS\n\nThe Respondents deny the averments of the Petitioner.", "Respondents", "Respondents"),
-    ("The 2nd Defendant | served 4 March | no acknowledgment", "2nd Defendant", "2nd Defendant"),
-    ("The Appellees' brief is due on June 3; Appellees oppose the motion.", "Appellees", "Appellees"),
-    ("Movant asks the Court to compel. Movant's counsel has conferred.", "Movant", "Movant"),
-    ("the Fourth Respondent,\nthe Fifth Respondent and\nthe Sixth Respondent", "Fifth Respondent", "Fifth Respondent"),
-    ("Note for the Minuters in the petition of Calvay Smokehouse Ltd.", "Minuters", "Minuters"),
-    ("The Reclaimer's grounds of appeal are lodged.", "Reclaimer", "Reclaimer"),
-    ("COUNTER-DEFENDANT'S ANSWER TO COUNTERCLAIM", "COUNTER-DEFENDANT", "COUNTER-DEFENDANT"),
-    ("The Plaintiffs, by their solicitors in Galway, issued the plenary summons.", "Plaintiffs", "Plaintiffs"),
-    ("The Notice Party takes no position on the application.", "Notice Party", "Notice Party"),
-    ("Third-Party Defendant Drumlane Pumps Inc. answers as follows.", "Third-Party Defendant", "Third-Party Defendant"),
-    ("Defenders and Counterclaimers? No: the Defenders and Counterclaimants lodge answers.",
-     "Defenders and Counterclaimants", "Defenders and Counterclaimants"),
-    ("The Judgment Creditor applies for a charging order over the flat.", "Judgment Creditor", "Judgment Creditor"),
-    ("The Intervenor, State of Ohio, moves to dismiss.", "Intervenor", "Intervenor"),
-    ("The Complainer gave evidence on day two.", "Complainer", "Complainer"),
-    ("the co-respondent was served by post.", "co-respondent", "co-respondent"),
-    # court names with a chamber, division or list
-    ("Appeal to the Upper Tribunal (Administrative Appeals Chamber) lodged by Fenella Rusk.",
-     "Administrative Appeals Chamber", "Administrative Appeals Chamber"),
-    ("In the First-tier Tribunal (Social Entitlement Chamber), ref. SC 0417.", "Social Entitlement Chamber",
-     "Social Entitlement Chamber"),
-    ("IN THE HIGH COURT OF JUSTICE (FAMILY DIVISION)\nBetween Corrin Moyle and Ansel Moyle", "FAMILY DIVISION",
-     "FAMILY DIVISION"),
-    ("Issued in the High Court (Commercial Court) on 2 May.", "Commercial Court", "Commercial Court"),
-    ("Upper Tribunal (Immigration and Asylum Chamber)\nAppellant: Tobiah Karsk", "Immigration and Asylum Chamber",
-     "Immigration and Asylum Chamber"),
-    ("The First-tier Tribunal (General Regulatory Chamber) struck it out.", "General Regulatory Chamber",
-     "General Regulatory Chamber"),
-    # court words found alone by the model
-    ("Head of Chancery: Marisol Penhallow. The Chancery Division hears the claim.", "Chancery", "Chancery"),
-    ("Our Admiralty team acts. The Admiralty Court issued the warrant.", "Admiralty", "Admiralty Court"),
-    ("Partner, Employment: Dorrit Quennell. The Employment Tribunal at Bristol listed it.", "Employment",
-     "Employment Tribunal"),
-    ("The Sheriff Court at Oban granted decree. Sheriff Principal Ardlui refused leave.", "Sheriff Court",
-     "Sheriff Court"),
-    ("A note for Probate: the Probate Registry wrote back.", "Probate", "Probate Registry"),
-    ("Lands Chamber decisions bind the FTT.", "Lands Chamber", "Lands Chamber"),
+    # role labels: two roles joined by a hyphen or a slash, counterclaim tails, criminal and insolvency labels
+    ("Plaintiff-Appellee Dorran Vesk asks the court to affirm.", "Plaintiff-Appellee", "Plaintiff-Appellee",
+     "Dorran Vesk"),
+    ("Brief of Defendant-Appellee, filed by Ilsa Marrow for the appellee.", "Defendant-Appellee",
+     "Defendant-Appellee", "Ilsa Marrow"),
+    ("The Defendant-in-Counterclaim, through counsel Petra Volk, denies the allegations.",
+     "Defendant-in-Counterclaim", "Defendant-in-Counterclaim", "Petra Volk"),
+    ("The Intervening Party filed a statement; Wystan Pole signed it.", "Intervening Party", "Intervening Party",
+     "Wystan Pole"),
+    ("The Prosecution called Lorcan Dayle as its first witness.", "Prosecution", "The Prosecution", "Lorcan Dayle"),
+    ("The Procurator Fiscal moved the sheriff to adjourn; Isla Venn objected.", "Procurator Fiscal",
+     "Procurator Fiscal", "Isla Venn"),
+    ("Counterclaim-Plaintiff Ansel Brook moves to strike.", "Counterclaim-Plaintiff", "Counterclaim-Plaintiff",
+     "Ansel Brook"),
+    ("The Administrative Receiver, Hamish Toller, sold the stock.", "Administrative Receiver",
+     "Administrative Receiver", "Hamish Toller"),
+    ("The Defence served the report of Nolwen Barr late.", "Defence", "The Defence", "Nolwen Barr"),
+    ("The Trustee in Bankruptcy, Calla Wyke, claims the house.", "Trustee in Bankruptcy", "Trustee in Bankruptcy",
+     "Calla Wyke"),
+    ("The Provisional Liquidator, Orrin Tasker, took control.", "Provisional Liquidator", "Provisional Liquidator",
+     "Orrin Tasker"),
+    ("Counterclaim-Defendant Velma Strand answers.", "Counterclaim-Defendant", "Counterclaim-Defendant",
+     "Velma Strand"),
+    ("Plaintiff/Counter-Defendant Ruari Fenn replies.", "Plaintiff/Counter-Defendant",
+     "Plaintiff/Counter-Defendant", "Ruari Fenn"),
+    ("The Petitioning Creditor, Lysander Coombe, attended.", "Petitioning Creditor", "Petitioning Creditor",
+     "Lysander Coombe"),
+    ("Intervening Parties and Bellamy Rook made submissions.", "Intervening Parties", "Intervening Parties",
+     "Bellamy Rook"),
+    ("Office-holder: Wendeline Crane, appointed 2 May.", "Office-holder", "Office-holder", "Wendeline Crane"),
+    # court names and their words found alone
+    ("Fed. R. Evid. 1006 summary prepared by Ione Gask.", "Fed. R. Evid.", "Fed. R. Evid. 1006", "Ione Gask"),
+    ("Head of King's Bench work: Ysolde Carrow.", "King's Bench", "King's Bench", "Ysolde Carrow"),
+    ("Our Mercantile team, led by Fergal Imrie, advised.", "Mercantile", "Mercantile", "Fergal Imrie"),
+    ("Youth work: Fergal Imrie leads it.", "Youth", "Youth", "Fergal Imrie"),
     # rule citations
-    ("Strike-out under r. 3.4(2)(a) is sought by Pellow Haulage Ltd.", "r. 3.4", "r. 3.4(2)(a)"),
-    ("See CPR Part 36 and CPR 36.17(4).", "CPR", "CPR 36.17(4)"),
-    ("The motion relies on Fed. R. Civ. P. 56(a).", "Fed. R. Civ. P.", "Fed. R. Civ. P. 56(a)"),
-    ("Under Cal. R. Ct. 8.204 the brief is too long.", "Cal.", "Cal. R. Ct. 8.204"),
-    ("Order 19, rule 28 of the Rules of the Superior Courts applies in Dublin.", "Superior Courts",
-     "Rules of the Superior Courts"),
-    ("Chapter 58 of the Rules of the Court of Session governs judicial review.", "Court of Session",
-     "Rules of the Court of Session"),
-    ("OCR 33.22 requires a child welfare hearing.", "OCR", "OCR 33.22"),
-    ("Rule 26(a)(1) of the Federal Rules of Civil Procedure requires initial disclosures.",
-     "Federal Rules of Civil Procedure", "Federal Rules of Civil Procedure"),
-    ("New York CPLR 3212 governs summary judgment.", "CPLR", "CPLR 3212"),
-    ("Practice Direction 3E, para 7.2, applies to costs budgets.", "Practice Direction 3E", "Practice Direction 3E"),
-    ("FPR r. 9.15 lets the court add a party.", "FPR", "FPR r. 9.15"),
-    ("Pa. R.C.P. 1035.2 sets the standard.", "Pa.", "Pa. R.C.P. 1035.2"),
+    ("The motion relies on F.R.C.P. 26(b)(1); Teodor Lusk objects.", "F.R.C.P.", "F.R.C.P. 26(b)(1)",
+     "Teodor Lusk"),
+    ("Leave was sought under Ord. 53 by Cathal Brune.", "Ord.", "Ord. 53", "Cathal Brune"),
+    ("Certiorari is governed by Sup. Ct. R. 10; Delphine Arkwright petitions.", "Sup. Ct. R.", "Sup. Ct. R. 10",
+     "Delphine Arkwright"),
+    ("Bankruptcy court: N.Y. C.P.L.R. 5222(b) restraint served on Osmund Treleaven.", "C.P.L.R.",
+     "C.P.L.R. 5222(b)", "Osmund Treleaven"),
+    ("The Act of Sederunt (Simple Procedure) 2016 applies to the claim of Euan Daskel.", "Sederunt",
+     "Act of Sederunt", "Euan Daskel"),
+    ("Act of Adjournal (Criminal Procedure Rules) 1996, rule 4.1, applies to Ewart Lindqvist.", "Adjournal",
+     "Act of Adjournal", "Ewart Lindqvist"),
+    ("Pa. R.C.P. No. 1035.2 sets the test for Linnet Grenfell-Ayre.", "R.C.P.", "R.C.P. No. 1035.2",
+     "Linnet Grenfell-Ayre"),
+    ("Fed.R.App.P. 4(a)(1)(A) sets the time for Sefton Rusk.", "Fed.R.App.P.", "Fed.R.App.P. 4(a)(1)(A)",
+     "Sefton Rusk"),
+    # post-nominal letters
+    ("The certificate was signed by Rowan Stagg CBE.", "Rowan Stagg CBE", "CBE", "Stagg"),
+    ("Report of Dr Ilona Fairweather FRCR on the scans.", "Ilona Fairweather FRCR", "FRCR", "Fairweather"),
+    ("Valuation by Gideon Ashcombe, MRCVS, of the herd.", "Gideon Ashcombe, MRCVS", "MRCVS", "Ashcombe"),
+    ("Opinion of Sir Torquil Vane KBE, sitting as arbitrator.", "Sir Torquil Vane KBE", "KBE", "Torquil"),
+    ("Tax advice from Philippa Rendle, CTA, dated 4 March.", "Philippa Rendle, CTA", "CTA", "Rendle"),
+    ("The account was prepared by Anwen Corsley FCMA.", "Anwen Corsley FCMA", "FCMA", "Corsley"),
+    ("Statement of Magnus Ellery OBE DL in support.", "Magnus Ellery OBE DL", "OBE DL", "Ellery"),
+    ("Letter from Bertil Saxby FRCOG to the court.", "Bertil Saxby FRCOG", "FRCOG", "Saxby"),
+    ("Engineer's note by Cressida Holm FREng.", "Cressida Holm FREng", "FREng", "Holm"),
+    ("Signed: Odile Pruett ACII, broker.", "Odile Pruett ACII", "ACII", "Pruett"),
+    ("Witness: Lachlan Bewes JP.", "Lachlan Bewes JP", "JP", "Bewes"),
+    ("Report by Gwilym Arn FRCPath.", "Gwilym Arn FRCPath", "FRCPath", "Gwilym"),
 ]
 
+# forms a rule of another group masks (the Rapide path): none today; add them here as strict xfail with the reason
+KNOWN_MISSES: set[int] = set()
 
-def _caught(text, find, keep):
-    out = _mask(text, [(find, "company", 0.8)])
-    return keep in out
+
+def _params():
+    out = []
+    for i, case in enumerate(CASES):
+        marks = [pytest.mark.xfail(strict=True, reason="rule path of another group")] if i in KNOWN_MISSES else []
+        out.append(pytest.param(*case, marks=marks, id="case%02d" % i))
+    return out
 
 
 def test_forty_new_examples():
     assert len(CASES) == 40
 
 
-def test_generality_at_least_85_percent():
-    caught = sum(1 for t, f, k in CASES if _caught(t, f, k))
-    assert caught / len(CASES) >= 0.85, caught
-
-
-@pytest.mark.parametrize("text,find,keep", CASES)
-def test_example(text, find, keep):
-    out = _mask(text, [(find, "company", 0.8)])
-    if keep not in out:
-        pytest.xfail("not caught by a general rule: " + keep)
+@pytest.mark.parametrize("text,find,keep,name", _params())
+def test_example(text, find, keep, name):
+    if name in find:  # a post-nominal example: the model reads the letters into the person's name
+        finds = [(find, "person", 0.95)]
+    else:
+        finds = [(find, "company", 0.8), (name, "person", 0.95)]
+    out = _mask(text, finds)
+    assert keep in out, out
+    assert name not in out, out

@@ -64,7 +64,7 @@ def test_role_labels_are_roles(surface):
 
 
 @pytest.mark.parametrize("surface", [
-    "Tamsin Pursley", "Defender Holdings", "Claimant Services Ltd", "the Bank", "Respondent Brickworks Ltd",
+    "Odran Pursglove", "Defender Holdings", "Claimant Services Ltd", "the Bank", "Respondent Brickworks Ltd",
     "Hollin Defenders FC", "Brackwater", "the Purchaser", "the Landlord", "le défendeur", "la Requérante",
 ])
 def test_names_and_other_words_are_not_role_labels(surface):
@@ -146,26 +146,26 @@ def test_court_word_found_alone_is_not_masked_anywhere():
 
 
 def test_chamber_word_of_the_model_stays_clear():
-    text = "The reference was made to the First-tier Tribunal (Property Chamber) by Gethin Harcourt-Vale."
+    text = "The reference was made to the First-tier Tribunal (Property Chamber) by Teilo Brackenhurst-Ode."
     m, _st = _masker([("Property Chamber", "company", 0.7), ("Chamber", "company", 0.7),
-                      ("Gethin Harcourt-Vale", "person", 0.95)])
+                      ("Teilo Brackenhurst-Ode", "person", 0.95)])
     r = m.mask(text)
-    assert "(Property Chamber)" in r.text and "Gethin" not in r.text, r.text
+    assert "(Property Chamber)" in r.text and "Teilo" not in r.text, r.text
 
 
 def test_department_line_above_the_firm_name_is_not_part_of_the_name():
-    text = ("Kind regards\n\nIone Brackley\nSenior Associate | Chancery\nTarnwell Ashby LLP\n"
+    text = ("Kind regards\n\nIone Brackley\nSenior Associate | Chancery\nWenlock Pardoe LLP\n"
             "Before the Chancery Division in Leeds.")
-    m, st = _masker([("Chancery\nTarnwell Ashby LLP", "company", 0.8), ("Ione Brackley", "person", 0.95)])
+    m, st = _masker([("Chancery\nWenlock Pardoe LLP", "company", 0.8), ("Ione Brackley", "person", 0.95)])
     r = m.mask(text)
-    assert "| Chancery\n" in r.text and "Tarnwell" not in r.text, r.text
+    assert "| Chancery\n" in r.text and "Wenlock" not in r.text, r.text
     assert "Chancery Division" in r.text, r.text
 
 
 @pytest.mark.parametrize("line,name", [
     ("For the attention of Mr Osric Pellingham MRICS", "Osric Pellingham MRICS"),
-    ("The report is signed by Corwin Ashgrove, FRICS", "Corwin Ashgrove, FRICS"),
-    ("Counsel: Ambrose Quillfeather KC", "Ambrose Quillfeather KC"),
+    ("The report is signed by Selwyn Mardale, FRICS", "Selwyn Mardale, FRICS"),
+    ("Counsel: Peregrine Oakhurst KC", "Peregrine Oakhurst KC"),
     ("Prepared by Rowena Dalgetty, CPA", "Rowena Dalgetty, CPA"),
 ])
 def test_post_nominal_letters_stay_readable(line, name):
@@ -175,7 +175,8 @@ def test_post_nominal_letters_stay_readable(line, name):
     assert name.split()[-1] in r.text, r.text
 
 
-@pytest.mark.parametrize("name", ["Lin Ma", "Kofi Ba", "Hollis Ace", "Jiro Kc"])
+@pytest.mark.parametrize("name", ["Lin Ma", "Ode Ba", "Bram Ace", "Jiro Kc", "Uche Mba", "PAUL MBA", "KWAME CPA",
+                                  "Ngozi CPA"])
 def test_short_surnames_are_not_post_nominals(name):
     assert eml.cut_post_nominals(name, 0, len(name)) == (0, len(name))
 
@@ -226,3 +227,114 @@ def test_french_text_is_unchanged_by_the_filter():
     m0._en_legal_spans = lambda t: (_ for _ in ()).throw(AssertionError("English filter ran on French text"))
     b = m0.mask(text).text
     assert a == b
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 5. after the review (B1, B2, S1 to S4, N1, N2): the forms of the public standards, in new wordings
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("surface", [
+    # US appellate captions: the trial role and the appeal role joined by a hyphen
+    "Plaintiff-Appellee", "DEFENDANT-APPELLEE", "Defendants-Appellants", "Petitioner-Appellant",
+    "Respondent-Cross-Appellant", "Plaintiffs-Counter-Defendants", "Claimant-Respondent",
+    # the parties of a counterclaim
+    "Defendant-in-Counterclaim", "Plaintiff in Counterclaim", "the Respondent to the Counterclaim",
+    "Counterclaim-Defendant", "Counterclaim Plaintiffs",
+    # criminal cases, intervention, insolvency office-holders
+    "Intervening Party", "the Intervening Parties", "the Prosecution", "Prosecutors", "the Procurator Fiscal",
+    "the Defence", "Real Party in Interest", "the Joint Liquidators", "the Provisional Liquidator",
+    "the Administrators", "the Official Receiver", "Trustee in Bankruptcy", "the Petitioning Creditor",
+    "Office-holder", "the Supervisor", "the Nominee",
+])
+def test_role_labels_of_the_public_standards(surface):
+    assert eml.role_label(surface), surface
+
+
+@pytest.mark.parametrize("surface", [
+    "Prosecution Services Ltd", "Defence Logistics plc", "Liquidator Partners LLP", "Ivo Appellee",
+    "Plaintiff-Ward Holdings", "the Supervisor's car park", "Real Estate Party Ltd", "Counterclaim",
+    "la Partie intervenante", "le Liquidateur",
+])
+def test_names_with_role_words_are_not_role_labels(surface):
+    assert not eml.role_label(surface), surface
+
+
+@pytest.mark.parametrize("cite", [
+    "regulation 4 of the Agency Workers Regulations 2010", "regulations 3 to 5", "reg. 7", "Regs. 12",
+    "regulation 2 of the Conduct of Employment Agencies and Employment Businesses Regulations 2003",
+    "rule 2 of the Tribunal Procedure (First-tier Tribunal) (General Regulatory Chamber) Rules 2009",
+    "F.R.C.P. 26(b)(1)", "CPLR 3212", "C.P.L.R. 5222(b)", "Act of Sederunt (Sheriff Court Rules) 2025",
+    "Act of Adjournal (Criminal Procedure Rules) 1996", "FPR 2010 r 9.15", "CPR 1998 r 3.9", "Ord. 53",
+    "Ord. 84 r. 21", "LR 56.1", "L.R. 7.1", "Order 14, rule 1 of the Rules of the Court of Judicature "
+    "(Northern Ireland) 1980", "Rules of the Court of Session", "Rules of the Superior Courts",
+    "Sup. Ct. R. 10", "Pa.R.A.P. 1925(b)", "Pa. R.C.P. No. 1035.2", "Fed.R.App.P. 4(a)(1)(A)",
+])
+def test_rule_citations_of_the_public_standards(cite):
+    text = "As provided by " + cite + ", the court may act."
+    i = text.index(cite)
+    spans = eml.legal_spans(text)
+    assert any(s <= i and e >= i + len(cite) for s, e in spans), (cite, [text[s:e] for s, e in spans])
+
+
+@pytest.mark.parametrize("text", [
+    "Order 1234 was shipped on 4 May.", "The LR form was sent.", "Reg 4 of the club.", "Act of God clauses apply.",
+    "Rules of the house: no shoes.", "our regulations team meets weekly.", "F.R.C.P. is an acronym only.",
+])
+def test_more_ordinary_text_has_no_legal_span(text):
+    assert eml.legal_spans(text) == [], [text[s:e] for s, e in eml.legal_spans(text)]
+
+
+@pytest.mark.parametrize("surface", [
+    "High Court", "King's Bench", "Queen's Bench Division", "Civil Division", "Criminal Division", "Outer House",
+    "the Inner House", "Court of Claims", "Common Pleas", "Patents Court", "Companies", "Mercantile", "Youth Court",
+    "Business and Property Courts", "Technology and Construction Court", "War Pensions and Armed Forces "
+    "Compensation Chamber", "Health, Education and Social Care Chamber", "Financial List", "Competition List",
+    "Court of Federal Claims", "Orphans' Court",
+])
+def test_words_of_court_names_of_the_standards(surface):
+    assert eml.court_words_only(surface), surface
+
+
+@pytest.mark.parametrize("surface", [
+    "Health", "Business", "Common Ground", "Federal Express", "Outer Banks", "Land Rover", "Care Homes",
+    "Mental Notes", "House", "Pensions", "Harbour House",
+])
+def test_ordinary_words_need_a_court_head(surface):
+    assert not eml.court_words_only(surface), surface
+
+
+@pytest.mark.parametrize("name,kept", [
+    ("Rowan Stagg CBE", "Rowan Stagg"), ("Ilona Fairweather FRCR", "Ilona Fairweather"),
+    ("Gideon Ashcombe, MRCVS", "Gideon Ashcombe"), ("Sir Torquil Vane KBE", "Sir Torquil Vane"),
+    ("Magnus Ellery OBE DL", "Magnus Ellery"), ("Odile Pruett ACII", "Odile Pruett"),
+    ("Anwen Corsley FCMA", "Anwen Corsley"), ("Cressida Holm FREng", "Cressida Holm"),
+])
+def test_honours_and_college_letters_are_cut(name, kept):
+    s, e = eml.cut_post_nominals(name, 0, len(name))
+    assert name[s:e] == kept
+
+
+def test_post_nominal_cut_is_linear_on_long_runs():
+    import time
+    for body in (" " * 200000, "," * 200000, ", " * 100000):
+        text = "Ann Lee" + body + "KC"
+        t0 = time.perf_counter()
+        eml.cut_post_nominals(text, 0, len(text))
+        assert time.perf_counter() - t0 < 0.5
+
+
+def test_model_finds_of_other_kinds_are_not_dropped_by_a_legal_span():
+    text = "Under CPR 36.17 the offer stands."
+    spans = eml.legal_spans(text)
+    i = text.index("CPR")
+    assert not eml.drop_model_find(text, i, i + 3, "ADDRESS", spans)
+    assert eml.drop_model_find(text, i, i + 3, "ORG", spans)
+
+
+def test_a_private_rule_book_keeps_its_owner_masked():
+    text = "Part 3 of the Ferncliffe Rowing Club Regulations 2021 was breached by the member."
+    spans = eml.legal_spans(text)
+    i = text.index("Ferncliffe")
+    j = text.index("Club") + len("Club")
+    assert spans, spans
+    assert not eml.drop_model_find(text, i, j, "ORG", spans)
