@@ -183,3 +183,38 @@ def test_s4_broad_words_are_not_first_names(text, kept):
 def test_s4_bank_name_with_a_surname_word_is_not_a_person():
     r, spans = _spans("Our bank is Wells Fargo Commercial Banking. Commercial terms apply.")
     assert not [v for k, v in spans if k == "PERSON"]
+
+
+# --- B4: the faster given-name search finds the same pairs as the old pattern -----------------------------------
+
+def test_b4_surname_first_search_gives_the_same_pairs_as_the_old_pattern():
+    import random
+    import re
+
+    from ragbase_shield.engine import en_people as enp
+
+    surnames = ["Quarshie-Dunmore", "Treloar", "Ashworth", "Van Pelt", "Lee"]
+    words = ["Orsolwen", "Ann", "x.Ann", "9Ann", "@Ann", "Mary-Jo", "the", "Loop", "ANN", "O'Neil", "Ann\t", "and"]
+    rnd = random.Random(5)
+    persons = enp.people([("Priya " + s, None, False) for s in surnames])
+    from ragbase_shield.engine import locale as lc
+
+    b = lc.bundle("en")
+    kept = [" ".join(p.surname) for p in persons if enp._surname_kind(p.surname, b)]
+    forms = sorted(set(kept) | {f.upper() for f in kept}, key=len, reverse=True)
+    old = re.compile(r"(?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(" + "|".join(re.escape(f) for f in forms)
+                     + r")(?![\w'’\-@])")
+    seen = []
+    enp_given_ok = enp.given_word_ok
+    try:
+        enp.given_word_ok = lambda word, b: seen.append(word) or False  # record the pairs the search proposes
+        for _ in range(300):
+            text = " ".join(rnd.choice(words + surnames) for _ in range(rnd.randint(2, 12)))
+            seen.clear()
+            enp.names_before_surname(text, persons, blocked=lambda s, e: False, covered=lambda s, e: False)
+            expect = [m.group(1) for m in old.finditer(text)
+                      if not (m.group(1).isupper() != m.group(2).isupper()
+                              or (not m.group(1).isupper() and m.group(2).isupper()))]
+            assert seen == expect, text
+    finally:
+        enp.given_word_ok = enp_given_ok
