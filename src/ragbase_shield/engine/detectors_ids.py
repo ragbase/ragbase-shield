@@ -356,6 +356,8 @@ def find_street_addresses(text: str) -> Iterator[Candidate]:
         num = m.group("num")
         if _YEAR_RE.fullmatch(num) and end == m.end() and "\n" not in text[max(0, m.start() - 2):m.start()]:
             continue  # "in 2019 Main Street" needs a tail, as in the base detector
+        if det._en_weak_street(text, m.start(), m.group("name"), m.group("type"), m.end(), end):
+            continue  # v0.4.5: "2 Holiday Cottages", "4 July Parade": a weak street word or a month needs a tail
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "address_street")
 
 

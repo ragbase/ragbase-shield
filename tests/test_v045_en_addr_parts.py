@@ -34,13 +34,13 @@ def masked(text: str, language: str = "en", locale: str = "en") -> str:
 @pytest.mark.parametrize("text,value", [
     ("He now lives at 21 Thornbury Rise, Kettlewick.", "21 Thornbury Rise, Kettlewick"),
     ("Office at 4 Gallowgate Wynd, Brackhaven ZZ9 9ZZ.", "4 Gallowgate Wynd, Brackhaven ZZ9 9ZZ"),
-    ("at 9 Corran Brae, Edinburgh EH99 9ZZ (ref", "9 Corran Brae, Edinburgh EH99 9ZZ"),
+    ("Flat 2, 9 Corran Brae, Kirkwall KW99 9ZZ (ref", "Flat 2, 9 Corran Brae, Kirkwall KW99 9ZZ"),
     ("Bank: 5 Corrib Quay, Dublin 4, X99 FK7R; tel", "5 Corrib Quay, Dublin 4, X99 FK7R"),
     ("the yard at 30 Salter Wharf, Hullbridge ZZ1 9ZZ.", "30 Salter Wharf, Hullbridge ZZ1 9ZZ"),
     ("He wrote from 61 Pelham Parade, Southwold.", "61 Pelham Parade, Southwold"),
-    ("Mr Rhys of 8 Heol Tregwynt, Radyr, Cardiff CF99 9ZZ, says", "8 Heol Tregwynt, Radyr, Cardiff CF99 9ZZ"),
-    ("Tenant: Ms Bright\nYr Hen Ysgol\n4 Lôn y Bryn\nRhayader\nPowys LD99 9ZZ",
-     "Yr Hen Ysgol\n4 Lôn y Bryn\nRhayader\nPowys LD99 9ZZ"),
+    ("Ms Ivy Tarn of 8 Heol Tregwynt, Radyr, Cardiff CF99 9ZZ, says", "8 Heol Tregwynt, Radyr, Cardiff CF99 9ZZ"),
+    ("Tenant: Ms Bright\nYr Hen Ysgol\n4 Lôn Glasfryn\nRhayader\nPowys LD99 9ZZ",
+     "Yr Hen Ysgol\n4 Lôn Glasfryn\nRhayader\nPowys LD99 9ZZ"),
     ("Last address: 17 Stryd y Castell, Bangor LL99 9ZZ.", "17 Stryd y Castell, Bangor LL99 9ZZ"),
     ("home at 2 Ffordd Glanrafon, Bala LL99 9ZZ", "2 Ffordd Glanrafon, Bala LL99 9ZZ"),
     ("Office at 18 Camino del Sol, Tucson, AZ 85701.", "18 Camino del Sol, Tucson, AZ 85701"),
@@ -67,15 +67,15 @@ def test_street_with_no_listed_word_is_read_before_a_postcode():
 @pytest.mark.parametrize("text,value", [
     ("She lives at Flat 7, 19 Marrowby Road, Hessleton, Leeds LS99 9ZZ and works there.",
      "Flat 7, 19 Marrowby Road, Hessleton, Leeds LS99 9ZZ"),
-    ("ACME LLP\t2nd Floor, Penhallow House, 40 Tidewell Street, Exeter EX99 9ZZ\nOur ref",
-     "2nd Floor, Penhallow House, 40 Tidewell Street, Exeter EX99 9ZZ"),
+    ("ACME LLP\t2nd Floor, Tidemark House, 40 Tidewell Street, Exeter EX99 9ZZ\nOur ref",
+     "2nd Floor, Tidemark House, 40 Tidewell Street, Exeter EX99 9ZZ"),
     ("Apartment 12, 8 Quarry Lane\nHebden\nHalifax HX99 9ZZ", "Apartment 12, 8 Quarry Lane\nHebden\nHalifax HX99 9ZZ"),
     ("Studio 8, 11 Ferrier Wharf, Gloucester GL99 9ZZ", "Studio 8, 11 Ferrier Wharf, Gloucester GL99 9ZZ"),
     ("Unit 6, Carrowbeg Business Park, Falkirk FK99 9ZZ, Scotland", "Unit 6, Carrowbeg Business Park, Falkirk FK99 9ZZ"),
     ("Suite 210, 45 Harlan Avenue, Dayton, OH 45402", "Suite 210, 45 Harlan Avenue, Dayton, OH 45402"),
-    ("260 Larchmont Lane, 6th Floor, New York, New York 10099", "260 Larchmont Lane, 6th Floor, New York, New York 10099"),
-    ("Firm: Kessock Row Chambers, 6 Dunmore Buildings, Gray's Inn, London EC9Z 9ZZ.",
-     "Kessock Row Chambers, 6 Dunmore Buildings, Gray's Inn, London EC9Z 9ZZ"),
+    ("260 Hollinby Lane, 6th Floor, New York, New York 10099", "260 Hollinby Lane, 6th Floor, New York, New York 10099"),
+    ("Agent: Suite 4, Merrow Chambers, 18 Quillon Street, Bath BA99 9ZZ.",
+     "Suite 4, Merrow Chambers, 18 Quillon Street, Bath BA99 9ZZ"),
     ("the owners of Rowan Cottage, 9 Mill Lane, Ludlow SY99 9ZZ, say",
      "Rowan Cottage, 9 Mill Lane, Ludlow SY99 9ZZ"),
     ("Flat 2, 14 Albion Street, Kendal", "Flat 2, 14 Albion Street, Kendal"),
@@ -87,8 +87,8 @@ def test_sub_building_and_building_parts_stay_inside_the_span(text, value):
 def test_the_house_number_is_never_left_readable_beside_a_masked_town():
     out = masked("The Claimant, Ms Ola Bright, of Flat 7, 19 Marrowby Road, Hessleton, Leeds LS99 9ZZ, says this.")
     assert "Flat 7" not in out and "19" not in out and "Marrowby" not in out and "Hessleton" not in out
-    out = masked("Office: 260 Larchmont Lane, 6th Floor, New York, NY 10099. Call us.")
-    assert "6th" not in out and "260 Larchmont" not in out
+    out = masked("Office: 260 Hollinby Lane, 6th Floor, New York, NY 10099. Call us.")
+    assert "6th" not in out and "260 Hollinby" not in out
 
 
 # --- c. county, Eircode, DX, ZIP+4, PO box -------------------------------------------------------------------
@@ -197,4 +197,10 @@ def test_long_text_stays_fast():
     text = ("Ab, " * 40000) + "LS99 9ZZ " + ("Aa Bb Cc Dd " * 20000) + ("12 " * 50000)
     t0 = time.perf_counter()
     list(det._find_address_en_parts(text))
+    assert time.perf_counter() - t0 < 2.0
+    # a long run of spaces before a postcode (review D9: the part separator was quadratic on it)
+    text = ("Ab" + " " * 200_000 + "LS99 9ZZ\n") * 2
+    t0 = time.perf_counter()
+    list(det._find_address_en_parts(text))
+    list(det._EN_PART_SEP_RE.finditer(text))
     assert time.perf_counter() - t0 < 2.0

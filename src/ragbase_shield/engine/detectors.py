@@ -1773,7 +1773,9 @@ def _find_address_lc(text: str, voies: Optional[list] = None) -> Iterator[Candid
         yield Candidate(start, end, "ADDRESS", True, pr, "address_lower")
 
 
-def _find_address(text: str) -> Iterator[Candidate]:
+def _find_address(text: str, en_guard: bool = False) -> Iterator[Candidate]:
+    """French addresses, and the shared UK path. ``en_guard`` (English text only, see :func:`_find_address_en`)
+    refuses courts, citations and legal units in the UK street path."""
     pr = PRIORITY["ADDRESS"]
     for m in _CITY_POSTCODE_RE.finditer(text):
         # "dont le siège social est à Francheville (69340)", "Demeurant à Lyon (69003)"
@@ -1822,7 +1824,7 @@ def _find_address(text: str) -> Iterator[Candidate]:
             pc = _POSTCODE_RE.match(text, sep.end())
             if pc:
                 yield Candidate(pc.start(), pc.end(), "ADDRESS", True, pr, "address_code_tail")
-    yield from _find_foreign_address(text)
+    yield from _find_foreign_address(text, en_guard)
     if _lowercase_rules():
         yield from _find_address_lc(text, voies)
 
@@ -1865,7 +1867,7 @@ def _en_postcodes(text: str) -> Iterator["re.Match[str]"]:
 _EN_STREET_BACK_RE = re.compile(r"(?<![\w])\d{1,5}[A-Za-z]?,?[ \u00a0]+(?:" + _EN_CAP + r"[ \u00a0]+){1,4}$")
 
 
-def _find_foreign_address(text: str) -> Iterator[Candidate]:
+def _find_foreign_address(text: str, en_guard: bool = False) -> Iterator[Candidate]:
     pr = PRIORITY["ADDRESS"]
     n = len(text)
     for word in _EN_STREET_WORDS:
@@ -1878,8 +1880,8 @@ def _find_foreign_address(text: str) -> Iterator[Candidate]:
             b = _EN_STREET_BACK_RE.search(text, max(0, i - 90), i)
             if not b:
                 continue
-            if _en_court_or_citation(text, b.start(), text[b.start():i], word, j):
-                continue  # v0.4.5: "12 High Court", "[2021] EWCA Civ 12 The Court of Appeal", "Rule 12 Court"
+            if en_guard and _en_court_or_citation(text, b.start(), text[b.start():i], word, j, _EN_LEGAL_UNITS):
+                continue  # v0.4.5, English text only: "12 High Court", "[2021] EWCA Civ 12 The Court of Appeal"
             end = j
             t = _EN_TAIL_RE.match(text, end)
             if t:
@@ -2598,7 +2600,7 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
     "City, ST 12345" line. A year-like house number needs a tail (city or state) or an address label. A bare
     ZIP code is never masked."""
     pr = PRIORITY["ADDRESS"]
-    for m in _US_ADDR_RE.finditer(text):
+    for m in _us_addr_matches(text):
         end = _us_tail(text, m.end())
         num = m.group("num")
         if re.fullmatch(r"(?:19|20)\d{2}", num) and end == m.end() \
@@ -2609,6 +2611,8 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
             continue  # "5 Street" alone
         if _en_street_refused(text, m.start(), m.group("name"), m.group("type"), m.end("type")):
             continue  # "[2020] UKSC 9 the Supreme Court", "Schedule 2 Court"
+        if _en_weak_street(text, m.start(), m.group("name"), m.group("type"), m.end(), end):
+            continue  # v0.4.5: "3 Social Green Bonds", "4 July Parade", "Model 3 Green, Austin, TX ..."
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "address_us")
     for m in _PO_BOX_RE.finditer(text):
         yield Candidate(m.start(), _us_tail(text, m.end()), "ADDRESS", True, pr, "po_box")
@@ -2640,22 +2644,47 @@ _EN_STREET_PART_RE = re.compile(
     + _EN_LINK + r")){0,5})\.?$"
 )
 _EN_PREFIX_STREET_RE = re.compile(
-    r"(?<![\w\-/$£€#.,])(?P<num>\d{1,5}[A-Za-z]?),?[ \u00a0]+"
+    r"(?P<num>\d(?<![\w\-/$£€#.,]\d)\d{0,4}[A-Za-z]?),?[ \u00a0]+"  # the look-behind after the first digit: fast
     r"(?P<type>Heol|Lôn|Stryd|Ffordd|Rhodfa|Clos|Maes|Bóthar|Sráid|Calle|Avenida|Camino|Paseo)"
     r"(?P<name>(?:[ \u00a0]+" + _EN_LINK + r"){0,2}(?:[ \u00a0]+" + _EN_CAPW + r"){1,3})(?![\w])"
 )
+
+
+def _en_case_forms(words: str, lower: str = "") -> str:
+    """A regex alternation of each word written in Title case and in capitals ("Flat|FLAT"), and also in lower case
+    for the words of ``lower``. Lower case is kept to the flat words: "unit 4", "room 4", "level 3" are prose."""
+    out = []
+    for w in words.split("|"):
+        forms = {w, w.upper()}
+        if w.rstrip("\\.?") in lower.split("|"):
+            forms.add(w.lower())
+        out.extend(sorted(forms))
+    return "|".join(out)
+
+
+# Sub-building parts (Royal Mail PAF sub-building name; USPS Publication 28 appendix C2 secondary unit designators)
+_EN_SUB_WORDS = _en_case_forms(
+    r"Flat|Apartment|Apt\.?|Unit|Studio|Suite|Ste\.?|Room|Rm\.?|Floor|Fl\.?|Level|Block|Building|Bldg\.?|Penthouse|"
+    r"Office", lower="Flat|Apartment|Apt|Suite|Ste")
+_EN_FLOOR_WORDS = _en_case_forms(
+    r"Ground|First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|Top|Upper|Lower|Lobby|Basement|"
+    r"Mezzanine")
 _EN_SUB_PART_RE = re.compile(
-    r"(?:(?:Flat|Apartment|Apt\.?|Unit|Studio|Suite|Ste\.?|Room|Rm\.?|Floor|Fl\.?|Level|Block|Building|Bldg\.?|"
-    r"Penthouse|Office)[ \u00a0]*#?[ \u00a0]*[A-Z\d][\w\-]{0,5}"
-    r"|(?:" + _EN_ORDW + r"|Ground|First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|Top|Upper|"
-    r"Lower|Lobby|Basement|Mezzanine)[ \u00a0]+Floor)"
+    # "Basement Flat", "Garden Flat 2", "Ground Floor Flat", "Top Floor Flat": the flat named by its floor (PAF)
+    r"(?:(?:(?:" + _EN_FLOOR_WORDS + "|" + _EN_ORDW + r")[ \u00a0]+(?:" + _en_case_forms("Floor") + r")[ \u00a0]+|"
+    r"(?:" + _en_case_forms("Basement|Garden|Upper|Lower") + r")[ \u00a0]+)(?:" + _en_case_forms("Flat") + r")"
+    r"(?:[ \u00a0]+[A-Z\d][\w\-]{0,5})?"
+    r"|(?:" + _EN_SUB_WORDS + r")[ \u00a0]*#?[ \u00a0]*[A-Z\d][\w\-]{0,5}"
+    r"|(?:" + _EN_ORDW + "|" + _EN_FLOOR_WORDS + r")[ \u00a0]+(?:" + _en_case_forms("Floor") + r"))"
 )
 _EN_SUB_PART_END_RE = re.compile(r"(?:^|(?<=[ \u00a0]))(?:" + _EN_SUB_PART_RE.pattern + r")$")
 _EN_NAME_PART_RE = re.compile(_EN_CAPW + r"(?:(?:[ \u00a0]+|-)(?:" + _EN_CAPW + "|" + _EN_LINK + r")){0,3}")
 _EN_LOCALITY_RE = re.compile(
     r"(?:(?:Co\.|County)[ \u00a0]+)?" + _EN_CAPW + r"(?:(?:[ \u00a0]+|-)(?:" + _EN_CAPW + "|" + _EN_LINK
-    + r")){0,3}(?:[ \u00a0]+\d{1,2}[A-Z]?)?"  # "Dublin 8", "Dublin 6W": An Post postal districts
+    + r")){0,3}(?:(?<=Dublin)[ \u00a0]+(?:2[0-4]|1\d|[1-9]|6W))?"  # "Dublin 8", "Dublin 6W": An Post postal districts
 )
+# A Dublin postal district at the end of a line ends an Irish address that has no Eircode ("..., Dublin 15")
+_EN_DUBLIN_END_RE = re.compile(r"(?<![\w])Dublin[ \u00a0]+(?:2[0-4]|1\d|[1-9]|6W)(?![\w])(?=[ \t\u00a0]*(?:\r?\n|$))")
 # Last word of a building name (Royal Mail PAF building names)
 _EN_BUILDING_WORDS = frozenset({
     "house", "court", "chambers", "cottage", "cottages", "lodge", "farm", "farmhouse", "hall", "mill", "barn",
@@ -2670,6 +2699,49 @@ _EN_NOT_PLACE_WORDS = frozenset({
     "ltd", "limited", "llp", "lp", "plc", "inc", "llc", "corp", "corporation", "company", "co", "solicitors",
     "lawyers", "attorneys", "partners", "associates", "bank", "dac", "gmbh", "sa", "tel", "fax", "email", "ref",
 })
+# Party and role words of English legal text: never a town and never a house name (D5 of the review; the same
+# roles as the role cues of merge.py)
+_EN_ROLE_WORDS = frozenset({
+    "claimant", "claimants", "respondent", "respondents", "defendant", "defendants", "applicant", "applicants",
+    "appellant", "appellants", "plaintiff", "plaintiffs", "petitioner", "petitioners", "tenant", "tenants",
+    "landlord", "landlords", "employer", "employers", "employee", "employees", "buyer", "buyers", "seller",
+    "sellers", "purchaser", "purchasers", "vendor", "vendors", "lessor", "lessors", "lessee", "lessees", "trustee",
+    "trustees", "executor", "executors", "occupier", "occupiers", "owner", "owners", "resident", "residents",
+    "addressee", "recipient", "witness", "debtor", "debtors", "creditor", "creditors", "guarantor", "borrower",
+    "lender", "licensee", "licensor", "assignee", "assignor", "mortgagee", "mortgagor", "beneficiary",
+})
+# Words that make a line a person, a salutation or a reference, never a house name
+_EN_NOT_HOUSE_WORDS = frozenset({
+    "mr", "mrs", "ms", "miss", "mx", "dr", "sir", "dame", "lord", "lady", "prof", "professor", "rev", "revd", "hon",
+    "dear", "re", "attn", "attention", "fao", "subject", "date", "dated", "our", "your", "court", "courts", "council",
+    "holdings", "group", "trust", "services", "solutions", "consulting", "capital", "partnership", "chambers",
+    "department", "ministry", "office", "agency", "authority", "registry", "tribunal", "judge", "justice",
+    "private", "confidential", "privileged", "without", "prejudice", "urgent", "by", "hand", "post", "email",
+})
+# Month names and their abbreviations: "12 March", "4 June" are dates, never a house number and a street (D2)
+_EN_MONTHS = frozenset({
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+    "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+})
+# Street words of USPS Publication 28 and Royal Mail PAF that are also common nouns ("3 Social Green Bonds",
+# "5 Percent Rise", "2 Holiday Cottages"): a street with one of them needs a tail or an address label (D4)
+_US_STREET_TYPES_WEAK = frozenset({
+    "Green", "Crest", "Dale", "Haven", "Rise", "Parade", "Beach", "Buildings", "Cottages", "Villas", "Oval", "Ranch",
+})
+# Thoroughfare words that make a part with no house number a street ("Mill Lane", "Fen Drove") inside an address
+# that ends in a postcode (Royal Mail PAF thoroughfares; rural UK addresses often have no house number). Words that
+# are also place names ("Hill", "Park", "Green", "Springs") stay out: they are localities.
+_EN_NONUM_STREET_WORDS = frozenset({
+    "street", "road", "lane", "avenue", "drive", "close", "crescent", "terrace", "gardens", "mews", "boulevard",
+    "square", "way", "grove", "row", "place", "walk", "wynd", "drove", "rise", "parade", "embankment", "quay",
+    "wharf", "vennel", "brae", "rd", "ave", "ln",
+})
+# An address cue right before a house number ("at", "address:", "c/o", "premises:"). Word-bounded, so "date" or
+# "that" do not count
+_EN_ADDR_CUE_RE = re.compile(
+    r"(?:^|[^a-z])(?:address(?:es)?|addr|located|situated?|resid(?:es|ing|ent)|lives|living|at|premises|property|"
+    r"known[ \u00a0]+as|c/o|care[ \u00a0]+of|office|home)[ \u00a0:,.\-]*$"
+)
 _EN_COURT_LEVEL = frozenset({
     "supreme", "high", "crown", "county", "magistrates", "family", "district", "circuit", "appeal", "appeals",
     "appellate", "bankruptcy", "tax", "probate", "superior", "federal", "coroners", "coroner", "sheriff",
@@ -2688,10 +2760,14 @@ _EN_LEGAL_UNITS = frozenset({
 _EN_NEUTRAL_CIT_RE = re.compile(r"\[\d{4}\][ \u00a0]+[A-Z][A-Za-z]{1,8}(?:[ \u00a0]+[A-Z][a-z]{0,5})?[ \u00a0]*$")
 _EN_WORD_BEFORE_RE = re.compile(r"([A-Za-z][A-Za-z'’]*)\.?[ \u00a0]*$")
 _EN_YEAR_RE = re.compile(r"(?:1[89]|20)\d{2}")
-_EN_PART_SEP_RE = re.compile(r",[ \t\u00a0]*(?:\r?\n[ \t\u00a0]*)?|[ \t\u00a0]*\r?\n[ \t\u00a0]*")
+# No space run before the line end: the caller trims the spaces at the end of a part (linear on long space runs, D9)
+_EN_PART_SEP_RE = re.compile(r",[ \t\u00a0]*(?:\r?\n[ \t\u00a0]*)?|\r?\n[ \t\u00a0]*")
 _EN_HARD_RE = re.compile(r"\t|[ \u00a0]{2,}|[|:;(\[\]<>\"“”]")
-_EIRCODE_RE = re.compile(r"(?<![\w])(?:[AC-FHKNPRTV-Y]\d{2}|D6W)[ \u00a0]?[0-9AC-FHKNPRTV-Y]{4}(?![\w])")
-_US_ZIP_ONLY_RE = re.compile(r"(?<![\w\-])\d{5}(?:-\d{4})?(?![\w\-])")
+# The look-behinds stand after the first character, so the scan skips most positions at once (D9)
+_EIRCODE_RE = re.compile(
+    r"(?:[AC-FHKNPRTV-Y](?<![\w][AC-FHKNPRTV-Y])\d{2}|D(?<![\w]D)6W)[ \u00a0]?[0-9AC-FHKNPRTV-Y]{4}(?![\w])"
+)
+_US_ZIP_ONLY_RE = re.compile(r"\d(?<![\w\-]\d)\d{4}(?:-\d{4})?(?![\w\-])")
 _US_STATE_BEFORE_RE = re.compile(
     r"(?<![\w])(?P<state>" + "|".join(sorted(_US_STATE_NAMES, key=len, reverse=True)) + r"|[A-Z]{2})[ \u00a0]+$"
 )
@@ -2700,7 +2776,7 @@ _EN_PREFIX_WORDS = ("Heol", "Lôn", "Stryd", "Ffordd", "Rhodfa", "Clos", "Maes",
 _EN_TOWN_AFTER_RE = re.compile(
     r",[ \u00a0]*(?P<town>" + _EN_CAPW + r"(?:[ \u00a0]+" + _EN_CAPW + r"){0,2})(?=[ \u00a0]*(?:[.;:()]|\r?\n|$))"
 )
-_EN_DX_RE = re.compile(r"(?<![\w])DX[ \u00a0]?\d{1,6}(?![\w])")
+_EN_DX_RE = re.compile(r"DX(?<![\w]DX)(?P<colon>:[ \u00a0]*|[ \u00a0]?)\d{1,6}(?![\w])")
 _EN_DX_WORD_RE = re.compile(r"[ \u00a0]+(" + _EN_CAPW + r")")
 _EN_DX_STOP = frozenset({"tel", "telephone", "fax", "email", "e-mail", "phone", "mobile", "ref", "our", "your",
                          "web", "website", "dx", "t", "f", "e"})
@@ -2710,20 +2786,11 @@ def _en_folded_words(s: str) -> list[str]:
     return [fold_word(w).strip("'’.") for w in re.split(r"[ \u00a0\-]+", s) if w]
 
 
-# Legal units that are English words only (French text has none of them): safe for the UK rule that both
-# languages share
-_EN_ONLY_UNITS = frozenset({
-    "schedule", "schedules", "sch", "rule", "rules", "paragraph", "paragraphs", "para", "paras", "chapter",
-    "chapters", "regulation", "regulations", "reg", "regs", "exhibit", "exhibits", "appendix", "footnote", "form",
-    "forms", "claim",
-})
-
-
 def _en_court_or_citation(text: str, start: int, name: str, type_: str, end: Optional[int] = None,
-                          units: frozenset = _EN_ONLY_UNITS) -> bool:
+                          units: frozenset = _EN_LEGAL_UNITS) -> bool:
     """True when "number + words + street word" is a court or a citation: a court name ("12 High Court", "12 The
     Court of Appeal"), the number of an OSCOLA neutral citation ("[2020] UKSC 9 ..."), or a number after a legal
-    unit word ("Schedule 2", "Rule 12"). All three are English formats that French text does not have."""
+    unit word ("Schedule 2", "Rule 12"). English text only: the French path never calls it (D1 of the review)."""
     words = name.split()
     if fold_word(type_).rstrip(".") in ("court", "ct"):
         if words and _en_folded_words(words[-1])[-1].removesuffix("s") in {w.removesuffix("s") for w in _EN_COURT_LEVEL}:
@@ -2747,9 +2814,51 @@ def _en_street_refused(text: str, start: int, name: str, type_: str = "", end: O
     return _en_court_or_citation(text, start, name, type_, end, _EN_LEGAL_UNITS)
 
 
+_EN_CAP_BEFORE_RE = re.compile(r"([A-Za-z][A-Za-z'’]*)\.?[ \u00a0]*\Z")  # same line only: \Z, not $
+
+
+def _en_cap_word_before(text: str, start: int) -> bool:
+    """A capitalised word stands right before the number at ``start`` on the same line, and it is not an address
+    cue: "Grade 2 Listed", "Model 3 Green", "Room 4 Booking Form", "The 4 July Parade" (D3 of the review)."""
+    w = _EN_CAP_BEFORE_RE.search(text, max(0, start - 30), start)
+    return bool(w and w.group(1)[:1].isupper() and not _EN_ADDR_CUE_RE.search(fold_word(w.group(1))))
+
+
+def _en_addr_cue(text: str, start: int) -> bool:
+    return bool(_EN_ADDR_CUE_RE.search(_before(text, start, 30)))
+
+
+def _en_month_name(name: str) -> bool:
+    words = _en_folded_words(name)
+    return bool(words) and words[0] in _EN_MONTHS
+
+
+def _en_weak_street(text: str, start: int, name: str, type_: str, end: int, tail_end: int) -> bool:
+    """True when a street match is too weak to be an address (D2, D3, D4 of the review). It applies when the street
+    word is a common noun (``_US_STREET_TYPES_WEAK``: "3 Social Green Bonds", "5 Percent Rise") or the name starts
+    with a month ("4 July Parade"). Such a match is refused after a capitalised word ("Model 3 Green"), and also
+    when it has no tail (unit, town, state, postcode) and no address cue before it."""
+    if type_.rstrip(".") not in _US_STREET_TYPES_WEAK and not _en_month_name(name):
+        return False
+    if _en_cap_word_before(text, start):
+        return True
+    if tail_end > end or _EN_TAIL_RE.match(text, end) or _en_street_tail(text, end) > end:
+        return False
+    return not _en_addr_cue(text, start)
+
+
+_US_TYPES_FULL_RE = re.compile(_US_STREET_TYPES)
+
+
+@lru_cache(maxsize=4)
+def _us_addr_matches(text: str) -> tuple:
+    """The matches of ``_US_ADDR_RE`` on ``text``, found once for the two English detectors that use them (D9)."""
+    return tuple(_US_ADDR_RE.finditer(text))
+
+
 def _en_street_part(text: str, ps: int, pe: int) -> Optional["re.Match[str]"]:
-    """The house number and street at the end of the part ``text[ps:pe]`` ("19 Marrowby Road", "4 Lon y
-    Bryn", "77 Saltmarsh Reach"), or None. A street with no street word is read only inside an address that ends
+    """The house number and street at the end of the part ``text[ps:pe]`` ("19 Kilnworth Road", "4 Lon
+    Glasfryn", "77 Saltmarsh Reach"), or None. A street with no street word is read only inside an address that ends
     in a postcode: it needs a name with no company word and a number that is not a year."""
     m = _EN_STREET_PART_RE.search(text[ps:pe])
     if not m:
@@ -2760,6 +2869,18 @@ def _en_street_part(text: str, ps: int, pe: int) -> Optional["re.Match[str]"]:
         return None
     if _EN_YEAR_RE.fullmatch(m.group("num")):
         return None  # "In 2019 Tregwynt Holdings, Cardiff CF99 9ZZ": a year, not a house number
+    if words[0] in _EN_MONTHS:
+        return None  # "Signed on 12 March, London ...": a date (D2)
+    last = name.split()[-1].rstrip(".")
+    if name.split()[0] in _EN_PREFIX_WORDS:
+        pass  # "8 Heol Tregwynt": the street word stands first (Welsh, Irish, Spanish)
+    elif not _US_TYPES_FULL_RE.fullmatch(last) or last in _US_STREET_TYPES_WEAK:
+        # no street word, or a weak one: never after a capitalised word ("Grade 2 Listed", "Model 3 Green", D3)
+        if _en_cap_word_before(text, ps + m.start()):
+            return None
+        # no street word at all: the street must start its part, or follow an address cue ("at", "address:")
+        if not _US_TYPES_FULL_RE.fullmatch(last) and m.start() > 0 and not _en_addr_cue(text, ps + m.start()):
+            return None  # "The meeting of the 3 Directors, Leeds ...", "The 12 Days Notice, Bristol ..."
     if _en_street_refused(text, ps + m.start(), " ".join(name.split()[:-1]), name.split()[-1], ps + m.end("name")):
         return None
     return m
@@ -2793,21 +2914,58 @@ def _en_locality_part(p: str) -> bool:
     if not _EN_LOCALITY_RE.fullmatch(p):
         return False
     words = _en_folded_words(re.sub(r"^(?:Co\.|County)[ \u00a0]+", "", p))
-    return words[-1] not in _EN_LINKS and not any(w in _EN_NOT_PLACE_WORDS for w in words)
+    return words[-1] not in _EN_LINKS and not any(w in _EN_NOT_PLACE_WORDS or w in _EN_ROLE_WORDS for w in words)
 
 
-def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = False) -> Optional[int]:
+def _en_nonum_street_part(p: str) -> bool:
+    """A street with no house number: "Mill Lane", "CHURCH ROAD", "Fen Drove", "Ffordd y Llan". Read only inside an
+    address that ends in a postcode (D6 of the review)."""
+    if not _EN_NAME_PART_RE.fullmatch(p):
+        return False
+    words = _en_folded_words(p)
+    if len(words) < 2 or any(w in _EN_NOT_PLACE_WORDS or w in _EN_COURT_LEVEL or w in _EN_ROLE_WORDS for w in words):
+        return False
+    return words[-1] in _EN_NONUM_STREET_WORDS or p.split()[0] in _EN_PREFIX_WORDS
+
+
+def _en_house_name_part(p: str) -> bool:
+    """A house name with no building word: "The Willows", "Highfield", "Harbour View" (Royal Mail PAF building
+    name). 1 to 4 capitalised words; never a person (title or first name), a firm, a court, a role or a salutation.
+    The caller reads it only at the start of a line, after a label, or right after a sub-building part."""
+    if not _EN_NAME_PART_RE.fullmatch(p) or len(p.split()) > 4 or p.upper() == p:
+        return False  # all capitals: an acronym or a defined term ("FMH"), not a house name
+    words = _en_folded_words(p)
+    if words[-1] in _EN_LINKS or words[-1] in _EN_MONTHS:
+        return False
+    if any(w in _EN_NOT_PLACE_WORDS or w in _EN_NOT_HOUSE_WORDS or w in _EN_ROLE_WORDS or w in _EN_COURT_LEVEL
+           for w in words):
+        return False
+    from . import locale as _lc  # here: locale imports this module
+    b = _lc.bundle("en")
+    # any first name of the lexicon, the ambiguous ones included ("Ivy Tarn" is a person, not a house)
+    return not any(_lc.is_first_name(w, b, strong=False) for w in p.split() if w.lower() not in _EN_LINKS)
+
+
+def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = False,
+                   bare_ok: bool = False) -> Optional[int]:
     """Start of the address parts that end at ``pos``, or None.
 
     From a postcode (``head`` False): the parts before it are read from right to left: up to 3 localities, then
     the street or a sub-building part, then up to 3 building and sub-building parts. The span needs a street or a
     sub-building part. ``need_city``: the part right before ``pos`` must be a town ("New York, NY 10013").
+    A street may have no house number ("Rose Cottage, Mill Lane, Ludlow ...") when its last word is a thoroughfare
+    word; a numbered street before it still joins the span. A house name with no building word ("The Willows") is
+    read only at the start of a line, after a label, or right after a sub-building part ("Apartment 4, Harbour
+    View, 2 Strand Road"). ``bare_ok``: a postcode alone on its line also takes the localities above it
+    ("Ely\nCB7 5AB").
     From a street (``head`` True): only the building and sub-building parts before it are read. The walk stops at
     a blank line, at a tab, a column gap, a bar or a colon (the part after them is the last one read), and at any
     part that is not an address part."""
     w0 = max(0, pos - 300)
     seps = list(_EN_PART_SEP_RE.finditer(text, w0, pos))
     found = street = head
+    nonum = False  # the street read so far has no house number: a numbered street may still stand before it
+    pending: Optional[int] = None  # start before a house name that needs a sub-building part before it
     n_tail = n_head = 0
     start = pos
     cur = pos
@@ -2818,16 +2976,18 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
         ps = seps[i - 1].end() if i > 0 else w0
         pe = cur
         cur = seps[i - 1].start() if i > 0 else w0
-        while pe > ps and text[pe - 1] in " \u00a0":
+        while pe > ps and text[pe - 1] in " \t\u00a0":
             pe -= 1
         if pe <= ps:
             if first:
                 first = False
                 continue  # ", NY 10013": the part before the state
             break  # a blank line
+        line_start = i == 0 or "\n" in seps[i - 1].group()
         lead = False
         for hb in _EN_HARD_RE.finditer(text, ps, pe):
             ps, lead = hb.end(), True
+            line_start = hb.group() == ":"  # after a label ("Address: The Willows"), not after a bar or a tab
         while ps < pe and text[ps] in " \u00a0":
             ps += 1
         if ps >= pe:
@@ -2841,12 +3001,19 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
         elif sb := _EN_SUB_PART_END_RE.search(p):  # "Flat 4", "3rd Floor"; "lives at Flat 4"
             n_head += found
             found = True
+            pending = None
             start = ps + sb.start()
             lead = lead or sb.start() > 0
-        elif not street and (sm := _en_street_part(text, ps, pe)):
+        elif pending is not None:
+            break  # the house name has no sub-building part before it
+        elif (not street or nonum) and (sm := _en_street_part(text, ps, pe)):
             found = street = True
+            nonum = False
             start = ps + sm.start()
             lead = lead or sm.start() > 0
+        elif not found and not head and _en_nonum_street_part(p):
+            found = street = nonum = True  # "Mill Lane", "Fen Drove" (D6)
+            start = ps
         elif not found and n_tail < 3 and _en_locality_part(p):
             n_tail += 1
             start = ps
@@ -2854,30 +3021,46 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
             n_head += 1
             start = ps + nm
             lead = lead or nm > 0
+        elif street and not head and _en_house_name_part(p):
+            n_head += 1
+            if not line_start:
+                pending = start  # "Harbour View" mid-line: kept only when "Apartment 4" stands before it
+            start = ps
         else:
             break
         first = need = False
         if lead or n_head >= 3 or i == 0:
             break
-    return start if found and start < pos else None
+    if pending is not None:
+        start = pending
+    if found:
+        return start if start < pos else None
+    if bare_ok and n_tail:
+        nl = text.rfind("\n", w0, pos)
+        if nl >= 0 and not text[nl + 1:pos].strip(" \t\u00a0"):
+            return start  # "Ely\nCB7 5AB": a postcode alone on its line, the town above it
+    return None
 
 
-def _en_anchors(text: str) -> Iterator[tuple[int, int, bool]]:
-    """(start, end, need_city) of each postcode an English address can end with: UK and Canadian postcodes, an
-    Eircode, a US state with its ZIP or ZIP+4 code."""
+def _en_anchors(text: str) -> Iterator[tuple[int, int, bool, bool]]:
+    """(start, end, need_city, bare_ok) of each postcode an English address can end with: UK and Canadian
+    postcodes, an Eircode, a Dublin postal district at the end of a line, a US state with its ZIP or ZIP+4 code."""
     for pc in _en_postcodes(text):
-        yield pc.start(), pc.end(), False
+        yield pc.start(), pc.end(), False, True
     for m in _EIRCODE_RE.finditer(text):
-        yield m.start(), m.end(), False
+        yield m.start(), m.end(), False, True
+    for m in (_EN_DUBLIN_END_RE.finditer(text) if "Dublin" in text else ()):
+        yield m.start(), m.end(), False, False
     for z in _US_ZIP_ONLY_RE.finditer(text):
         m = _US_STATE_BEFORE_RE.search(text, max(0, z.start() - 24), z.start())
         if m and (len(m.group("state")) > 2 or m.group("state") in _US_STATE_ABBR):
-            yield m.start(), z.end(), True
+            yield m.start(), z.end(), True, False
 
 
 def _en_street_tail(text: str, pos: int) -> int:
     """End of a street address after its street: the US tail (unit, "City, ST 12345"), or a town alone after a
-    comma that ends the clause ("12 Kestrel Rise, Bangor (the Property)", "..., Wells.")."""
+    comma that ends the clause ("12 Kestrel Rise, Bangor (the Property)", "..., Wells."). A role is never a town
+    ("12 Mill Lane, Respondent.", see :func:`_en_locality_part`)."""
     end = _us_tail(text, pos)
     if end == pos:
         t = _EN_TOWN_AFTER_RE.match(text, pos)
@@ -2886,14 +3069,26 @@ def _en_street_tail(text: str, pos: int) -> int:
     return end
 
 
+def _en_dx_place_ok(text: str, m: "re.Match[str]") -> bool:
+    """A DX address starts a line, follows a comma, a bar, a colon, a tab, a column gap or a postcode, or is
+    written "DX:" (D8 of the review: "Sony DX 100 Camera" is a product)."""
+    if m.group("colon").startswith(":"):
+        return True
+    before = text[max(0, m.start() - 12):m.start()]
+    if before.endswith(("  ", "\t", " \u00a0")) or not before.strip(" \u00a0"):
+        return True  # a column gap, or the start of the text
+    b = before.rstrip(" \u00a0")
+    return b[-1] in "\n\r,|:;" or bool(_EN_PC_RE.search(b[-9:]) and _EN_PC_RE.search(b[-9:]).end() == len(b[-9:]))
+
+
 def _find_address_en_parts(text: str) -> Iterator[Candidate]:
-    """English addresses read part by part ("Flat 7, 19 Marrowby Road, Hessleton, Leeds LS99 9ZZ", "2nd
+    """English addresses read part by part ("Flat 7, 19 Kilnworth Road, Hessleton, Leeds LS99 9ZZ", "2nd
     Floor, Kestrel House, 40 Tidewell Street, ...", "8 Heol Tregwynt, Radyr, Cardiff CF99 9ZZ", "5 Corrib Quay,
     Dublin 4, X99 FK7R", "Unit 6, Carrowbeg Business Park, Falkirk FK99 9ZZ"), streets whose word stands before the
-    name ("4 Lon y Bryn", "18 Camino del Sol"), and DX addresses ("DX 12345 Exeter 2")."""
+    name ("4 Lon Glasfryn", "18 Camino del Sol"), and DX addresses ("DX 12345 Exeter 2")."""
     pr = PRIORITY["ADDRESS"]
-    for a_start, a_end, need_city in _en_anchors(text):
-        s = _en_parts_back(text, a_start, need_city=need_city)
+    for a_start, a_end, need_city, bare_ok in _en_anchors(text):
+        s = _en_parts_back(text, a_start, need_city=need_city, bare_ok=bare_ok)
         if s is not None:
             yield Candidate(s, a_end, "ADDRESS", True, pr, "address_en_parts")
     for m in (_EN_PREFIX_STREET_RE.finditer(text) if any(w in text for w in _EN_PREFIX_WORDS) else ()):
@@ -2902,15 +3097,19 @@ def _find_address_en_parts(text: str) -> Iterator[Candidate]:
         s = _en_parts_back(text, m.start(), head=True)
         yield Candidate(m.start() if s is None else s, _en_street_tail(text, m.end()), "ADDRESS", True, pr,
                         "address_en_prefix")
-    for m in _US_ADDR_RE.finditer(text):
+    for m in _us_addr_matches(text):
         if not m.group("name").strip() or _en_street_refused(text, m.start(), m.group("name"), m.group("type"),
                                                              m.end("type")):
             continue
         s = _en_parts_back(text, m.start(), head=True)
         e = _en_street_tail(text, m.end())
-        if s is not None or e > _us_tail(text, m.end()):  # "Flat 7, 19 Marrowby Road", "Kestrel House, 40 ..."
+        if s is None and _en_weak_street(text, m.start(), m.group("name"), m.group("type"), m.end(), e):
+            continue  # "2 Holiday Cottages", "4 July Parade" (D2, D4)
+        if s is not None or e > _us_tail(text, m.end()):  # "Flat 7, 19 Kilnworth Road", "Kestrel House, 40 ..."
             yield Candidate(m.start() if s is None else s, e, "ADDRESS", True, pr, "address_en_head")
     for m in (_EN_DX_RE.finditer(text) if "DX" in text else ()):
+        if not _en_dx_place_ok(text, m):
+            continue
         end, n = m.end(), 0
         while n < 3:
             w = _EN_DX_WORD_RE.match(text, end)
@@ -2920,7 +3119,10 @@ def _find_address_en_parts(text: str) -> Iterator[Candidate]:
         if not n:
             continue
         d = re.match(r"[ \u00a0]+\d{1,3}(?![\w])", text[end:end + 5])
-        yield Candidate(m.start(), end + (d.end() if d else 0), "ADDRESS", True, pr, "dx")
+        end += d.end() if d else 0
+        if re.match(r"[ \u00a0]+[a-z]", text[end:end + 3]):
+            continue  # "A DX 99 Pro scanner": a lower-case word goes on, so this is prose (D8)
+        yield Candidate(m.start(), end, "ADDRESS", True, pr, "dx")
 
 
 DETECTORS_EN: tuple[Callable[[str], Iterable[Candidate]], ...] = (
@@ -2928,6 +3130,17 @@ DETECTORS_EN: tuple[Callable[[str], Iterable[Candidate]], ...] = (
 )
 for _f in DETECTORS_EN:
     _f.langs = ("en",)  # type: ignore[attr-defined]
+
+
+def _find_address_en(text: str) -> Iterator[Candidate]:
+    """:func:`_find_address` for an English text, with the English legal guard on the UK street path: a court
+    ("12 High Court"), an OSCOLA neutral citation ("[2020] UKSC 9 The Supreme Court") or a legal unit ("Form 6
+    Court Road") is not a street. French text runs :func:`_find_address` itself, unchanged since 0.4.4."""
+    yield from _find_address(text, en_guard=True)
+
+
+_find_address.langs = ("fr",)  # type: ignore[attr-defined]
+_find_address_en.langs = ("en",)  # type: ignore[attr-defined]
 
 
 def detect_candidates_en(text: str) -> list[Candidate]:
@@ -2943,6 +3156,7 @@ def detect_candidates_en(text: str) -> list[Candidate]:
 DETECTORS: tuple[Callable[[str], Iterable[Candidate]], ...] = (
     _find_email, _find_phone, _find_iban, _find_nir, _find_siret, _find_siren, _find_vat,
     _find_card, _find_case_ref, _find_id_code, _find_url, _find_birthdate, _find_birthplace, _find_address,
+    _find_address_en,  # v0.4.5: the English twin of _find_address (same place in the list; French skips it)
     _find_named_places, _find_table_cells,
     # v0.2 (both languages)
     _find_mentions, _find_handles, _find_labelled_ids, _find_routing,
