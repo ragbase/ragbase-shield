@@ -111,6 +111,7 @@ def test_highway_without_town_stays_readable(text: str) -> None:
     ("4 Ainslie Place · Edinburgh EH99 9ZZ", "4 Ainslie Place · Edinburgh EH99 9ZZ"),
     ("Unit 7 • 31 Mill Wharf • Leeds LS99 9ZZ", "Unit 7 • 31 Mill Wharf • Leeds LS99 9ZZ"),
     ("Rear of 22 Church Street, Thirsk YO99 9ZZ", "Rear of 22 Church Street, Thirsk YO99 9ZZ"),
+    ("Rear of 3 Bridge End, Hexham NE99 9ZZ", "Rear of 3 Bridge End, Hexham NE99 9ZZ"),
     ("Title: Land to the rear of 5 Mill Road, Thirsk YO99 9ZY", "Land to the rear of 5 Mill Road, Thirsk YO99 9ZY"),
     ("6 Moor Bank, Stoke-on-Trent ST99 9ZZ", "6 Moor Bank, Stoke-on-Trent ST99 9ZZ"),
     ("USNS Harvest Moon (T-AKE 14), FPO AP 96670", "USNS Harvest Moon (T-AKE 14), FPO AP 96670"),

@@ -3084,7 +3084,8 @@ def _en_street_part(text: str, ps: int, pe: int, in_address: bool = False) -> Op
         if _en_cap_word_before(text, ps + m.start()):
             return None
         # no street word at all: the street must start its part, or follow an address cue ("at", "address:")
-        if not _US_TYPES_FULL_RE.fullmatch(last) and m.start() > 0 and not _en_addr_cue(text, ps + m.start()):
+        if not _US_TYPES_FULL_RE.fullmatch(last) and m.start() > 0 and not _en_addr_cue(text, ps + m.start()) \
+                and not _EN_REAR_OF_END_RE.search(text, ps, ps + m.start()):  # "Rear of 3 Bridge End" (repair B3)
             return None  # "The meeting of the 3 Directors, Leeds ...", "The 12 Days Notice, Bristol ..."
     if _en_street_refused(text, ps + m.start(), " ".join(name.split()[:-1]), name.split()[-1], ps + m.end("name"),
                           in_address):
