@@ -13,7 +13,7 @@ from ragbase_shield.engine import detectors_en_ids_r2 as r2
 
 R2_DETECTORS = tuple(r2.DETECTORS_EN_IDS_R2) + (eid.find_en_labelled_ids_r2,)
 R2_NAMES = {"en_reg_bracket", "en_bank_bracket", "en_account_ending", "en_plate", "en_acas", "en_recorder",
-            "en_table_record", "en_issuer_no", "en_handle", "en_domain", "en_repeat_id"}
+            "en_table_record", "en_issuer_no", "en_handle", "en_domain", "en_repeat_id", "en_charity_no"}
 
 FRENCH = [
     "Le bien figure au folio 48211 du registre ; l'acte a été publié sous le n° 2016-0558120 au service de la "

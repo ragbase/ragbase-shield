@@ -1,6 +1,6 @@
 """0.4.5 round 2 (group "ids"): identifiers after a cue, by kind (K08, K09, K11, K12, K13, K15 of the round 2
-worklist). Every positive case is left readable by the round 1 engine (45af1d1) and is masked whole here; every
-negative case is ordinary English legal or business text that must come out unchanged. All values, names, firms and
+worklist). Every case of POSITIVE is left readable by the round 1 engine (45af1d1, RAN) and is masked whole here;
+the cases of KEEP_ALIVE were already masked by round 1 and only guard against a loss; every negative case is ordinary English legal or business text that must come out unchanged. All values, names, firms and
 places are invented. Sources of the formats: county recorder practice and UCC Article 9 filing offices, assessor
 parcel numbers, Land and Property Services NI and Tailte Eireann folios, Companies House prefixes, the Charity
 Commissions and OSCR, FMCSA, the FCA register, Acas early conciliation, DAERA and RPA holdings, DVLA INF104, the
@@ -38,15 +38,12 @@ POSITIVE = [
     ("K09", "The condominium unit is Folio No. 30-4109-021-0350 on the county roll.", ["30-4109-021-0350"]),
     ("K09", "The yard is registered on Folio AH40213F of the Register of Freeholders, County Armagh.", ["AH40213F"]),
     ("K09", "THE LANDS COMPRISED IN FOLIOS TY17730 AND TY17731", ["TY17730", "TY17731"]),
-    ("K09", "Lender filed UCC-1 filing no. 20250417339 against the inventory.", ["20250417339"]),
-    ("K09", "See the financing statement file no. 24-0031188721 at the Secretary of State.", ["24-0031188721"]),
     ("K09", "Doc # 2023-0457712 is the trustee's deed upon sale.", ["2023-0457712"]),
     ("K09", "The memorandum of lease was recorded as Document 2021-0100456.", ["2021-0100456"]),
     ("K09", "Deed of Trust dated 6/2/2016, Inst. # 2016-0558120, Clark County.", ["2016-0558120"]),
     ("K09", "The full reconveyance (2018-0442091) was never recorded by the old lender.", ["2018-0442091"]),
     # K08 registers and licences
     ("K08", "Contract with Harlow Fenn Building Services Limited (SC704512) for the roof.", ["SC704512"]),
-    ("K08", "Supplier: Ballyreagh Feeds Ltd (company no. NI604418)", ["NI604418"]),
     ("K08", "The Kittiwake Trust, registered charity no. 1187720, accepts the gift.", ["1187720"]),
     ("K08", "Glenrowan Hospice (Scottish Charity No. SC051882)", ["SC051882"]),
     ("K08", "a gift to the Ballinure Animal Refuge (RCN 20208841)", ["20208841"]),
@@ -55,16 +52,13 @@ POSITIVE = [
     ("K08", "Contractor's License No. 1034477 (CSLB), classification B.", ["1034477"]),
     ("K08", "Loan originator Dana Whitcombe, NMLS ID 2201945.", ["2201945"]),
     ("K08", "Dr Imelda Rooke, GMC number 7104451, examined the claimant.", ["7104451"]),
-    ("K08", "Authorised by the FCA, Firm Reference Number 912044.", ["912044"]),
     ("K08", "Early conciliation certificate: MU204417/25/09", ["MU204417/25/09"]),
     ("K08", "Notary commission no. GG 410382, expires 2029.", ["GG 410382"]),
     ("K08", "Holding CPH 41/223/0098 and SBI 106733201 were transferred.", ["41/223/0098", "106733201"]),
     # K11 accounts
     ("K11", "The rent goes to the joint account ending in 3317 each month.", ["3317"]),
-    ("K11", "Savings a/c ending ****2291 shows the transfer.", ["****2291"]),
     ("K11", "The deposit is held with Hartsfield Building Society (40177263).", ["40177263"]),
     ("K11", "Wire to Cobalt Valley Bank, routing 102938475, for credit to the escrow.", ["102938475"]),
-    ("K11", "Registrar letter: shareholder reference 0044718823, 1,200 shares.", ["0044718823"]),
     # K13 vehicles and driver licences
     ("K13", "the hire van, a white Transit (MV71 RZK), was clamped on Dock Road", ["MV71 RZK"]),
     ("K13", "the Irish-registered car 212-LH-3307 was in the car park", ["212-LH-3307"]),
@@ -78,6 +72,16 @@ POSITIVE = [
     ("K15", "her TikTok handle is kestrel_dances and she posts daily", ["kestrel_dances"]),
     ("K15", "The firm bought the domain name: kestrelbayfinance.example in 2020.", ["kestrelbayfinance.example"]),
     ("K15", "Contact o.fenwick@quillmoor.example. The site quillmoor.example lists the prices.", ["quillmoor.example"]),
+]
+
+# Already masked by round 1 (45af1d1): kept as keep-alive cases, they do not show a round 2 change.
+KEEP_ALIVE = [
+    ("K09", "Lender filed UCC-1 filing no. 20250417339 against the inventory.", ["20250417339"]),
+    ("K09", "See the financing statement file no. 24-0031188721 at the Secretary of State.", ["24-0031188721"]),
+    ("K08", "Supplier: Ballyreagh Feeds Ltd (company no. NI604418)", ["NI604418"]),
+    ("K08", "Authorised by the FCA, Firm Reference Number 912044.", ["912044"]),
+    ("K11", "Savings a/c ending ****2291 shows the transfer.", ["****2291"]),
+    ("K11", "Registrar letter: shareholder reference 0044718823, 1,200 shares.", ["0044718823"]),
 ]
 
 NEGATIVE = [
@@ -114,6 +118,13 @@ def test_masked_whole(kind, text, values):
         assert_gone(v, out, text)
 
 
+@pytest.mark.parametrize("kind,text,values", KEEP_ALIVE)
+def test_keep_alive_masked_whole(kind, text, values):
+    out = masked(text)
+    for v in values:
+        assert_gone(v, out, text)
+
+
 @pytest.mark.parametrize("text", NEGATIVE)
 def test_ordinary_text_unchanged(text):
     assert masked(text) == text
@@ -130,25 +141,27 @@ def test_same_value_masked_again_in_a_schedule():
 
 
 def test_recorder_number_in_a_title_schedule():
-    """K09: a recorder number in a "Recording no." column and in a recording text with no label next to it."""
-    text = ("SCHEDULE B\nNo. | Item | Recording no. | Amount\n"
-            "4. | Deed of trust, trustor Odile Fenwick | 2016-0558120 | $150,000.00\n"
-            "5. | Easement to the water district | 2003-0211904 | -\n")
+    """K09: a recorder number in a "Doc. no." column of an exceptions table, and in a recording text with no label
+    next to it."""
+    text = ("EXCEPTIONS\n| Exception | Doc. no. | Recorded |\n"
+            "| Utility easement to the county | 2007-0311284 | 11 June 2007 |\n"
+            "| Covenants, conditions and restrictions | 1996-0042217 | 2 May 1996 |\n"
+            "The grantor reserved the mineral rights by the deed 2011-0920471, the fee is $2,400.00.")
     out = masked(text)
-    assert_gone("2016-0558120", out, text)
-    assert_gone("2003-0211904", out, text)
-    assert "$150,000.00" in out
+    for v in ("2007-0311284", "1996-0042217", "2011-0920471"):
+        assert_gone(v, out, text)
+    assert "$2,400.00" in out and "11 June 2007" in out
 
 
 def test_dob_with_dot_leaders_and_a_cell_bar():
-    out = masked("Name ......... Odile Fenwick\nDOB .................... March 9, 1988      Age: 38\n"
-                 "1.4 Date of birth: | 22/10/1987\n")
-    assert "March 9, 1988" not in out and "22/10/1987" not in out, out
-    assert "Age: 38" in out
+    out = masked("Applicant ...... Ines Calloway\nBirth date ........ 14 February 1966   Aged 58\n"
+                 "Section 2(c) Date of birth: | 30/01/1958\n")
+    assert "14 February 1966" not in out and "30/01/1958" not in out, out
+    assert "Aged 58" in out
 
 
 def test_driver_licence_after_dot_leaders_and_a_holder_name():
-    out = masked("DL # ................... 41188204 (TX)   Exp. 03/09/2029\n"
-                 "We saw your Oregon driver license (Maribel: B9940117).")
-    assert "41188204" not in out and "B9940117" not in out, out
-    assert "Maribel" in out or "PERSON_" in out
+    out = masked("Driver licence no. ......... 77310452 (OK)   valid to 2031\n"
+                 "She showed her Nevada driver license (Corinne: N5520114).")
+    assert "77310452" not in out and "N5520114" not in out, out
+    assert "Corinne" in out or "PERSON_" in out

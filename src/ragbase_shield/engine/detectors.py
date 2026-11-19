@@ -2648,9 +2648,6 @@ _EN_DOB_SEP = (
     r"(?:[ \t]{0,4}\((?i:[dmy]{1,4}[/.\-][dmy]{1,4}[/.\-][dmy]{2,4})\))?"
     r"(?:[ \t]{1,4}(?:is|was))?(?:[ \t]{1,4}(?:given|recorded|stated)[ \t]{1,4}as)?"
     r"[ \t]{0,4}(?::[ \t]{0,4}\r?\n|[:\-\u2013\u2014|(\[])?[ \t]{0,64}"
-    # round 2 (0.4.5): a form cell after the colon ("Date of birth: | 22/08/1991", PDF and Word tables) and dot
-    # leaders ("DOB ........ 9 March 1988"); both bounded
-    r"(?:(?:(?<=:)|(?<=:[ \t])|(?<=:[ \t]{2}))\|[ \t]{0,8}|(?:\.[ \t]?){2,80}[ \t]{0,8}|\u2026{1,40}[ \t]{0,8})?"
 )
 _EN_DOB_FULL = (
     r"(?:(?:the\s{1,3})?\d{1,2}(?:st|nd|rd|th)?\s{1,3}(?:day\s{1,3})?(?:of\s{1,3})?" + _MONTHS_EN
