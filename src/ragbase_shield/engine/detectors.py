@@ -2656,6 +2656,8 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         langs = getattr(det, "langs", None)
         if lang is not None and langs is not None and lang not in langs:
             continue
+        if lang is None and getattr(det, "canary", True) is False:
+            continue  # 0.4.5: a detector kept out of the canary (English references, detectors_refs_en.py)
         out.extend(det(text))
     if shapes:
         out.extend(_find_shapes(text, shapes))

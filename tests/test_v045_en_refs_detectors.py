@@ -9,7 +9,12 @@ import pytest
 
 from ragbase_shield.engine import Masker, MemoryStore
 from ragbase_shield.engine import detectors as det
-from ragbase_shield.engine import detectors_refs_en as refs
+
+
+def _refs_module():
+    """Imported inside the tests, so that on 0.4.4 each test fails on its own behaviour."""
+    from ragbase_shield.engine import detectors_refs_en as refs
+    return refs
 
 
 def en_refs(text):
@@ -26,7 +31,7 @@ def en_refs(text):
     ("Your ref BW/CON/4471\nDate: 3 May 2027", "BW/CON/4471"),
     ("Please reply quoting QX/LIT/JKB/7731 in all letters.", "QX/LIT/JKB/7731"),
     ("instructed by Lark Fenwick LLP (ref. ZK/WRB/5512).", "ZK/WRB/5512"),
-    ("Ref. QX/PROP/DLM/3306. We act for the lessee.", "QX/PROP/DLM/3306"),
+    ("Ref. 4471/MW/CONV. We act for the lessee.", "4471/MW/CONV"),
     ("the motor insurer wrote (insurer ref. LKA/MV/27/66190) to us", "LKA/MV/27/66190"),
     ("Please bill to our client-matter no. 30417-0002 this month", "30417-0002"),
     ("Client-matter: 30418-0005 (warehouse lease)", "30418-0005"),
@@ -57,15 +62,14 @@ def test_matter_references_are_one_span(text, value):
     ("Docket No. CV-27-0041177", "CV-27-0041177"),
     ("Cause No. DC-27-04417 in the district court", "DC-27-04417"),
     ("Chapter 11 Case No. 27-10419", "27-10419"),
-    ("Claim No. Z26QP431 was issued on 2 May.", "Z26QP431"),
-    ("enforce the judgment under claim number Z26QP431 in the County Court", "Z26QP431"),
+    ("Claim No. 7QZ40193 was issued on 2 May.", "7QZ40193"),
+    ("enforce the judgment under claim number 7QZ40193 in the County Court", "7QZ40193"),
     ("Employment Tribunal case number 6099417/2027", "6099417/2027"),
-    ("Case: ZZ27F00418 listed for a first appointment", "ZZ27F00418"),
+    ("Case: HV-0417-27 listed for a first appointment", "HV-0417-27"),
     ("judgment debt under KB-2027-000417 remains unpaid", "KB-2027-000417"),
     ("the claim (claim no. KB-2027-000417) was stayed", "KB-2027-000417"),
     ("Court ref: HT-2027-000215", "HT-2027-000215"),
     ("the Administrative Court (AC-2027-LON-000123)", "AC-2027-LON-000123"),
-    ("an order made in ZZ27P00417 on contact", "ZZ27P00417"),
     ("Record No. 2027/4417P in the High Court", "2027/4417P"),
     ("see the court file DF27-00417 for the decree", "DF27-00417"),
 ])
@@ -103,6 +107,7 @@ def test_legal_and_ordinary_text_stays_readable(text):
 # ---------------------------------------------------------------------------
 
 def test_detectors_are_english_only():
+    refs = _refs_module()
     for f in refs.DETECTORS_REFS_EN:
         assert getattr(f, "langs", None) == ("en",)
         assert f in det.DETECTORS_EN
@@ -110,7 +115,7 @@ def test_detectors_are_english_only():
 
 @pytest.mark.parametrize("text", [
     "Notre réf. : QX/LIT/JKB/7731. Votre réf. BW/CON/4471. Dossier n° 2027-004-88112.",
-    "Affaire n° RG 27/04417, ZZ27P00417, KB-2027-000417, 3:27-cv-04411 : le tribunal a statué.",
+    "Affaire n° RG 27/04417, KB-2027-000417, 3:27-cv-04411 : le tribunal a statué.",
 ])
 def test_french_detection_has_no_english_reference(text):
     assert not [c for c in det.detect_candidates(text, lang="fr") if c.detector.startswith("en_")]
@@ -118,7 +123,8 @@ def test_french_detection_has_no_english_reference(text):
 
 def test_french_masked_output_is_unchanged(monkeypatch):
     text = ("Maître Ondine Valcourt, Notre réf. : QX/LIT/JKB/7731. Le tribunal judiciaire a fixé l'affaire "
-            "RG n° 27/04417 à l'audience du 3 mai 2027. Matter : ZZ27P00417, KB-2027-000417, client n° 30417-0002.")
+            "RG n° 27/04417 à l'audience du 3 mai 2027. Matter : KB-2027-000417, client n° 30417-0002.")
+    refs = _refs_module()
     with_refs = Masker(MemoryStore(locale="fr"), locale="fr", use_ner=False).mask(text).text
     without = tuple(d for d in det._en_detectors() if d not in refs.DETECTORS_REFS_EN)
     monkeypatch.setattr(det, "_en_detectors", lambda: without)

@@ -19,11 +19,13 @@ set. Examples are invented.
    CM/ECF case number format of the US federal courts (case types cv, cr, mj, mc, md, bk, ap, po, gj, sw...). A
    docket number inside a citation of an unreported decision ("No. 1:19-cv-01234, 2020 WL 123456") is public law
    (The Bluebook, rule 10.8.1) and stays readable.
-3. ``en_hmcts``: two England and Wales court numbers with a shape that ordinary text does not have, no label
-   needed: the High Court and Court of Appeal CE-File claim number ("KB-2027-000417", "BL-2027-000123",
-   "CA-2027-001234", "AC-2027-LON-000123": list letters, year, optional venue, six-digit serial; source: HMCTS
-   CE-File), and the family court case number of FamilyMan ("ZZ27P00417": two-letter court code, two-digit year,
-   case type letter, five-digit serial; source: HMCTS family court case numbering).
+3. ``en_cefile``: the High Court and Court of Appeal CE-File claim number, a shape that ordinary text does not
+   have, no label needed ("KB-2027-000417", "BL-2027-000123", "CA-2027-001234", "AC-2027-LON-000123": list letters,
+   year, optional venue, six-digit serial; source: HMCTS CE-File). Family court (FamilyMan) case numbers have no
+   check digit and look like product codes: they are found only after a label (rule 1).
+
+The three detectors are English only (``langs``) and stay out of the canary (``canary = False``): guard_output on
+a French dossier gives the same result as 0.4.4.
 
 Neutral citations ("[2018] UKSC 4"), law reports ("[1932] AC 562", "347 U.S. 483"), statute sections, rule
 numbers and form names have none of these labels or shapes and stay readable. EU court case numbers ("Case
@@ -53,24 +55,30 @@ _CASE_TYPES = r"(?:cv|cr|mj|mc|md|ml|bk|ap|po|gj|sw|dp|cb|tp|pt|adv)"
 _EN_LABEL_RE = re.compile(
     r"(?i)(?<![\w\-/])(?P<w>"
     r"(?P<strong>(?:our|your|my|their|client|matter|file|court|claim|case|tribunal|counsel'?s?|solicitors?'?)"
-    r"[ \u00a0]+ref(?:erence)?s?\.?|ref(?:erence)?s?\.?|client[ \u00a0\-]matter)"
+    r"[ \u00a0]+ref(?:erence)?s?\.?|ref(?:erence)?s?\.?|client[ \u00a0\-/]matter)"
     r"|case|claim|index|docket|cause|charge|client|file|record|appeal|petition|indictment|complaint|"
-    r"(?:ucc[ \u00a0]+)?filing|civil[ \u00a0]+action|criminal|misc\.?|miscellaneous|adversary|"
-    r"adv\.?[ \u00a0]*pro(?:c\.?|ceeding)?|bankruptcy|bankr\.|chapter[ \u00a0]+\d{1,2}[ \u00a0]+case|"
-    r"tribunal[ \u00a0]+case|matter|quoting|quote"
+    r"(?:ucc[ \u00a0]+)?filing|civil[ \u00a0]+action|criminal|misc\.?|miscellaneous|"
+    r"adv(?:ersary|\.)?[ \u00a0]*pro(?:c\.?|ceeding)?|adversary|bankruptcy|bankr\.|"
+    r"chapter[ \u00a0]+\d{1,2}[ \u00a0]+case|tribunal[ \u00a0]+case|matter|quoting|quote"
     r")(?![A-Za-z])"
-    r"(?P<mk>(?:[ \u00a0]*(?:no\.?|nos\.?|number|num\.?|#)(?![A-Za-z]))?[ \u00a0]*:?)"
+    r"(?P<mk>(?:[ \u00a0]*(?:no\.?|nos\.?|number|num\.?|id|#)(?![A-Za-z]))?[ \u00a0]*:?)"
 )
 _BARE_WORDS = frozenset({"matter", "file", "quoting", "quote"})
+# The stems where the label pattern is tried ("civil" for "Civil Action No.").
 _EN_LABEL_STEMS = ("ref", "matter", "case", "claim", "index", "docket", "cause", "charge", "client", "file",
                    "filing", "record", "appeal", "petition", "indictment", "complaint", "action", "criminal",
-                   "misc", "adversary", "adv", "bankr", "chapter", "tribunal", "quot")
+                   "misc", "adversary", "adv", "bankr", "chapter", "tribunal", "quot", "civil")
 
 # The value: groups of capital letters and digits joined by "/", "-", "." or ":"; a lower-case group only for a
 # CM/ECF case type ("1:27-cv-00417").
 _GROUP = r"(?:[A-Z0-9]+|" + _CASE_TYPES + r"(?=[\-:]?\d))"
 _EN_VALUE_RE = re.compile(r"(?P<v>[A-Z0-9]+(?:[/\-.:]" + _GROUP + r"){0,7})(?![\w])")
-_GAP_RE = re.compile(r"[ \u00a0\t]{0,14}")
+# Spaces, and at most one line break: a label at the end of a letterhead line or of a table cell ("Our ref:" with
+# the value on the next line).
+_GAP_RE = re.compile(r"[ \u00a0\t]{0,14}(?:\r?\n[ \u00a0\t]{0,14})?")
+# Between two values of one list after one label ("Case Nos. 28-11234 and 28-11235").
+_LIST_SEP_RE = re.compile(r"[ \u00a0]{0,3}(?:,|/|&|and|or)[ \u00a0]{0,3}")
+_LIST_MAX = 5
 
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
 _YEAR_RANGE_RE = re.compile(r"(?:19|20)\d{2}[\-/](?:\d{2}|(?:19|20)\d{2})")
@@ -80,6 +88,20 @@ _TIME_RE = re.compile(r"\d{1,2}[:.]\d{2}")
 _EU_CASE_RE = re.compile(r"[CTF]-\d{1,4}/\d{2}")  # "C-311/18", "T-604/18": EU court case numbers (public law)
 _CITATION_AFTER_RE = re.compile(r",?[ \u00a0]+(?:(?:19|20)\d{2}[ \u00a0]+(?:WL|U\.S\.[ \u00a0]Dist\.|Bankr\.)|"
                                 r"slip[ \u00a0]op\.)")
+# A docket number inside a citation of an unreported or pending decision (The Bluebook, rule 10.8.1): a case name
+# before it ("Smith v. Jones, No. ...", "In re ...") and a court parenthetical with a year, an ECF number or a LEXIS
+# cite after it. A caption puts the case name on another line, so the name search stops at a line break.
+_CITE_NAME_BEFORE_RE = re.compile(r"(?:\bv\.?[ \u00a0]|\bIn[ \u00a0]re[ \u00a0])[^\n;]{0,120}$")
+_CITE_PAREN_AFTER_RE = re.compile(r"(?:,[ \u00a0]*ECF[ \u00a0]No\.|,?[ \u00a0]*\([^()\n]{0,60}(?:19|20)\d{2}\)|"
+                                  r",[ \u00a0]*(?:19|20)\d{2}[ \u00a0]+[A-Za-z. ]{0,20}LEXIS)")
+
+
+def _is_citation(text: str, s: int, e: int) -> bool:
+    """The value at ``text[s:e]`` is the docket number of a cited decision (The Bluebook, rule 10.8.1)."""
+    if _CITATION_AFTER_RE.match(text, e):
+        return True
+    return bool(_CITE_PAREN_AFTER_RE.match(text, e)
+                and _CITE_NAME_BEFORE_RE.search(text, max(0, s - 120), s))
 
 
 def _strong_value(value: str) -> bool:
@@ -112,25 +134,55 @@ def find_en_refs(text: str) -> Iterator["Candidate"]:
     for lab in det._scan_at_stems(_EN_LABEL_RE, text, _EN_LABEL_STEMS):
         marked = bool(lab.group("mk").strip())
         bare = lab.group("strong") is None and not marked
+        # "In that case: 2500 units", "Charge: 1500 per hour": a common noun with only a colon is a label only
+        # before a value with a reference shape.
+        colon_only = lab.group("strong") is None and lab.group("mk").strip() == ":"
         if bare and lab.group("w").lower() not in _BARE_WORDS:
             continue  # "the case", "a claim": a common noun with no marker
         g = _GAP_RE.match(text, lab.end())
-        v = _EN_VALUE_RE.match(text, g.end())
-        if v is None:
+        found = _value_at(text, g.end())
+        if found is None:
             continue
-        s, e = v.start("v"), v.end("v")
-        while e > s and text[e - 1] in ".-/:":
-            e -= 1  # the full stop that ends the sentence, a dangling separator
+        s, e = found
         value = text[s:e]
         if _value_refused(text, s, e, value):
             continue
-        if bare and not _strong_value(value):
+        if (bare or colon_only) and not _strong_value(value):
             continue  # "matter 1234", "file 2027": a bare noun needs a value that looks like a reference
         if lab.group("w").lower().startswith("quot") and not re.search(r"[A-Z]", value):
             continue  # "quoting" a plain number: an amount or a price is more likely
-        if _CITATION_AFTER_RE.match(text, e):
+        if _is_citation(text, s, e):
             continue  # the docket number of a cited decision (The Bluebook 10.8.1)
         yield det.Candidate(s, e, "CASE_REF", True, pr, "en_ref_label")
+        # A list after one label ("Case Nos. 28-11234 and 28-11235", "Matter No. 55210-0003 / 55211-0001"): the
+        # next values with the same layout of separators as the first one.
+        layout = re.sub(r"[A-Z0-9]", "", value)
+        pos = e
+        for _ in range(_LIST_MAX):
+            sep = _LIST_SEP_RE.match(text, pos)
+            if sep is None or sep.end() == pos:
+                break
+            nxt = _value_at(text, sep.end())
+            if nxt is None:
+                break
+            s2, e2 = nxt
+            v2 = text[s2:e2]
+            if re.sub(r"[A-Z0-9]", "", v2) != layout or _value_refused(text, s2, e2, v2) \
+                    or _is_citation(text, s2, e2):
+                break
+            yield det.Candidate(s2, e2, "CASE_REF", True, pr, "en_ref_label")
+            pos = e2
+
+
+def _value_at(text: str, pos: int) -> "tuple[int, int] | None":
+    """The value that starts at ``pos``, without the full stop that ends the sentence or a dangling separator."""
+    v = _EN_VALUE_RE.match(text, pos)
+    if v is None:
+        return None
+    s, e = v.start("v"), v.end("v")
+    while e > s and text[e - 1] in ".-/:":
+        e -= 1
+    return (s, e) if e > s else None
 
 
 # ---------------------------------------------------------------------------
@@ -147,8 +199,8 @@ def find_en_dockets(text: str) -> Iterator["Candidate"]:
         return
     pr = det.PRIORITY["CASE_REF"]
     for m in _DOCKET_RE.finditer(text):
-        if _CITATION_AFTER_RE.match(text, m.end()):
-            continue
+        if _is_citation(text, m.start("v"), m.end("v")):
+            continue  # the docket number of a cited decision (The Bluebook 10.8.1)
         yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_docket")
 
 
@@ -158,9 +210,8 @@ def find_en_dockets(text: str) -> Iterator["Candidate"]:
 
 # CE-File: list letters (2 or 3 capitals), year, optional venue (3 capitals), six-digit serial.
 _CEFILE_RE = re.compile(r"(?<![\w\-/])(?P<v>[A-Z]{2,3}-(?:19|20)\d{2}-(?:[A-Z]{3}-)?\d{6})(?![\w\-/])")
-# FamilyMan: court code (2 capitals), year (2 digits), case type letter, serial (5 digits).
-_FAMILY_RE = re.compile(r"(?<![\w\-/])(?P<v>[A-Z]{2}\d{2}[ACDFLPZ]\d{5})(?![\w\-/])")
-_FAMILY_CORE_RE = re.compile(r"(?<=[A-Z])\d{2}[ACDFLPZ]\d{5}(?![\w\-/])")
+# The family court (FamilyMan) case number has no check digit and the shape of a product code, so it is found only
+# after a label ("Case No: ...", rule 1), never on its own.
 
 
 def find_en_court_numbers(text: str) -> Iterator["Candidate"]:
@@ -168,14 +219,13 @@ def find_en_court_numbers(text: str) -> Iterator["Candidate"]:
     if "-19" in text or "-20" in text:  # a CE-File number holds "-" and a year
         for m in _CEFILE_RE.finditer(text):
             yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_cefile")
-    for c in _FAMILY_CORE_RE.finditer(text):  # the digit part first, then the court code before it
-        m = _FAMILY_RE.match(text, c.start() - 2) if c.start() >= 2 else None
-        if m:
-            yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_family")
 
 
 for _f in (find_en_refs, find_en_dockets, find_en_court_numbers):
     _f.langs = ("en",)  # type: ignore[attr-defined]
+    # Not in the canary (``detect_candidates(text, lang=None)``, used by guard_output on any language): the canary
+    # finds values by kind, so a new kind on a span of a French dossier value would hide that value.
+    _f.canary = False  # type: ignore[attr-defined]
 
 DETECTORS_REFS_EN: tuple[Callable[[str], Iterable["Candidate"]], ...] = (
     find_en_refs, find_en_dockets, find_en_court_numbers,
