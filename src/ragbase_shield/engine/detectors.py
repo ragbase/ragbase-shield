@@ -2559,6 +2559,8 @@ _US_ZIP_RE = re.compile(r"(?P<zip>\d{5}(?:-\d{4})?)(?![\w\-])")
 _US_TAIL_SEP_RE = re.compile(r",?[ \t ]*(?:\r?\n[ \t ]*)?")
 _US_LINE_SEP_RE = re.compile(r",?[ \t ]*(?:\r?\n[ \t ]*)?")
 _PO_BOX_RE = re.compile(r"(?i)(?<![\w])(?:P\.?[  ]?O\.?|Post[  ]Office)[  ]?Box[  ]+(?P<n>\d{1,7})(?![\w])")
+# the same box at the end of an address part (merge of round 2, see _en_parts_back)
+_PO_BOX_END_RE = re.compile(r"(?i)(?<![\w])(?:P\.?[  ]?O\.?|Post[  ]Office)[  ]?Box[  ]+(?:\d{1,7})$")
 _CITY_STATE_ZIP_RE = re.compile(
     r"(?<![\w,])(?P<city>[A-Z][\w'’\-]*(?:[  ][A-Z][\w'’\-]*){0,3}),[  ]*(?P<st>[A-Z]{2})[  ]+"
     r"(?P<zip>\d{5}(?:-\d{4})?)(?![\w\-])"
@@ -2880,6 +2882,10 @@ _EN_WELSH_HOUSE_START = frozenset({"y", "yr", "tŷ", "ty", "plas", "bwthyn", "ha
 _EN_NOT_PLACE_WORDS = frozenset({
     "ltd", "limited", "llp", "lp", "plc", "inc", "llc", "corp", "corporation", "company", "co", "solicitors",
     "lawyers", "attorneys", "partners", "associates", "bank", "dac", "gmbh", "sa", "tel", "fax", "email", "ref",
+    # merge of round 2 (orgs and addr): the head words of a mutual society and the legal forms of one jurisdiction
+    # that the orgs group masks with the name (Building Society, Friendly Society, Credit Union, CLG, ICAV, CIC,
+    # CIO, Teoranta, PLLC, LLLP): "Westholme Building Society, 3 Quarry Court, ..." is the lender, then its office
+    "society", "union", "clg", "icav", "cic", "cio", "teoranta", "pllc", "lllp",
 })
 # Party and role words of English legal text: never a town and never a house name (D5 of the review; the same
 # roles as the role cues of merge.py)
@@ -3268,6 +3274,12 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
                     lead = hard or sm.start() > 0
         elif pending is not None:
             break  # the house name has no sub-building part before it
+        elif not street and not head and (bx := _PO_BOX_END_RE.search(p)):
+            # merge of round 2: "PO Box 4471, Leeds LS1 1AA": a box takes the place of the street (Royal Mail PAF
+            # PO Box line), so the box, the town and the postcode are one address, masked whole
+            found = street = True
+            start = ps + bx.start()
+            lead = lead or bx.start() > 0
         elif (not street or nonum) and (sm := _en_street_part(text, ps, pe, in_address=True)):
             found = street = True
             nonum = False

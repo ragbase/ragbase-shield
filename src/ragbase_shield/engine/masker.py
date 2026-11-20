@@ -1711,6 +1711,7 @@ class Masker:
             return self._mask(text, keep_known_codes, chat)
         finally:
             drop_text_caches()
+            self._eml_cache = None  # merge of round 2 (N2): the legal spans of the precis filter keep no client text
 
     def _mask(self, text: str, keep_known_codes: bool, chat: Optional[bool]) -> MaskResult:
         self._chat_hint = chat if chat is None else bool(chat)

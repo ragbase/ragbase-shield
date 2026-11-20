@@ -381,6 +381,10 @@ def find_en_birthdate_leaders(text: str) -> Iterator[Candidate]:
 _REPEAT_DETS = frozenset({"en_label_id", "en_reg_bracket", "en_bank_bracket", "en_recorder", "en_table_record",
                           "en_issuer_no", "en_acas", "en_plate", "en_charity_no"})
 _REPEAT_KINDS = frozenset({"ID_CODE", "ACCOUNT_NUMBER", "VAT"})
+# merge of round 2 (refs and ids): a file or claim reference of the refs group found once after its cue is the same
+# reference where it is written again ("MRN 63019284 ... Patient ID 63019284"): one value, one code, never half
+# masked. A value that a detector of this group also found keeps the kind of this group (one label, one detector).
+_REPEAT_REF_DETS = frozenset({"en_ref_label", "en_docket", "en_cefile"})
 _TOKEN_AFTER_RE = re.compile(r"[A-Za-z0-9]|[\-/.][A-Za-z0-9]")
 
 
@@ -389,26 +393,37 @@ def repeat_ids(text: str, cands: list) -> list:
     with 5 or more digits and 6 or more characters, whole tokens, never an amount (so no year, no short count)."""
     seen: dict[str, tuple[str, int]] = {}
     taken = []
+    refs: dict[str, tuple[str, int]] = {}
+    ref_taken = []
     for c in cands:
         if c.detector in _REPEAT_DETS and c.kind in _REPEAT_KINDS and c.valid:
             v = text[c.start:c.end]
             if len(v) >= 6 and sum(ch.isdigit() for ch in v) >= 5 and len(seen) < 200:
                 seen.setdefault(v, (c.kind, c.priority))
                 taken.append((c.start, c.end))
-    if not seen:
+        elif c.detector in _REPEAT_REF_DETS and c.kind == "CASE_REF" and c.valid:
+            v = text[c.start:c.end]
+            if len(v) >= 6 and sum(ch.isdigit() for ch in v) >= 5 and len(refs) < 200:
+                refs.setdefault(v, (c.kind, c.priority))
+                ref_taken.append((c.start, c.end))
+    for v in list(refs):
+        if v in seen:
+            del refs[v]  # the identifier rule of this group already names the value
+    if not seen and not refs:
         return cands
     out = list(cands)
-    for v, (kind, pri) in seen.items():
-        i = text.find(v)
-        while i >= 0:
-            j = i + len(v)
-            before = text[i - 1:i]
-            if (not before or not (before.isalnum() or (before in "-/." and text[i - 2:i - 1].isalnum()))) \
-                    and not _TOKEN_AFTER_RE.match(text, j) \
-                    and not any(s <= i and j <= e for s, e in taken) \
-                    and not det._is_amount(text, i, j):
-                out.append(Candidate(i, j, kind, True, pri - 1, "en_repeat_id"))
-            i = text.find(v, j)
+    for group, spans in ((seen, taken), (refs, ref_taken)):
+        for v, (kind, pri) in group.items():
+            i = text.find(v)
+            while i >= 0:
+                j = i + len(v)
+                before = text[i - 1:i]
+                if (not before or not (before.isalnum() or (before in "-/." and text[i - 2:i - 1].isalnum()))) \
+                        and not _TOKEN_AFTER_RE.match(text, j) \
+                        and not any(s <= i and j <= e for s, e in spans) \
+                        and not det._is_amount(text, i, j):
+                    out.append(Candidate(i, j, kind, True, pri - 1, "en_repeat_id"))
+                i = text.find(v, j)
     return out
 
 
