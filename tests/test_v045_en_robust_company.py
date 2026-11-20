@@ -10,7 +10,9 @@ Rules and sources (no value of any test set):
 - Weak forms (CIO, SE, UC, PBC) need two name words before them: they are also ordinary capital words.
 - "Building Society" (Building Societies Act 1986) is a spelled-out form. "Chambers" is NOT a company suffix (it
   is a common surname and the name of rooms of a court or a house).
-- The legal form itself stays readable (product policy since v0.3).
+- The legal form itself stays readable (product policy since v0.3) for the common forms (Ltd, plc, LLC, Inc...).
+  v0.4.5 round 2 (orgs): a form of one jurisdiction or profession (DAC, UC, CLG, ULC, CIO, SE, N.A., Teoranta,
+  Building Society) is masked with the name; tests/test_v045_en_r2_orgs_forms.py checks that.
 
 Every company and person below is invented.
 """
@@ -28,17 +30,17 @@ def mask(text: str, lang: str = "en") -> str:
 
 @pytest.mark.parametrize("text, hidden, kept", [
     ("The supplier, Hollins & Varrow Glassworks plc, delivered the goods late.", ["Glassworks", "Varrow"], "plc"),
-    ("The buyer was Tullamore Hillside Seed DAC, an Irish company, which paid in full.", ["Hillside", "Seed"], "DAC"),
-    ("The claim against Rathmore Kestrel UC was settled out of court.", ["Rathmore", "Kestrel"], "UC"),
-    ("The members of Glenvane Sports CLG met in the spring to approve the accounts.", ["Glenvane"], "CLG"),
-    ("A notice was sent to Quarrington Estates ULC about the arrears of rent.", ["Quarrington"], "ULC"),
-    ("The charity Selbourne Housing CIO filed its accounts late this year.", ["Selbourne", "Housing"], "CIO"),
-    ("Marlow Aeronautics SE and the claimant signed the settlement agreement.", ["Marlow", "Aeronautics"], "SE"),
+    ("The buyer was Tullamore Hillside Seed DAC, an Irish company, which paid in full.", ["Hillside", "Seed"], ""),
+    ("The claim against Rathmore Kestrel UC was settled out of court.", ["Rathmore", "Kestrel"], ""),
+    ("The members of Glenvane Sports CLG met in the spring to approve the accounts.", ["Glenvane"], ""),
+    ("A notice was sent to Quarrington Estates ULC about the arrears of rent.", ["Quarrington"], ""),
+    ("The charity Selbourne Housing CIO filed its accounts late this year.", ["Selbourne", "Housing"], ""),
+    ("Marlow Aeronautics SE and the claimant signed the settlement agreement.", ["Marlow", "Aeronautics"], ""),
     ("The lease was signed with Ortell Haulage L.L.C. last week by both parties.", ["Ortell", "Haulage"], "L.L.C."),
-    ("The escrow is held by Pellgrave Fenmoor, N.A. for the buyer and seller.", ["Pellgrave", "Fenmoor"], "N.A."),
+    ("The escrow is held by Pellgrave Fenmoor, N.A. for the buyer and seller.", ["Pellgrave", "Fenmoor"], ""),
     ("The creditor list names Corrib Lane Kilnworks Teoranta as the main supplier.", ["Corrib", "Kilnworks"],
-     "Teoranta"),
-    ("The mortgage lender, Kelderby Building Society, wrote to the borrower.", ["Kelderby"], "Building Society"),
+     ""),
+    ("The mortgage lender, Kelderby Building Society, wrote to the borrower.", ["Kelderby"], ""),
 ])
 def test_company_name_edges(text, hidden, kept):
     out = mask(text)

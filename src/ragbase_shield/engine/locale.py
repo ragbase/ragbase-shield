@@ -35,6 +35,7 @@ from functools import lru_cache
 from importlib import resources
 from typing import Collection, Iterator, Optional
 
+from . import en_orgs
 from . import lexicon as lx
 from .detectors import IntervalSet
 from .normalize import Folded, PhraseMatcher, fold_word, phrase_tokens
@@ -1727,6 +1728,7 @@ class _Rules:
             if any(t.cap for t in run):
                 self.rule_legal_forms(run)
                 self.rule_suffixes(run)
+                en_orgs.rule_sector_heads(self, run)  # v0.4.5 r2: "... Surveyors", "... Credit Union"
                 self.rule_partnerships(run)
                 self.rule_triggers(run)
                 self.rule_org_of(run)
@@ -1774,7 +1776,20 @@ def detect_names_en(text: str, b: Optional[Bundle] = None) -> list:
     b = b or bundle("en")
     raw = _Rules(text, b).run_all()
     raw = [x for sp in raw for x in (_quote_trim(text, sp, b) if sp[2] == "PERSON" else [sp])]
-    return [RuleSpan(s, e, kind, prio, rule) for s, e, kind, prio, rule in _dedupe(raw)]
+    spans = [RuleSpan(s, e, kind, prio, rule) for s, e, kind, prio, rule in _dedupe(raw)]
+    # v0.4.5 r2: a defined term or a contract word ("at Closing", "Holder's account") is not a name
+    title_re = title_before_re("en")
+    return en_orgs.drop_contract_terms(text, spans, lambda t, s: title_re.search(t, max(0, s - 24), s) is not None,
+                                       lambda low: plain_vocab_word(low, b), b)
+
+
+def plain_vocab_word(low: str, b: Optional[Bundle] = None) -> bool:
+    """v0.4.5 r2: a folded word of the English vocabulary that is not also a surname-like word or a first name, or a
+    company or legal word ("Department", "Commission", "Registry" words of a public body)."""
+    b = b or bundle("en")
+    if low in b.org_generic or low in b.org_suffixes or low in b.legal_terms:
+        return True
+    return low in b.vocab and low not in b.common_words and low not in b.all_first_names
 
 
 _QUOTE_CLOSE = {'"': '"', "“": "”", "'": "'’", "‘": "’'", "(": ")", "[": "]"}
