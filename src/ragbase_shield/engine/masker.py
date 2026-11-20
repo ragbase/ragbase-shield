@@ -31,6 +31,7 @@ from typing import Callable, Iterable, Optional
 
 from . import detectors as det
 from . import directory as dr
+from . import en_model_legal as eml
 from . import en_orgs
 from . import en_people as enp
 from . import en_people_r2 as enr2
@@ -1641,7 +1642,19 @@ class Masker:
             self._watch = []
         out = [_Cand(m.start, m.end, m.kind, "ner", 1, signals=tuple(getattr(m, "signals", ()) or ()))
                for m in merged]
-        return self._t9_gate(text, out) if lang == "en" else out
+        if lang != "en":
+            return out
+        # 0.4.5 (English): role labels, court words and rule citations the model read as names stay clear
+        out = eml.filter_model_cands(text, out, self._en_legal_spans(text))
+        return self._t9_gate(text, out)
+
+    def _en_legal_spans(self, text: str) -> list[tuple[int, int]]:
+        """``en_model_legal.legal_spans`` of ``text``, computed once per text (English only)."""
+        cached = getattr(self, "_eml_cache", None)
+        if cached is None or cached[0] is not text:
+            cached = (text, eml.legal_spans(text))
+            self._eml_cache = cached
+        return cached[1]
 
     # ------------------------------------------------------------------
     # Words broken by a hyphen at a line end ("KERVA-\nDEC")
@@ -1874,6 +1887,9 @@ class Masker:
                 d.dropped = True  # v0.4.5 r2: a defined term, a contract word or a US state is not a name
             elif lang == "en" and self._t5_drop(text, d):
                 d.dropped = True  # v0.4 (T5): a name the dossier refutes, a common word, an undeclared acronym
+            elif lang == "en" and eml.model_entity_in_legal_text(text, d.start, d.end, d.kind, eml.model_source(d),
+                                                                 protected, self._en_legal_spans(text)):
+                d.dropped = True  # 0.4.5: a name only the model found, inside a court name or a rule citation
         cands.extend(d for d in dict_cands if not d.dropped)
         if lang == "en":
             cands.extend(self._known_org_aliases(text, dict_cands, protected, code_like))  # v0.4 (T3)
