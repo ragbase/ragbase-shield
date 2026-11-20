@@ -3322,6 +3322,7 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         out.extend(_find_shapes(text, shapes))
     if lang == "en":
         out = _prefer_ref_labels(text, out)  # 0.4.5 merge: a client or matter label names a reference
+        out = _repeat_ids(text, out)  # 0.4.5 round 2 (ids): an identifier found once, again where written the same
     return out
 
 
@@ -3462,7 +3463,10 @@ def structured_norm(kind: str, value: str) -> str:
 from .detectors_ids import DETECTORS_IDS as _DETECTORS_IDS  # noqa: E402  (imports this module: keep it last)
 # 0.4.5 (owner: ids): English identifiers named by a label (company, title, vehicle, passport, licence, bar numbers...)
 from .detectors_en_ids import DETECTORS_EN_IDS as _DETECTORS_EN_IDS  # noqa: E402  (English texts only)
-DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_IDS
+# 0.4.5 round 2 (owner: ids): records, registers, plates, handles; the same id again (English texts only).
+from .detectors_en_ids_r2 import DETECTORS_EN_IDS_R2 as _DETECTORS_EN_IDS_R2  # noqa: E402  (imports this module)
+from .detectors_en_ids_r2 import repeat_ids as _repeat_ids  # noqa: E402
+DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_EN_IDS_R2 + _DETECTORS_IDS
 # 0.4.5 (group refs): English matter references and court case numbers (English texts only, ``langs``).
 from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
 from .detectors_refs_en import prefer_ref_labels as _prefer_ref_labels  # noqa: E402  (English texts only)
