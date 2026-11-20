@@ -53,7 +53,9 @@ def test_initials_at_the_start_of_a_time_line():
 
 
 def test_unknown_initials_stay_readable():
-    note = "Fee earner: ZW    Attending: client\nZW explained the order.\n"
+    # v0.4.5 round 2 (K01): initials in a staff slot ("Fee earner: ZW") are a person even when unknown, so this
+    # test now puts the unknown group outside any staff place
+    note = "Box ZW    Attending: client\nZW explained the order.\n"
     out, persons = _run([INTRO, note])
     assert "ZW" in out and "ZW" not in persons
 

@@ -33,6 +33,7 @@ from . import detectors as det
 from . import directory as dr
 from . import en_orgs
 from . import en_people as enp
+from . import en_people_r2 as enr2
 from . import locale as lc
 from . import merge as mg
 from . import names as nm
@@ -1739,8 +1740,15 @@ class Masker:
         folded = fold(text)
         ftoks = tokens(folded.text)
         split = split_windows(folded, ftoks)
+        legal_names = det.IntervalSet()  # v0.4.5 r2 (English): term days and legal eponyms ("Calderbank offer")
+        weak_legal = det.IntervalSet()  # v0.4.5 r2: eponyms that are also ordinary names ("Tomlin order")
         if lang == "en":
             protected = lc.protected_intervals_en(text, folded, ftoks, release=self._vendor_release())
+            for s, e, weak in enr2.legal_name_spans(text):  # v0.4.5 r2: term days and legal eponyms stay readable
+                if protected.overlaps(s, e):  # the set holds intervals that never overlap
+                    continue
+                protected.add(s, e)
+                (weak_legal if weak else legal_names).add(s, e)
         else:
             protected = nm.protected_intervals(text, folded, ftoks)
         code_like = det.IntervalSet()
@@ -1777,6 +1785,7 @@ class Masker:
         cover = nm.legal_form_policy() == "cover"
         if lang == "en":
             rule_cands = self._t5_rules(text, rule_cands, cover)  # v0.4 (T5): readings the dossier refutes
+            rule_cands = self._en_r2_rule_names(text, rule_cands, protected, code_like)  # v0.4.5 r2
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
@@ -1834,7 +1843,8 @@ class Masker:
             known_dict = [d for d in known_dict if not self._lc_mention_is_text(text, d, read)]
         dict_cands = self._disambiguate(text, known_dict, pendings)
         if lang == "en":
-            dict_cands.extend(self._en_person_forms(text, ents, pendings))  # v0.4.5: initials, lower-case names
+            dict_cands.extend(self._en_person_forms(
+                text, ents, pendings, dict_cands + [c for c in cands if c.source == "rule"]))  # v0.4.5
         dict_cands.extend(compounds)
         sources = [(tok, e, None) for tok, e in lex.handle_tokens]
         for p in pendings.values():
@@ -1845,13 +1855,17 @@ class Masker:
             if code_like.overlaps(d.start, d.end):
                 d.dropped = True
             elif protected.overlaps(d.start, d.end) and (d.entity is None or normalize(text[d.start:d.end]) != normalize(d.full_text)) \
-                    and not (d.entity is not None and d.kind == "BIRTHDATE"):  # "1er mars 1979": a month is clear text
+                    and not (d.entity is not None and d.kind == "BIRTHDATE") \
+                    and not weak_legal.overlaps(d.start, d.end):  # "1er mars 1979": a month is clear text
+                # v0.4.5 r2: a weak eponym ("the Mitchell relief") never hides a known person of that name
                 d.dropped = True
             elif lang == "en" and d.kind in ("EMAIL", "URL") and _written_as_words(text[d.start:d.end], d.kind):
                 # v0.4 (T4): the words of a known address or host written as prose ("Hexlo AI" for hexlo.ai,
                 # "Intake Desk, Hexlo Co" for intake.desk@hexlo.co) are not that address: the company rules
                 # read the company name there
                 d.dropped = True
+            elif legal_names.overlaps(d.start, d.end):
+                d.dropped = True  # v0.4.5 r2: "a Calderbank offer" stays readable (strong eponyms and term days only)
             elif lang == "en" and d.kind == "PERSON" and _EN_QUOTE_INITIAL_RE.search(text, d.start, d.end):
                 d.dropped = True  # v0.4.5: "'Dan T' Pell": a nickname in quotes, not "T. Pell"
             elif lang == "en" and self._en_name_misread(text, d):
@@ -1952,7 +1966,102 @@ class Masker:
         return [_Cand(s, e, "PERSON", "rule", 4, rule="given_surname")
                 for s, e in enp.names_before_surname(text, persons, blocked=blocked, covered=covered)]
 
-    def _en_person_forms(self, text: str, ents: list[Entity], pendings: dict) -> list[_Cand]:
+    @staticmethod
+    def _en_r2_rule_names(text: str, rule_cands: list[_Cand], protected, code_like) -> list[_Cand]:
+        """v0.4.5 round 2 (English): ``rule_cands`` plus the rule candidates of ``en_people_r2``: Gaelic surnames
+        with their particles, dotted initials before a surname, a name after a person form label or a police rank.
+        Never over protected text or a code. A company found from the surname of such a person over "of"
+        ("<Given> N. <Surname> of <Firm> LLP") starts after "of": the person and the firm are two names."""
+        out: list[_Cand] = list(rule_cands)
+        orgs = sorted((c for c in rule_cands if c.kind == "ORG" and c.source == "rule"), key=lambda c: c.start)
+        org_starts = [c.start for c in orgs]
+        persons_at: dict[int, list[_Cand]] = {}
+        for c in rule_cands:
+            if c.kind == "PERSON":
+                persons_at.setdefault(c.start, []).append(c)
+        for rule, spans in (("gaelic", enr2.gaelic_names(text)), ("dotted_initials", enr2.dotted_initial_names(text)),
+                            ("label_person", enr2.label_names(text))):
+            for s, e in enr2.merge_spans(spans):
+                if protected.overlaps(s, e) or code_like.overlaps(s, e):
+                    continue
+                # companies that start inside the name and run past its end ("<Name> of <Firm> LLP")
+                for c in orgs[bisect.bisect_right(org_starts, s):bisect.bisect_left(org_starts, e)]:
+                    if c.end > e:
+                        m = re.match(r"[ \t]+of[ \t]+(?=[A-Z])", text[e:c.end])
+                        if m:
+                            c.start = e + m.end()
+                out.append(_Cand(s, e, "PERSON", "rule", 5, rule=rule))
+        for r0, s, e in enr2.rank_names(text):  # "Trooper <name>": the rank is no part of the name
+            if protected.overlaps(s, e) or code_like.overlaps(s, e):
+                continue
+            for c in persons_at.get(r0, ()):
+                if c.end >= e:
+                    c.start = s
+            out.append(_Cand(s, e, "PERSON", "rule", 5, rule="rank_person"))
+        return out
+
+    def _en_r2_person_forms(self, text: str, persons: list, cand, mentions=()) -> list[_Cand]:
+        """v0.4.5 round 2 (English): staff initials in the slots of file notes and ledgers, the given name of a known
+        person used alone, first names in a chat, the other surname of an "X / Y" subject line (``en_people_r2``)."""
+        b = lc.bundle("en")
+        owners: dict[str, list] = {}
+        givens: dict[str, list] = {}
+        surnames: dict[str, list] = {}
+        for p in persons:
+            if p.surname and p.firsts:
+                for g in nm._initials_groups(p.value):
+                    if 2 <= len(g) <= 4:
+                        owners.setdefault("".join(g).upper(), []).append(p)
+                words = p.value.split()
+                w0 = words[0] if words else ""
+                if len(w0) >= 3 and w0[:1].isupper() and not w0.isupper() and fold_word(w0) not in b.all_first_names \
+                        and fold_word(w0) == p.firsts[0] and enr2._given_like(w0, b) \
+                        and not enr2._english_word(fold_word(w0), b):
+                    givens.setdefault(w0, []).append(p)
+            if p.surname:
+                surnames.setdefault(fold_word(" ".join(p.surname)), []).append(p)
+        # the given name of a mention of a known person in this text ("Zbyszek Tarrant" linked to "Zbigniew Tarrant")
+        seen_surfaces: set = set()
+        for surface, p in mentions:
+            if (surface, id(p)) in seen_surfaces:
+                continue
+            seen_surfaces.add((surface, id(p)))
+            words = surface.split()
+            w0 = words[0] if len(words) >= 2 else ""
+            if len(w0) >= 3 and w0[:1].isupper() and not w0.isupper() and fold_word(w0) not in b.all_first_names \
+                    and enr2._given_like(w0, b) and not enr2._english_word(fold_word(w0), b):
+                givens.setdefault(w0, []).append(p)
+        out: list[Optional[_Cand]] = []
+        def shared(g: str) -> bool:  # the initials of two different known people: never spread over the text
+            lst = owners.get(g.upper())
+            return bool(lst) and enp._pick(lst) is None
+
+        def known(g: str) -> bool:  # the initials of a person of the file
+            return bool(owners.get(g.upper()))
+
+        for s, e, g, _slot in enr2.staff_initials(text, lambda g: enp._abbrev(g, b), shared, known):
+            lst = owners.get(g.upper())
+            who = enp._pick(lst) if lst else None
+            out.append(cand(s, e, who, "inits_en"))
+        zones = enp._casual_zones(text) if givens and self._chat_hint is not False else []
+        for s, e, p in enr2.given_alone_mentions(text, {g: lst for g, lst in givens.items()}, zones):
+            who = enp._pick(p)
+            if who is not None:
+                out.append(cand(s, e, who, "first_en"))
+        for s, e, p in enr2.addressed_first_names(text, persons):
+            out.append(cand(s, e, p, "casual_en"))
+        if self._chat_hint is not False:
+            for s, e in enr2.casual_extra_names(text, enp._casual_zones, enr2.chat_first_names(),
+                                                lambda w: enr2._english_word(w, b)):
+                out.append(cand(s, e, None, "casual_en"))
+        if surnames:
+            def is_person(s: int, e: int) -> bool:
+                return fold_word(text[s:e]) in surnames
+            for s, e in enr2.slash_pair_names(text, is_person):
+                out.append(cand(s, e, None, "slash_en"))
+        return [c for c in out if c is not None]
+
+    def _en_person_forms(self, text: str, ents: list[Entity], pendings: dict, dict_cands=()) -> list[_Cand]:
         """Dictionary candidates for the initials of a known person in an initials context and for a known first
         name in lower case in an informal message (``en_people``). Model-only finds are left out."""
         items = [(e.value, e, True) for e in ents if e.kind == "PERSON" and e.source != "ner"]
@@ -1962,8 +2071,6 @@ class Masker:
         items += [(p.value, p, False) for p in pendings.values()
                   if p.kind == "PERSON" and p.mint and len(p.value.split()) == 1]
         persons = enp.people(items)
-        if not persons:
-            return []
 
         def cand(s: int, e: int, p: Optional[enp.Person], need: str) -> Optional[_Cand]:
             if p is None:  # the form of two known people: its own code, never one of theirs
@@ -1978,11 +2085,37 @@ class Masker:
         def common_ok(t: str, s: int, e: int, tok: str) -> bool:
             return self._chat_form_ok(t, e, tok, True, t[max(0, s - 40):s])
 
-        out = [cand(s, e, p, "inits_en")
-               for s, e, p in enp.initials_mentions(text, persons, base_context=_initials_context)]
-        if self._chat_hint is not False:  # the caller's "not a chat" (``mask(chat=False)``) keeps lower case as text
+        out: list[Optional[_Cand]] = []
+        if persons:
+            out += [cand(s, e, p, "inits_en")
+                    for s, e, p in enp.initials_mentions(text, persons, base_context=_initials_context)]
+        if persons and self._chat_hint is not False:  # the caller's "not a chat" (``mask(chat=False)``) keeps lower case as text
             out += [cand(s, e, p, "casual_en") for s, e, p in
                     enp.lowercase_mentions(text, persons, common_ok=common_ok, is_common=self._common_word)]
+        # v0.4.5 r2: the forms of ``en_people_r2`` (staff initials and chat names need no known person)
+        taken = {(c.start, c.end) for c in out if c is not None}
+        mentions = []  # (surface, person) of the known people met in this text
+        by_key: dict[str, list] = {}
+        for p in persons:
+            if p.surname:
+                by_key.setdefault(p.key, []).append(p)
+        seen_mentions: set = set()  # one entry per distinct surface and owner: odd texts repeat a name many times
+        for d in dict_cands:
+            if d.kind != "PERSON" or d.dropped:
+                continue
+            surface = text[d.start:d.end]
+            owner = d.entity if d.entity is not None else d.pending
+            key = (surface, id(owner) if owner is not None else None, d.source == "rule")
+            if key in seen_mentions:
+                continue
+            seen_mentions.add(key)
+            if owner is not None:
+                mentions.extend((surface, p) for p in enp.people([(owner.value, owner, d.entity is not None)]))
+            elif d.source == "rule":  # "Zbyszek Tarrant" found by a rule: the known person of that surname
+                who = enp._pick(by_key.get(nm.surname_key(surface) or "", []))
+                if who is not None:
+                    mentions.append((surface, who))
+        out += [c for c in self._en_r2_person_forms(text, persons, cand, mentions) if (c.start, c.end) not in taken]
         return [c for c in out if c is not None]
 
     def _fuzzy(self, text: str, folded: Folded, ftoks: list[tuple[str, int, int]], lex: _Lexicon) -> list[_Cand]:

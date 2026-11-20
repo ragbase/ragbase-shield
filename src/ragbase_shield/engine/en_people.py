@@ -30,6 +30,7 @@ from typing import Callable, Iterable, Optional
 
 from . import locale as lc
 from . import names as nm
+from .en_people_r2 import LEGAL_DOC_NOUNS as _LEGAL_DOC_NOUNS, RANK_WORDS as _RANK_WORDS
 from .normalize import fold_word
 
 
@@ -151,6 +152,8 @@ def given_word_ok(word: str, b: lc.Bundle) -> bool:
         return False
     if low in lc._CITE_SIGNALS and not first:
         return False  # merge 0.4.5: a citation signal ("Compare", "Accord", "Contra"; The Bluebook rule 1.2)
+    if (low in _LEGAL_DOC_NOUNS or low in _RANK_WORDS) and not first:
+        return False  # r2: a noun of legal documents ("Codicil") or a police rank ("Trooper"), never a given name
     return first or not _MORPH_RE.search(low)
 
 
@@ -193,15 +196,16 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
         return True
     got = lower_seen.get(low)
     if got is None:
+        # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address; r2
+        # (people): nor a word of an informal message, where people write names in lower case ("then zbyszek rang")
+        zones = lower_seen.get("\0zones")
+        if zones is None:
+            zones = lower_seen["\0zones"] = _casual_zones(text)
         words = lower_seen.get(_PROSE_WORDS_KEY)
-        if words is None and lower_seen:
-            # B4 (0.4.5): a second word to look up in the same text: read all its prose words in one pass
-            words = lower_seen[_PROSE_WORDS_KEY] = _prose_words(text)
-        if words is not None:
-            got = word.lower() in words
-        else:
-            # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address
-            got = bool(re.search(r"(?<![\w'’\-.@/])" + re.escape(word.lower()) + r"(?![\w'’\-@/]|\.\w)", text))
+        if words is None:
+            # B4 (0.4.5, robust): read all the prose words of the text in one pass, outside the informal zones
+            words = lower_seen[_PROSE_WORDS_KEY] = _prose_words(text, zones)
+        got = word.lower() in words
         lower_seen[low] = got
     return got
 
@@ -210,15 +214,29 @@ _PROSE_WORDS_KEY = "\0prose words"
 _RUN_RE = re.compile(r"[\w'’\-]+")
 
 
-def _prose_words(text: str) -> frozenset:
+def _prose_words(text: str, zones: Optional[list] = None) -> frozenset:
     """Every word of ``text`` written as a word of prose: a whole run of word letters (with ' and -) that is never
     a part of an e-mail address, a handle, a file name or a web address (no ".", "@" or "/" before it, no "@" or
     "/" after it, no "." and a letter after it). B4 (0.4.5): one pass over the text gives the same answer as the
-    one search per word of :func:`_verb_at_sentence_start`."""
+    one search per word of :func:`_verb_at_sentence_start`. Merge of round 2: a run that starts inside one of
+    ``zones`` (the informal parts of the text, sorted, see :func:`_casual_zones`) is left out."""
     out = set()
     n = len(text)
+    zones = zones or []
+    zi = 0
     for m in _RUN_RE.finditer(text):
         s, e = m.span()
+        while zi < len(zones) and zones[zi][1] <= s:
+            zi += 1
+        inside = False
+        j = zi
+        while j < len(zones) and zones[j][0] <= s:  # zones are sorted by start; a Subject zone may sit in a paragraph
+            if s < zones[j][1]:
+                inside = True
+                break
+            j += 1
+        if inside:
+            continue
         if s and text[s - 1] in ".@/":
             continue
         if e < n and (text[e] in "@/" or (text[e] == "." and e + 1 < n and _WORD_CHAR_RE.match(text, e + 1))):
@@ -231,6 +249,7 @@ _WORD_CHAR_RE = re.compile(r"\w")
 
 
 _WORD_BEFORE_RE = re.compile(r"([^\W\d_][\w'’\-]*)[ \t]+$")
+_COLUMN_GAP_RE = re.compile(r"\t|[ ]{2}")  # r2: the gap between two table cells, never inside a name
 _WORD_BEFORE_WINDOW = 120  # a longer "word" is no given name
 _NOT_BEFORE_WORD_RE = re.compile(r"[\w'’\-.@/]")
 
@@ -272,6 +291,8 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
             continue
         if not given_word_ok(word, b):
             continue
+        if _COLUMN_GAP_RE.search(text, wm.end(1), m.start()):
+            continue  # r2: a tab or 2+ spaces: two cells of a table ("Deponents to Affidavit   Surname"), not one name
         if (lc._starts_sentence(text, s) or _COLON_BEFORE_RE.search(text, max(0, s - 6), s)) \
                 and _verb_at_sentence_start(text, word, e, b, lower_seen):
             continue  # "Loop Mehta into the call", "Trails Mehta by 3 points": a verb that starts the sentence
