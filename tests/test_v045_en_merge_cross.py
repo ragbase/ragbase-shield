@@ -238,12 +238,13 @@ def test_d_known_surnames_in_a_cited_case_name_stay_readable(text, kept):
 
 
 def test_d_a_party_of_the_file_with_the_same_surname_keeps_one_code():
-    # when a person of the file has the same surname, every mention of that surname gets the person's code, also
-    # inside a case name: leaving it readable there would show the client's surname
+    # 0.4.5 round 2 (refs): a case citation is public law and stays whole (LABELS.md: a case citation is always
+    # legal_ref); it cites a person by the surname alone, so the same surname in the file is no proof of the same
+    # person. The person of the file keeps one code where the file names him.
     text = "Davies v Underwood [2001] 1 AC 596 was applied. Mr Gareth Davies, the claimant, disagreed."
     r, _ = _spans(text)
-    assert "Davies" not in r.text
-    assert "Underwood [2001] 1 AC 596" in r.text
+    assert "Davies v Underwood [2001] 1 AC 596" in r.text
+    assert "Gareth" not in r.text and "Mr Gareth Davies" not in r.text
     assert len({c for c in r.codes if c.startswith("PERSON_")}) == 1
 
 
