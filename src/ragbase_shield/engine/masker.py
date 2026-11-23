@@ -134,6 +134,8 @@ def code_like_spans(text: str) -> list[tuple[int, int, str]]:
     text must be escaped against both, or restore would put a client value into it. Shield object ids (DOC_n,
     DOSSIER_n, OUTPUT_n) are left out: restore never replaces them, and masking a restored text again keeps them.
     """
+    if "_" not in text:
+        return []  # speed (0.4.5 repair of round 2): every code holds "_"
     found: dict[int, tuple[int, str]] = {}
     for rx in (CODE_RE, UNMASK_RE):
         for m in rx.finditer(text):
@@ -504,6 +506,7 @@ def drop_text_caches() -> None:
     lc._LAST_SCORES[0] = None
     dei._LAST_FRENCH[0] = None
     _LINE_MEMO[0] = None
+    det.drop_scan_memos()  # repair of round 2 (speed): the digit runs and the longest word of the last text
     en_orgs._LAST_TERMS[0] = None  # repair of round 2 (speed): the defined terms of the last text
     enp._LAST_ZONES[0] = None  # repair of round 2 (speed): the informal zones of the last text
     enp._parse.cache_clear()

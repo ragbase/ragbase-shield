@@ -65,6 +65,8 @@ def _alt(words: Iterable[str]) -> str:
 
 _LABEL_RE = re.compile(r"(?<![\w/])(?:(?P<emp>" + _alt(_EMP_WORDS) + r")|(?P<acct>" + _alt(_ACCT_WORDS) + r"))(?![\w])",
                        re.IGNORECASE)
+_LABEL_STEMS = tuple(sorted({w for w in _EMP_WORDS + _ACCT_WORDS
+                             if not any(v != w and w.startswith(v) for v in _EMP_WORDS + _ACCT_WORDS)}))
 # words that may sit between the label and its value ("number", "no.", "#", "of record", "ending in", "is"...)
 _GAP_TOKEN_RE = re.compile(r"[ \t\u00a0]*(?:[:#=(\-–]|[A-Za-z][A-Za-z.'’]{0,11})")
 _LABEL_SUFFIX = r"(?:[ \t\u00a0]+(?:number|no\.?|num\.?|id|#|of[ \t\u00a0]+record|type|holder))?"
@@ -184,7 +186,9 @@ def _cue_values(text: str, value_at: Callable[..., Optional[tuple[int, int]]] = 
     """(start, end, kind) of the values that follow a bare label noun on the same line. ``value_at`` reads the
     value shape (the plain shapes by default; the grouped letter prefixes of :func:`find_grouped_ids`)."""
     n = len(text)
-    for lab in _LABEL_RE.finditer(text):
+    # speed (0.4.5 repair of round 2, B1): the pattern is tried only where one of its label words stands
+    labels = det._scan_at_stems(_LABEL_RE, text, _LABEL_STEMS) if det._plain_case(text) else _LABEL_RE.finditer(text)
+    for lab in labels:
         kind = _kind_of(lab.lastgroup or "acct")
         p = lab.end()
         caps = 0
@@ -327,7 +331,7 @@ _STATE_END_RE = re.compile(r"(?:^|[ \u00a0,])([A-Z]{2})$")
 
 def find_street_addresses(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ADDRESS"]
-    for m in _STREET_RE.finditer(text):
+    for m in det._scan_at_digit_runs(_STREET_RE, text):
         street = m.group()
         if street.count("\n") > 1 or "\n\n" in street:
             continue

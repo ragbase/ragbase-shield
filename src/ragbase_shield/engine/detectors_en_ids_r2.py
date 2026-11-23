@@ -226,7 +226,7 @@ def find_en_account_endings(text: str) -> Iterator[Candidate]:
 @_not_french
 def find_en_shaped_records(text: str) -> Iterator[Candidate]:
     """Rules 4, 5 and 6: number plates, Acas certificates, recorder numbers in a recording text."""
-    for m in _DVLA_RE.finditer(text):
+    for m in det._scan_at_digit_runs(_DVLA_RE, text, (2,)):
         if m.group("t") in _NOT_TAGS or m.group("r") in _NOT_RANDOM:
             continue
         yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "en_plate")
@@ -237,7 +237,7 @@ def find_en_shaped_records(text: str) -> Iterator[Candidate]:
         for m in _CHARITY_SHAPE_RE.finditer(text):
             yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "en_charity_no")
     if "/" in text:
-        for m in _ACAS_RE.finditer(text):
+        for m in det._scan_at_digit_runs(_ACAS_RE, text, (1, 2)):
             yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "en_acas")
     if "-" in text and _RECORDING_WORDS_RE.search(text):
         for m in _RECORDER_RE.finditer(text):

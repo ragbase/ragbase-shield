@@ -618,6 +618,7 @@ def dictionary_word(tok: str, lang: str = "fr") -> bool:
 
 _TOK_RE = re.compile(r"[^\W\d_](?:[^\W_]|['’\-](?=[^\W\d_]))*\.?|\d+(?:[:.]\d+)*|&")
 _POSS_RE = re.compile(r"['’][sS]$")
+_POSS_ENDS = frozenset({"'s", "'S", "’s", "’S"})
 _DOT_ABBREV = frozenset({"mr", "mrs", "ms", "mx", "dr", "prof", "jr", "sr", "st", "inc", "corp", "co", "ltd",
                          "llc", "etc", "vs", "no", "e.g", "i.e", "capt", "lt", "sgt", "col", "gen", "rev", "hon",
                          "ave", "blvd", "rd", "pl", "ste", "apt", "dept", "div", "mt", "ft"})
@@ -764,7 +765,8 @@ def _tokenize(text: str) -> list[_Tok]:
             continue
         poss = False
         raw_end = e
-        if _POSS_RE.search(raw) and len(raw) > 3 and not (e < len(text) and text[e].isalnum()):
+        # speed (0.4.5 repair of round 2): the same test as _POSS_RE.search(raw), with no pattern call
+        if raw[-2:] in _POSS_ENDS and len(raw) > 3 and not (e < len(text) and text[e].isalnum()):
             raw, e, poss = raw[:-2], e - 2, True
         dot = raw.endswith(".")
         base = raw[:-1] if dot else raw
@@ -799,7 +801,8 @@ def _tokenize(text: str) -> list[_Tok]:
         gap = text[merged[k - 1].raw_end:merged[k].start]
         merged[k].comma = "," in gap
         merged[k].newline = "\n" in gap or "\r" in gap
-        merged[k].column = bool(_COLUMN_RE.search(gap))
+        # speed: a column gap is a tab or three spaces or more, so a shorter gap with no tab is none
+        merged[k].column = ("\t" in gap or len(gap) >= 3) and bool(_COLUMN_RE.search(gap))
     return merged
 
 
@@ -835,7 +838,9 @@ def _runs(text: str, toks: list[_Tok]) -> list[list[_Tok]]:
         if cur:
             prev = cur[-1]
             gap = text[prev.raw_end:t.start]
-            same = bool(_GAP_RE.fullmatch(gap)) and (bool(gap) or prev.dot or prev.initial) and not _COLUMN_RE.search(gap)
+            # speed: one plain space is the usual gap (same answer as the full test below)
+            same = gap == " " or (bool(_GAP_RE.fullmatch(gap)) and (bool(gap) or prev.dot or prev.initial)
+                                  and not _COLUMN_RE.search(gap))
             if not same and not prev.sent_end:
                 if _nickname_open(text, prev, t):
                     same, nick = True, t

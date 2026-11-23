@@ -267,6 +267,12 @@ def _before_raw(text: str, start: int, n: int = 60) -> str:
     return text[max(0, start - n):start]
 
 
+def _plain_case(text: str) -> bool:
+    """No character of ``text`` matches an ASCII letter under IGNORECASE without lower-casing to it (the dotless
+    "i" and the long "s"): a search in the lower-cased text then sees every place a case-blind pattern can match."""
+    return "\u0131" not in text and "\u017f" not in text
+
+
 def _scan_at_stems(rx: "re.Pattern[str]", text: str, stems: tuple[str, ...], cased: tuple[str, ...] = ()
                    ) -> Iterator["re.Match[str]"]:
     """``rx.finditer(text)`` for a pattern that starts with one of a few trigger words, run only where a stem of
@@ -297,6 +303,78 @@ def _scan_at_stems(rx: "re.Pattern[str]", text: str, stems: tuple[str, ...], cas
         if m:
             last = m.end() if m.end() > p else p + 1
             yield m
+
+
+# Speed (0.4.5 repair of round 2, B1). Many identifier patterns open with a look-behind, so ``finditer`` tries them
+# at every character. Their matches can only start at the first digit of a run of digits (the look-behind refuses a
+# digit before), a fixed number of letters before it, or at a mark such as "+" or "(". The run starts of a text are
+# read once (a C pass) and each pattern is tried there only. Same matches in the same order as ``finditer``. A
+# text with a digit that is not 0 to 9 keeps the plain scan.
+_DIGIT_MEMO: list = [None]  # (text, starts or None) of the last text; emptied after each detect_candidates call
+_NON_ASCII_DIGIT_RE = re.compile(r"[^\D0-9]")
+_ASCII_RUN_RE = re.compile(r"[0-9]+")
+_TOKEN_LEN_MEMO: list = [None]  # (text, length of the longest run with no white space)
+
+
+def _digit_run_starts(text: str) -> Optional[list[int]]:
+    got = _DIGIT_MEMO[0]
+    if got is not None and got[0] is text:
+        return got[1]
+    starts = None if _NON_ASCII_DIGIT_RE.search(text) else [m.start() for m in _ASCII_RUN_RE.finditer(text)]
+    _DIGIT_MEMO[0] = (text, starts)
+    return starts
+
+
+def _max_token_len(text: str) -> int:
+    """Length of the longest run of ``text`` with no white space (read once per text)."""
+    got = _TOKEN_LEN_MEMO[0]
+    if got is not None and got[0] is text:
+        return got[1]
+    n = max(map(len, text.split()), default=0)
+    _TOKEN_LEN_MEMO[0] = (text, n)
+    return n
+
+
+def _scan_at_digit_runs(rx: "re.Pattern[str]", text: str, back: tuple[int, ...] = (0,),
+                        marks: tuple[str, ...] = ()) -> Iterable["re.Match[str]"]:
+    """``rx.finditer(text)`` for a pattern whose matches start ``back`` characters before the first digit of a run
+    of digits, or at one of the plain strings ``marks``."""
+    runs = _digit_run_starts(text)
+    if runs is None:
+        return rx.finditer(text)
+    if back == (0,) and not marks:
+        starts: Iterable[int] = runs
+    else:
+        st: set[int] = set()
+        for b in back:
+            if b == 0:
+                st.update(runs)
+            else:
+                st.update(p - b for p in runs if p >= b)
+        find = text.find
+        for mk in marks:
+            i = find(mk)
+            while i >= 0:
+                st.add(i)
+                i = find(mk, i + 1)
+        starts = sorted(st)
+    out = []
+    last = -1
+    match = rx.match
+    for p in starts:
+        if p < last:
+            continue
+        m = match(text, p)
+        if m is not None:
+            out.append(m)
+            last = m.end() if m.end() > p else p + 1
+    return out
+
+
+def drop_scan_memos() -> None:
+    """Forget the texts of the scan memos (they only save time inside one call)."""
+    _DIGIT_MEMO[0] = None
+    _TOKEN_LEN_MEMO[0] = None
 
 
 class IntervalSet:
@@ -330,6 +408,8 @@ _EMAIL_RE = re.compile(
 
 
 def _find_email(text: str) -> Iterator[Candidate]:
+    if "@" not in text:
+        return  # speed: every address holds "@"
     for m in _EMAIL_RE.finditer(text):
         s, e = m.start(), m.end()
         local = m.group().split("@", 1)[0]
@@ -370,9 +450,9 @@ _PHONE_INTL_RE = re.compile(
 
 
 def _find_phone(text: str) -> Iterator[Candidate]:
-    for m in _PHONE_FR_RE.finditer(text):
+    for m in _scan_at_digit_runs(_PHONE_FR_RE, text, (0,), ("+",)):
         yield Candidate(m.start(), m.end(), "PHONE", True, PRIORITY["PHONE"], "phone_fr")
-    for m in _PHONE_INTL_RE.finditer(text):
+    for m in _scan_at_digit_runs(_PHONE_INTL_RE, text, (), ("+",)):
         digits = re.sub(r"\D", "", m.group())
         if 8 <= len(digits) <= 15:
             yield Candidate(m.start(), m.end(), "PHONE", True, PRIORITY["PHONE"], "phone_intl")
@@ -388,7 +468,7 @@ _IBAN_SEPS = " \u00a0\u202f-"
 
 def _find_iban(text: str) -> Iterator[Candidate]:
     n = len(text)
-    for m in _IBAN_START_RE.finditer(text):
+    for m in _scan_at_digit_runs(_IBAN_START_RE, text, (2,)):
         s = m.start()
         lower = text[s:s + 2].islower()  # "fr76 3004 ..." typed in lower case: the checksum decides
         if not lower and not text[s:s + 2].isupper():
@@ -458,7 +538,7 @@ _NIR_RE = re.compile(
 
 
 def _find_nir(text: str) -> Iterator[Candidate]:
-    for m in _NIR_RE.finditer(text):
+    for m in _scan_at_digit_runs(_NIR_RE, text):
         raw = m.group()
         compact = re.sub(r"(?i)[ .\-/:\u00a0\u202f]|cl[ée]", "", raw)
         if len(compact) != 15:
@@ -505,10 +585,10 @@ _EUID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{4}\.(?P<siren>\d{9})(?![0-9])
 
 
 def _find_siren(text: str) -> Iterator[Candidate]:
-    for m in _EUID_RE.finditer(text):  # European unique identifier: country + register code + "." + SIREN
+    for m in _scan_at_digit_runs(_EUID_RE, text, (2,)):  # European unique identifier: country + register code + "." + SIREN
         if luhn_valid(m.group("siren")):
             yield Candidate(m.start("siren"), m.end("siren"), "SIREN", True, PRIORITY["SIREN"] + 1, "euid")
-    for m in _SIREN_RE.finditer(text):
+    for m in _scan_at_digit_runs(_SIREN_RE, text):
         digits = re.sub(r"\D", "", m.group())
         if digits == "000000000" or _is_amount(text, m.start(), m.end()):
             continue
@@ -519,7 +599,7 @@ def _find_siren(text: str) -> Iterator[Candidate]:
 
 
 def _find_siret(text: str) -> Iterator[Candidate]:
-    for m in _SIRET_RE.finditer(text):
+    for m in _scan_at_digit_runs(_SIRET_RE, text):
         digits = re.sub(r"\D", "", m.group())
         if _is_amount(text, m.start(), m.end()):
             continue
@@ -555,7 +635,7 @@ _VAT_KEYWORDS = re.compile(r"(?:tva|vat|ust|iva|btw|intracommunautaire|intracom)
 def _find_vat(text: str) -> Iterator[Candidate]:
     for m in _VAT_FR_RE.finditer(text):
         yield Candidate(m.start(), m.end(), "VAT", vat_fr_valid(m.group()), PRIORITY["VAT"], "vat_fr")
-    for m in _VAT_EU_RE.finditer(text):
+    for m in _scan_at_digit_runs(_VAT_EU_RE, text, (), _VAT_EU_MARKS):
         if not _VAT_KEYWORDS.search(_before(text, m.start(), 50)):
             continue
         raw = re.sub(r"[\s.\-]", "", m.group()).upper()
@@ -580,7 +660,7 @@ _CARD_RE = re.compile(
 
 
 def _find_card(text: str) -> Iterator[Candidate]:
-    for m in _CARD_RE.finditer(text):
+    for m in _scan_at_digit_runs(_CARD_RE, text):
         digits = re.sub(r"\D", "", m.group())
         if not 13 <= len(digits) <= 19 or digits[0] not in "23456":
             continue
@@ -610,6 +690,10 @@ _POURVOI_CTX = re.compile(
 _PORTALIS_RE = re.compile(
     r"(?:\bPortalis\s*:?\s*)?(?P<num>(?<![A-Z0-9\-])[A-Z0-9]{4}-[A-Z]-[A-Z0-9]{3}-[A-Z0-9]{4,5}(?![A-Z0-9\-]))"
 )
+# Speed (0.4.5 repair of round 2, B1): a part that every match holds, with a plain first character.
+_POURVOI_GATE_RE = re.compile(r"-\d{2}\.\d{3}")
+_PORTALIS_GATE_RE = re.compile(r"-[A-Z]-[A-Z0-9]{3}-")
+_VAT_EU_MARKS = ("BE", "DE", "LU", "IT", "ES", "NL", "PT", "ATU", "CHE", "IE")
 _ECLI_RE = re.compile(r"\bECLI:[A-Z]{2}:[A-Z0-9.]{1,7}:\d{4}:[A-Za-z0-9.]*[A-Za-z0-9]")
 _DOCKET_RE = re.compile(r"\b[Nn][°ºo]\.?\s*(?P<num>\d{2,4}\s?/\s?\d{3,6})(?![\d/])")
 _DOCKET_CTX = re.compile(
@@ -635,12 +719,12 @@ def _find_case_ref(text: str) -> Iterator[Candidate]:
         yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "rg")
     for m in _RG_TC_RE.finditer(text):
         yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "rg_tc")
-    for m in _POURVOI_RE.finditer(text):
+    for m in (_POURVOI_RE.finditer(text) if _POURVOI_GATE_RE.search(text) else ()):
         if _POURVOI_CTX.search(_before(text, m.start(), 120)):
             yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "pourvoi")
     for m in _POURVOI_NODOT_RE.finditer(text):
         yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "pourvoi")
-    for m in _PORTALIS_RE.finditer(text):
+    for m in (_PORTALIS_RE.finditer(text) if _PORTALIS_GATE_RE.search(text) else ()):
         num = m.group("num")
         has_kw = m.group().lower().startswith("portalis")
         if has_kw or re.fullmatch(r"[A-Z0-9]{4}-[A-Z]-B\d[A-Z]-[A-Z0-9]{4,5}", num):
@@ -737,6 +821,13 @@ _ID_KEYWORD_RE = re.compile(
     r"num[ée]ro\s+(?:de\s+)?client|num[ée]ro\s+de\s+contrat|num[ée]ro\s+de\s+police|"
     r"police\s+d['’]assurance|num[ée]ro\s+(?:d['’])?adh[ée]rent)"
 )
+# The first word of each branch of _ID_KEYWORD_RE, lower case ("n° fiscal" and "no fiscal" are added when the text
+# holds "fiscal"); "CNI" and "SPI" are searched as written. A dotted address has ".d.d." inside, a version 6
+# address has two colons around at most four hex digits: cheap tests with a plain first character.
+_ID_KEYWORD_STEMS = ("passeport", "carte", "pi\u00e8ce", "piece", "titre", "permis", "num\u00e9ro", "numero",
+                     "identifiant", "police")
+_IPV4_GATE_RE = re.compile(r"\.\d{1,3}\.\d{1,3}\.")
+_IPV6_GATE_RE = re.compile(r":[0-9A-Fa-f]{0,4}:")
 _ID_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?=[A-Z0-9 ]*\d)[A-Z0-9](?:[A-Z0-9]|[ ](?=[A-Z0-9]{2})){6,17}[A-Z0-9](?![A-Za-z0-9])")
 
 
@@ -759,7 +850,13 @@ def _mask_toque() -> bool:
 
 def _find_id_code(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ID_CODE"]
+    # Speed (0.4.5 repair of round 2, B1): a plain search for a word that every match holds, before the pattern.
+    # Same matches: the test is a necessary condition of the pattern (see ``_plain_case``).
+    low = text.lower() if _plain_case(text) else None
     for rx in (_VERIF_RE, _GESTION_RE) + ((_TOQUE_RE,) if _mask_toque() else ()):
+        if low is not None and ((rx is _VERIF_RE and "rification" not in low)
+                                or (rx is _GESTION_RE and "gestion" not in low)):
+            continue
         for m in rx.finditer(text):
             v = m.group("v")
             if rx is _VERIF_RE and (not any(c.isdigit() for c in v) or not any(c.isalpha() for c in v)):
@@ -775,11 +872,11 @@ def _find_id_code(text: str) -> Iterator[Candidate]:
         v = m.group()
         if sum(c.isdigit() for c in v) >= 3:
             yield Candidate(m.start(), m.end(), "ID_CODE", isin_valid(v), PRIORITY["ISIN"], "isin")
-    for m in _LEI_RE.finditer(text):
+    for m in (_LEI_RE.finditer(text) if _max_token_len(text) >= 20 else ()):
         v = m.group()
         if sum(c.isdigit() for c in v) >= 4 and sum(c.isalpha() for c in v) >= 2:
             yield Candidate(m.start(), m.end(), "ID_CODE", lei_valid(v), PRIORITY["LEI"], "lei")
-    for m in _PLATE_RE.finditer(text):
+    for m in _scan_at_digit_runs(_PLATE_RE, text, (2, 3)):
         s1, s2 = m.group("s1"), m.group("s2")
         if m.group("p") == "SS":
             continue
@@ -788,10 +885,10 @@ def _find_id_code(text: str) -> Iterator[Candidate]:
             yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate")
         elif _PLATE_CTX.search(_before(text, m.start(), 60)):
             yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate")
-    for m in _PLATE_OLD_RE.finditer(text):
+    for m in _scan_at_digit_runs(_PLATE_OLD_RE, text):
         if _PLATE_CTX.search(_before(text, m.start(), 60)):
             yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate_old")
-    for m in _IPV4_RE.finditer(text):
+    for m in (_IPV4_RE.finditer(text) if _IPV4_GATE_RE.search(text) else ()):
         before = _before(text, m.start(), 50)
         if _NOT_IP_CTX.search(before):
             continue
@@ -799,7 +896,7 @@ def _find_id_code(text: str) -> Iterator[Candidate]:
         if all(o < 10 for o in octets) and not _IP_CTX.search(before):
             continue  # "1.2.3.4" is more likely a section number
         yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "ipv4")
-    for m in _IPV6_RE.finditer(text):
+    for m in (_IPV6_RE.finditer(text) if _IPV6_GATE_RE.search(text) else ()):
         v = m.group()
         if v.count(":") < 2 or len(v) < 6 or not re.search(r"[0-9A-Fa-f]{3}", v):
             continue
@@ -808,7 +905,12 @@ def _find_id_code(text: str) -> Iterator[Candidate]:
         except ValueError:
             continue
         yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "ipv6")
-    for kw in _ID_KEYWORD_RE.finditer(text):
+    if low is None:
+        keywords: Iterable = _ID_KEYWORD_RE.finditer(text)
+    else:
+        stems = _ID_KEYWORD_STEMS + (("n\u00b0", "no") if "fiscal" in low else ())
+        keywords = _scan_at_stems(_ID_KEYWORD_RE, text, stems, ("CNI", "SPI"))
+    for kw in keywords:
         for m in _ID_TOKEN_RE.finditer(text, kw.end(), min(len(text), kw.end() + 60)):
             compact = m.group().replace(" ", "")
             if sum(c.isdigit() for c in compact) < 4 or not 8 <= len(compact) <= 18:
@@ -1024,7 +1126,7 @@ def _find_bank_and_postal_ids(text: str) -> Iterator[Candidate]:
         for m in _scan_at_stems(_BIC_LABEL_RE, text, ("bic", "swift", "code")):
             if _bic_ok(mode, m.group("v")):
                 yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, pr, "bic")
-    for m in _CONCAT_RE.finditer(text):
+    for m in (_CONCAT_RE.finditer(text) if _max_token_len(text) >= 20 else ()):
         yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "mifir_concat")
     # postal tracking numbers: only in the 160 characters after a mail word
     hints = sorted({i for w in _POSTAL_HINTS for i in _all_finds(low, w)})
@@ -1166,7 +1268,7 @@ def _trim_url(text: str, s: int, e: int) -> int:
 
 def _find_url(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["URL"]
-    for m in _URL_RE.finditer(text):
+    for m in (_scan_at_stems(_URL_RE, text, ("http", "www.")) if _plain_case(text) else _URL_RE.finditer(text)):
         e = _trim_url(text, m.start(), m.end())
         if e - m.start() < 5:
             continue
@@ -1271,6 +1373,9 @@ _BIRTH_WORD_RE = re.compile(r"(?:\b(?:[Nn]é(?:e|s|es)?|NÉ(?:E|S|ES)?|NEE?S?)\b
                             r"(?i:naissance)|(?i:\bbirth)|\bDDN\b|\bDOB\b)")
 
 
+_BIRTH_WORD_CASED = ("N\u00e9", "n\u00e9", "N\u00c9", "NE", "Born", "born", "DDN", "DOB")
+
+
 def _find_birthplace(text: str) -> Iterator[Candidate]:
     seen: set[tuple[int, int]] = set()
 
@@ -1282,7 +1387,9 @@ def _find_birthplace(text: str) -> Iterator[Candidate]:
             seen.add((s, e))
             yield Candidate(s, e, "BIRTHPLACE", True, PRIORITY["BIRTHPLACE"], "birthplace")
 
-    for h in _BIRTH_WORD_RE.finditer(text):
+    hits = _scan_at_stems(_BIRTH_WORD_RE, text, ("naissance", "birth"), _BIRTH_WORD_CASED) \
+        if _plain_case(text) else _BIRTH_WORD_RE.finditer(text)
+    for h in hits:
         a, b = h.start(), h.end()
         yield from emit(_BORN_AT_RE.match(text, a))  # "née DURAND à Brest", "born in Leeds"
         yield from emit(_PLACE_LABEL_RE.search(text, max(0, a - 30), min(len(text), b + 80)))
@@ -1306,6 +1413,22 @@ _VOIE = (
     r"zone\s+(?:industrielle|artisanale|commerciale|d['’]activit[ée]s?)|parc\s+d['’]activit[ée]s?"
 )
 _VOIE_RE = re.compile(r"(?i)(?<![\w\-])(?:" + _VOIE + r"|(?-i:ZA|ZI|ZAC|ZAE|ZAL))(?![\w\-])")
+# The first word of each branch of _VOIE, lower case (a search in the lower-cased text, see ``_scan_at_stems``).
+_VOIE_STEMS = ("rue", "avenue", "av.", "bd", "boulevard", "bld", "place", "pl.", "all\u00e9e", "allee", "impasse",
+               "imp.", "chemin", "ch.", "quai", "route", "rte", "cours", "square", "sq.", "passage", "lieu",
+               "r\u00e9sidence", "residence", "r\u00e9s.", "res.", "villa", "cit\u00e9", "cite", "hameau", "parvis",
+               "esplanade", "promenade", "rond", "sentier", "faub", "fbg", "mont\u00e9e", "montee", "traverse", "clos",
+               "domaine", "lotissement", "chauss\u00e9e", "chaussee", "venelle", "voie", "zone", "parc")
+
+
+def _voie_matches(text: str) -> list:
+    """``list(_VOIE_RE.finditer(text))``, found faster (0.4.5 repair of round 2, B1): the pattern is tried only
+    where one of its first words stands. Same matches in the same order."""
+    if not _plain_case(text):
+        return list(_VOIE_RE.finditer(text))
+    return list(_scan_at_stems(_VOIE_RE, text, _VOIE_STEMS, ("ZA", "ZI")))
+
+
 _STRONG_VOIE = re.compile(
     r"(?i)^(?:rue|avenue|av\.|bd\.?|boulevard|bld\.?|all[ée]e|impasse|imp\.|quai|faubourg|fbg\.?|"
     r"lieu[- ]dit|hameau|r[ée]sidence|lotissement|ZA|ZI|ZAC|ZAE|zone\s+\w+|parc\s+d.*)$"
@@ -1789,7 +1912,7 @@ def _find_address_lc(text: str, voies: Optional[list] = None) -> Iterator[Candid
                 if _lc_typed_sentence(text, cs + k, b.end()):
                     yield Candidate(cs + k, b.end(), "ADDRESS", True, pr - 1, "city_postcode_lower")
                 break
-    for m in (voies if voies is not None else _VOIE_RE.finditer(text)):
+    for m in (voies if voies is not None else _voie_matches(text)):
         vs, ve = m.start(), m.end()
         w0 = max(0, vs - 25)
         num = _NUM_BEFORE_RE.search(text[w0:vs])
@@ -1823,7 +1946,7 @@ def _find_address(text: str, en_guard: bool = False) -> Iterator[Candidate]:
         # "dont le siège social est à Francheville (69340)", "Demeurant à Lyon (69003)"
         if _CITY_CTX.search(text[max(0, cs - 40):cs]):
             yield Candidate(cs, ce, "ADDRESS", True, pr - 1, "city_postcode")
-    voies = list(_VOIE_RE.finditer(text))
+    voies = _voie_matches(text)
     for m in voies:
         vs, ve = m.start(), m.end()
         w0 = max(0, vs - 25)
@@ -1857,7 +1980,7 @@ def _find_address(text: str, en_guard: bool = False) -> Iterator[Candidate]:
             col = _column_postcode(text, start, end)
             if col:
                 yield Candidate(col[0], col[1], "ADDRESS", True, pr, "address_column")
-    for m in _BP_RE.finditer(text):
+    for m in _scan_at_digit_runs(_BP_RE, text, (), ("BP", "B.P", "CS", "TSA")):
         end = _address_tail(text, m.end())
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "bp")
     for m in (_ADDR_CODE_RE.finditer(text) if "ADRESSE_" in text or "ADDRESS_" in text else ()):
@@ -2097,7 +2220,7 @@ def _find_mentions(text: str) -> Iterator[Candidate]:
 def _find_handles(text: str) -> Iterator[Candidate]:
     if "@" not in text:
         return
-    for m in _HANDLE_RE.finditer(text):
+    for m in _scan_at_digit_runs(_HANDLE_RE, text, (), ("@",)):
         s, e = m.start("h"), m.end("h")
         while e > s and text[e - 1] in ".-":
             e -= 1  # a sentence dot or a dash after the handle
@@ -2475,12 +2598,12 @@ def _find_phone_en(text: str) -> Iterator[Candidate]:
     "415-555-0134 x204", "020 7946 0958", "07700 900123"); "+1 ..." and "+44 ..." are the international
     detector's. Ten bare digits are a phone only after a phone label on the line."""
     pr = PRIORITY["PHONE"]
-    for m in _NANP_RE.finditer(text):
+    for m in _scan_at_digit_runs(_NANP_RE, text, (0,), ("+", "(")):
         yield Candidate(m.start(), m.end(), "PHONE", True, pr, "phone_us")
-    for m in _NANP_BARE_RE.finditer(text):
+    for m in _scan_at_digit_runs(_NANP_BARE_RE, text):
         if _PHONE_LABEL_RE.search(_before(text, m.start(), 40)):
             yield Candidate(m.start(), m.end(), "PHONE", True, pr, "phone_us_bare")
-    for m in _UK_PHONE_RE.finditer(text):
+    for m in _scan_at_digit_runs(_UK_PHONE_RE, text, (0,), ("+", "(")):
         digits = re.sub(r"\D", "", m.group("body"))
         if 9 <= len(digits) <= 10:
             yield Candidate(m.start(), m.end(), "PHONE", True, pr, "phone_uk")
@@ -2513,7 +2636,7 @@ def _find_ssn(text: str) -> Iterator[Candidate]:
     """SSN (kind NIR, code "SSN_n" in the en locale) and ITIN (kind ID_CODE). The dashed or spaced form is
     enough; nine bare digits need a label ("SSN:", "Social Security number") on the line."""
     for rx, bare in ((_SSN_RE, False), (_SSN_BARE_RE, True)):
-        for m in rx.finditer(text):
+        for m in _scan_at_digit_runs(rx, text):
             v = m.group()
             if bare and not _SSN_LABEL_RE.search(_before(text, m.start(), 50)):
                 continue
@@ -2537,7 +2660,7 @@ def nino_valid(value: str) -> bool:
 
 
 def _find_nino(text: str) -> Iterator[Candidate]:
-    for m in _NINO_RE.finditer(text):
+    for m in _scan_at_digit_runs(_NINO_RE, text, (2, 3)):
         if not m.group("sp") and not _NINO_LABEL_RE.search(_before(text, m.start(), 50)):
             continue  # "AB123456C" without spaces reads as a reference unless labelled
         yield Candidate(m.start(), m.end(), "ID_CODE", True, PRIORITY["ID_CODE"] + 1, "nino")
@@ -2735,7 +2858,8 @@ _LONG_RUN_RE = re.compile(r"[\w'’\-]{160,}")
 def blank_long_runs(text: str) -> str:
     """``text`` with each run of 160 or more word characters, hyphens and apostrophes replaced by "\x00" (same
     length); ``text`` itself when it has no such run (every ordinary text)."""
-    if _LONG_RUN_RE.search(text) is None:
+    # speed: a run of 160 characters with no white space lies inside one word of ``text.split()``
+    if _max_token_len(text) < 160 or _LONG_RUN_RE.search(text) is None:
         return text
     return _LONG_RUN_RE.sub(lambda m: "\x00" * (m.end() - m.start()), text)
 
@@ -2761,7 +2885,7 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
         if _en_weak_street(text, m.start(), m.group("name"), m.group("type"), m.end(), end):
             continue  # v0.4.5: "3 Social Green Bonds", "4 July Parade", "Model 3 Green, Austin, TX ..."
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "address_us")
-    for m in _PO_BOX_RE.finditer(text):
+    for m in (_PO_BOX_RE.finditer(text) if ("ox" in text or "OX" in text or "Ox" in text or "oX" in text) else ()):
         yield Candidate(m.start(), _us_tail(text, m.end()), "ADDRESS", True, pr, "po_box")
     for m in _CITY_STATE_ZIP_RE.finditer(blank_long_runs(text)):
         if m.group("st") in _US_STATE_ABBR and fold_word(m.group("city").split()[0]) not in _ADDR_CITY_STOP:
@@ -3400,7 +3524,7 @@ def _en_anchors(text: str) -> Iterator[tuple[int, int, bool, bool]]:
     postcodes, an Eircode, a Dublin postal district at the end of a line, a US state with its ZIP or ZIP+4 code."""
     for pc in _en_postcodes(text):
         yield pc.start(), pc.end(), False, True
-    for m in _EIRCODE_RE.finditer(text):
+    for m in _scan_at_digit_runs(_EIRCODE_RE, text, (1,)):
         yield m.start(), m.end(), False, True
     for m in (_EN_DUBLIN_END_RE.finditer(text) if "Dublin" in text else ()):
         yield m.start(), m.end(), False, False
@@ -3760,6 +3884,7 @@ def detect_candidates(text: str, lang: Optional[str] = None,
             out.extend(det(text))
     finally:
         _TABLE_ROWS_MEMO[0] = None
+        drop_scan_memos()
     if shapes:
         out.extend(_find_shapes(text, shapes))
     if lang == "en":

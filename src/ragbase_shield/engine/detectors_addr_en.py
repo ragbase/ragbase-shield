@@ -344,7 +344,7 @@ def _ie_block(text: str, start: int, end: int) -> bool:
 
 def find_en_irish(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ADDRESS"]
-    eircodes = list(det._EIRCODE_RE.finditer(text))
+    eircodes = list(det._scan_at_digit_runs(det._EIRCODE_RE, text, (1,)))
     by_start = {m.start(): m for m in eircodes}
     used: set[int] = set()
     for cs, ce in ie_county_spans(text):
