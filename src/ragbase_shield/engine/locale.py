@@ -3058,6 +3058,9 @@ def law_name_intervals_en(text: str) -> IntervalSet:
     return out
 
 
+_LEI_LABEL_RE = re.compile(r"(?<![\w])LEI(?=(?:[  ](?i:code|number|no\.?))?[  ]{0,2}[:#]?[  ]{0,2}[A-Z0-9]{18}\d{2}(?![\w]))")
+
+
 def _law_form_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     """Repair of round 2 (law_french S3, S6, S7): courts named with their seat, Bluebook words and the Lloyd's
     reports, standard form contracts, statutes named with a head word. Each scan runs only when its cue is in the
@@ -3070,6 +3073,8 @@ def _law_form_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     if "JCT" in text or "NEC" in text or "FIDIC" in text or "ISDA" in text or "LMA" in text:
         out.extend((m.start(), m.end()) for m in _STD_FORM_RE.finditer(text))
     out.extend(_instrument_spans(text, b))
+    if "LEI" in text:  # the label of an ISO 17442 identifier is a label, never a speaker named "Lei"
+        out.extend((m.start(), m.start() + 3) for m in _LEI_LABEL_RE.finditer(text))
     return out
 
 

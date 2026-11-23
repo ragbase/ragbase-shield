@@ -59,7 +59,7 @@ from . import detectors as det
 from . import detectors_en_ids as eid
 from .detectors import Candidate
 
-__all__ = ["DETECTORS_EN_IDS_R2", "repeat_ids"]
+__all__ = ["DETECTORS_EN_IDS_R2", "repeat_ids", "pair_after_note"]
 
 _PRI = 9  # as the labelled ids of round 1
 _SP = "  "
@@ -160,6 +160,11 @@ _HANDLE_AFTER_RE = re.compile(
     r"(?:(?P<word2>(?i:handle|user(?:[  ]?name)?|account|id|profile))[  ]{0,2}[:=][  ]{0,2})?(?P<at>@|u/)?"
     r"(?P<h>[A-Za-z0-9][A-Za-z0-9_.\-]{1,38}[A-Za-z0-9_])(?![\w@]|\.[A-Za-z0-9])"
 )
+
+_USERNAME_LATER_RE = re.compile(
+    r"(?<![\w])(?i:user[  ]?name|user[  ]?id|login(?:[  ](?:name|id))?|screen[  ]name)"
+    r"(?:[  ][a-z]{1,12}){1,4}[  ](?:is|was)[  ]{1,2}"
+    r"(?P<h>[A-Za-z0-9][A-Za-z0-9_.\-]{2,38}[A-Za-z0-9_])(?![\w@]|\.[A-Za-z0-9])")
 
 # --- 10. domains ----------------------------------------------------------------------------------------------------
 _HOST = r"[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?)*\.[a-z]{2,24}"
@@ -287,7 +292,10 @@ def find_en_handles_domains(text: str) -> Iterator[Candidate]:
     low = text.lower()
     for m in det._scan_at_stems(_HANDLE_AFTER_RE, text, _PLATFORMS):
         h = m.group("h")
-        cue = text[m.start("h") - 1:m.start("h")] in "(@:" or bool(m.group("at")) or bool(m.group("word"))
+        # repair of round 2 (leaks S6): the mark may be followed by a space ("Skype: <handle>", "Skype (<handle>)")
+        gap = text[m.end() - len(h) - 3:m.start("h")]
+        cue = text[m.start("h") - 1:m.start("h")] in "(@:" or bool(m.group("at")) or bool(m.group("word")) \
+            or gap.rstrip(_SP)[-1:] in ("(", ":")
         cue = cue or bool(m.group("word2"))
         if m.group("dash"):
             # "her GitHub account - kp-dataworks - holds": a dash pair around the handle, after "account" or "handle"
@@ -297,6 +305,13 @@ def find_en_handles_domains(text: str) -> Iterator[Candidate]:
         if not eid._login_ok(h):
             continue
         yield Candidate(m.start("h"), m.end("h"), "USERNAME", True, _PRI, "en_handle")
+    if "user" in low or "login" in low or "screen name" in low:
+        # repair of round 2 (leaks S6): a user name some words after its label ("Her user name on the portal is
+        # <value>"): the value has the shape of a login (a digit, "_" or "." inside), never a plain word
+        for m in _USERNAME_LATER_RE.finditer(text):
+            h = m.group("h")
+            if any(c.isdigit() or c in "._" for c in h) and any(c.isalpha() for c in h):
+                yield Candidate(m.start("h"), m.end("h"), "USERNAME", True, _PRI, "en_handle")
     if "domain" in low or "site" in low:
         for m in det._scan_at_stems(_DOMAIN_CUE_RE, text, ("domain", "website", "web site")):
             if det.url_is_public(m.group("d")) or m.group("d").rsplit(".", 1)[1].lower() in _FILE_EXT:
@@ -388,6 +403,28 @@ _REPEAT_REF_DETS = frozenset({"en_ref_label", "en_docket", "en_cefile"})
 _TOKEN_AFTER_RE = re.compile(r"[A-Za-z0-9]|[\-/.][A-Za-z0-9]")
 
 
+def pair_after_note(text: str, cands: list) -> list:
+    """Repair of round 2 (leaks S7): ``cands`` plus the second number of a pair after one label when a note in
+    brackets stands between the two ("... WK703915 (leasehold) and WK12044 (freehold)")."""
+    if ") and " not in text and ") or " not in text and ") & " not in text:
+        return cands
+    have = {(c.start, c.end) for c in cands}
+    out = list(cands)
+    for c in cands:
+        if not c.valid or c.detector != "en_label_id" or c.kind not in _REPEAT_KINDS:
+            continue
+        m = _PAIR_NEXT_RE.match(text, c.end)
+        if m is None or (m.start("v"), m.end("v")) in have:
+            continue
+        first, second = text[c.start:c.end], m.group("v")
+        if first.rstrip("0123456789") != second.rstrip("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") \
+                and first.rstrip("0123456789") != second.rstrip("0123456789"):
+            continue  # another kind of number
+        out.append(Candidate(m.start("v"), m.end("v"), c.kind, True, c.priority, c.detector))
+        have.add((m.start("v"), m.end("v")))
+    return out
+
+
 def repeat_ids(text: str, cands: list) -> list:
     """Rule 11: every other place of ``text`` where a value of this group is written the same way. Only values
     with 5 or more digits and 6 or more characters, whole tokens, never an amount (so no year, no short count)."""
@@ -427,8 +464,80 @@ def repeat_ids(text: str, cands: list) -> list:
     return out
 
 
+# --- 13. Repair of round 2 (general S3, leaks S7): more cues from public standards ---------------------------------
+# Each cue has its own value shape, taken from the body that issues the number:
+# - "Student ID", "Student number": an identifier of 5 to 14 letters and digits with 4 digits or more.
+# - "Prison number", "Prisoner number": HMPPS, one letter, four digits, two letters ("A1234BC").
+# - "A-Number", "Alien Registration Number", "Alien number": USCIS, "A" and 7 to 9 digits, in groups or not.
+# - "USCIS receipt number", "receipt number": three letters of a service centre and 10 digits ("EAC2190044718").
+# - "Council tax account", "Council tax reference": 8 to 12 digits.
+# - "Hospital number", "NHS number", "CHI number": a letter or none and 6 to 10 digits; the NHS number in its
+#   3 3 4 groups (NHS Data Dictionary).
+# - "Medicare number", "MBI": the Medicare Beneficiary Identifier of CMS, 11 characters in 4-3-4 groups.
+# - "LEI": the ISO 17442 Legal Entity Identifier, 18 letters and digits and 2 check digits.
+# - "D-U-N-S number", "DUNS": 9 digits, written 2-3-4 or plain.
+# - "SSN ending in", "last four digits of (his) SSN": the 4 digits.
+# - "UTRN": the HMRC stamp duty land tax return number, 9 digits, "M" and a letter.
+# - a registered society number of the FCA Mutuals Register ("IP29441R": "IP", 5 digits, "R"), after "number".
+# - a UK sort code and account number written as a pair ("20-44-18 61120934", "20-44-18 / 61120934": the Pay.UK
+#   format of 6 and 8 digits): one value.
+_NUM_MARK = r"(?:[  ]?(?i:numbers?|nos?\.?|num\.?|#|id|ref(?:erence)?\.?))?"
+_CUE_SEP = r"[  ]{0,2}(?:[:#=\-–][  ]{0,2}|[  ](?:is|was|of)[  ]|[  ])"
+_CUE_IDS = (
+    ("ID_CODE", r"(?i:student)[  ]?(?i:numbers?|nos?\.?|id)", r"(?=[A-Z0-9\-]*\d{4})[A-Z0-9][A-Z0-9\-]{3,12}[A-Z0-9]"),
+    ("ID_CODE", r"(?i:prison(?:er)?)" + _NUM_MARK, r"[A-Z]\d{4}[A-Z]{2}"),
+    ("ID_CODE", r"(?:A-Number|A-number|(?i:alien(?:[  ]registration)?[  ](?:number|no\.?)))",
+     r"A?[\-  ]?\d{3}[\-  ]?\d{3}[\-  ]?\d{1,3}"),
+    ("ID_CODE", r"(?i:(?:USCIS[  ])?receipt[  ](?:number|no\.?))", r"[A-Z]{3}\d{10}"),
+    ("ACCOUNT_NUMBER", r"(?i:council[  ]tax[  ](?:account|reference|ref\.?))" + _NUM_MARK, r"\d{8,12}"),
+    ("ID_CODE", r"(?i:hospital|NHS|CHI|patient)[  ](?i:numbers?|nos?\.?)",
+     r"[A-Z]?\d{6,10}|\d{3}[  ]\d{3}[  ]\d{4}"),
+    ("ID_CODE", r"(?:(?i:medicare)" + _NUM_MARK + r"|MBI)",
+     r"[1-9][A-Z][A-Z0-9]\d-?[A-Z][A-Z0-9]\d-?[A-Z]{2}\d{2}"),
+    ("ID_CODE", r"LEI(?:[  ](?i:code|number|no\.?))?", r"[A-Z0-9]{18}\d{2}"),
+    ("ID_CODE", r"(?:D-U-N-S|DUNS|D&B)" + _NUM_MARK, r"\d{2}-\d{3}-\d{4}|\d{9}"),
+    ("ID_CODE", r"UTRN", r"\d{9}M[A-Z]"),
+    ("ID_CODE", r"(?i:registered[  ](?:under[  ])?(?:number|no\.?)|society[  ](?:number|no\.?))", r"IP\d{5}R"),
+)
+_CUE_ID_RES = tuple(
+    (kind, re.compile(r"(?<![\w\-])" + cue + _CUE_SEP + r"(?P<v>" + val + r")(?![\w]|[\-/]\w)"))
+    for kind, cue, val in _CUE_IDS)
+_CUE_ID_GATE = ("tudent", "rison", "umber", "lien", "eceipt", "ouncil", "ospital", "NHS", "CHI", "atient", "edicare",
+                "MBI", "LEI", "U-N-S", "DUNS", "D&B", "UTRN", "egistered", "ociety")
+_SSN_LAST_RE = re.compile(
+    r"(?<![\w])(?:(?i:SSN|social[  ]security(?:[  ]number)?)[  ](?i:ending|ends)(?:[  ](?i:in|with))?"
+    r"|(?i:last[  ](?:four|4)(?:[  ]digits)?[  ]of[  ](?:(?:his|her|their|the|my)[  ])?(?:SSN|social[  ]security"
+    r"(?:[  ]number)?))[  ]?(?:[:\-]|is|are)?)[  ]{0,2}(?P<v>(?:[xX*]{0,7}[\-  ]?){0,2}\d{4})(?![\w\-])")
+# An account number of 10 digits right after the word "account" is an account, also when its digits could be a
+# North American telephone number ("account 7714420061"): a telephone number in prose has separators or a cue.
+_ACCOUNT_10_RE = re.compile(r"(?<![\w])(?i:account|acct\.?|a/c)" + _NUM_MARK + r"[  ]{0,2}[:#]?[  ]{0,2}"
+                            r"(?P<v>[2-9]\d{9})(?![\w]|[\-/.]\d)")
+# The second number of a pair after one label, with a note in brackets between ("Title numbers WK703915
+# (leasehold) and WK12044 (freehold)"): the same letters in front, or digits only like the first.
+_PAIR_NEXT_RE = re.compile(r"[  ]\([^()\n]{1,30}\)[  ](?:and|or|&)[  ](?P<v>[A-Z]{0,4}\d{4,12}[A-Z]?)(?![\w]|[\-/]\w)")
+_SORT_PAIR_RE = re.compile(r"(?<![\w\-/])(?P<v>\d{2}-\d{2}-\d{2}[  ]?/?[  ]?\d{8})(?![\w\-/])")
+
+
+@_not_french
+def find_en_cue_ids(text: str) -> Iterator[Candidate]:
+    """Rule 13: identifiers after a cue of a public numbering scheme, each with the shape its issuer gives it."""
+    if any(w in text for w in _CUE_ID_GATE):
+        for kind, rx in _CUE_ID_RES:
+            for m in rx.finditer(text):
+                yield Candidate(m.start("v"), m.end("v"), kind, True, _PRI, "en_label_id")
+    if "SSN" in text or "ecurity" in text:
+        for m in _SSN_LAST_RE.finditer(text):
+            yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "en_label_id")
+    if "ccount" in text or "cct" in text or "a/c" in text or "A/C" in text or "CCOUNT" in text:
+        for m in _ACCOUNT_10_RE.finditer(text):
+            yield Candidate(m.start("v"), m.end("v"), "ACCOUNT_NUMBER", True, _PRI, "en_label_id")
+    if "-" in text:
+        for m in _SORT_PAIR_RE.finditer(text):
+            yield Candidate(m.start("v"), m.end("v"), "ACCOUNT_NUMBER", True, _PRI, "en_label_id")
+
+
 DETECTORS_EN_IDS_R2 = (find_en_bracket_ids, find_en_account_endings, find_en_shaped_records, find_en_table_records,
-                       find_en_issuer_numbers, find_en_handles_domains, find_en_birthdate_leaders)
+                       find_en_issuer_numbers, find_en_handles_domains, find_en_birthdate_leaders, find_en_cue_ids)
 for _f in DETECTORS_EN_IDS_R2:
     _f.langs = ("en",)  # type: ignore[attr-defined]
     _f.canary = False  # type: ignore[attr-defined]

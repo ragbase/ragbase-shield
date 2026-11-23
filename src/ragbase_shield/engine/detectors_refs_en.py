@@ -116,7 +116,11 @@ _GROUP = r"(?:[A-Z0-9]+|" + _CASE_TYPES + r"(?=[\-:]?\d))"
 # person of the text). Without digits ("ABC/def") the value is refused below and the initials keep their own rule.
 # Close-out of round 2 (M2): the same letter reference written with full stops ("Our reference: QTR.ab.60583/3").
 _TYPIST = r"(?:/[a-z]{2,4}(?=/[A-Z0-9])|\.[a-z]{2,4}(?=\.[A-Z0-9]))"
-_EN_VALUE_RE = re.compile(r"(?P<v>[A-Z0-9]+(?:[/\-.:]" + _GROUP + r"|" + _TYPIST + r"){0,7})(?![\w])")
+# Repair of round 2 (leaks S7): the author's initials of a "Mc", "Mac" or "O'" surname keep their mixed case
+# ("FMcA/rg/55120", "O'B/44718/kt", "DMcK.4471.26"), and the typist's initials may close the reference ("/kt").
+_INITIALS_MC = r"[A-Z]{0,2}(?:Ma?c|O['’])[A-Z]"
+_EN_VALUE_RE = re.compile(r"(?P<v>(?:" + _INITIALS_MC + r"|[A-Z0-9]+)(?:[/\-.:]" + _GROUP + r"|" + _TYPIST
+                          + r"){0,7}(?:(?<=\d)/[a-z]{2,4}(?![\w/.\-]))?)(?![\w])")
 # Spaces, and at most one line break: a label at the end of a letterhead line or of a table cell ("Our ref:" with
 # the value on the next line).
 _GAP_RE = re.compile(r"[ \u00a0\t]{0,14}(?:\r?\n[ \u00a0\t]{0,14})?")

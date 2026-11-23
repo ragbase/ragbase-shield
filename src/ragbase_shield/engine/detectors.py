@@ -3766,6 +3766,7 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         out = _prefer_ref_labels(text, out)  # 0.4.5 merge: a client or matter label names a reference
         out = _en_public_numbers(text, out)  # 0.4.5 close-out (M4): securities and standards are public numbers
         out = [c for c in out if not _en_route_half(text, c)]  # 0.4.5 close-out: never half a numbered route
+        out = _pair_after_note(text, out)  # repair of round 2: the second number of a pair after a bracketed note
         out = _repeat_ids(text, out)  # 0.4.5 round 2 (ids): an identifier found once, again where written the same
     return out
 
@@ -3910,6 +3911,7 @@ from .detectors_en_ids import DETECTORS_EN_IDS as _DETECTORS_EN_IDS  # noqa: E40
 # 0.4.5 round 2 (owner: ids): records, registers, plates, handles; the same id again (English texts only).
 from .detectors_en_ids_r2 import DETECTORS_EN_IDS_R2 as _DETECTORS_EN_IDS_R2  # noqa: E402  (imports this module)
 from .detectors_en_ids_r2 import repeat_ids as _repeat_ids  # noqa: E402
+from .detectors_en_ids_r2 import pair_after_note as _pair_after_note  # noqa: E402
 DETECTORS = DETECTORS + _DETECTORS_EN_IDS + _DETECTORS_EN_IDS_R2 + _DETECTORS_IDS
 # 0.4.5 (group refs): English matter references and court case numbers (English texts only, ``langs``).
 from .detectors_refs_en import DETECTORS_REFS_EN as _DETECTORS_REFS_EN  # noqa: E402  (imports this module)
