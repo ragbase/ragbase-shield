@@ -663,6 +663,9 @@ _DOC_TITLE_WORDS = frozenset((
     "corporate company").split())
 # Titles that are also adjectives or nouns of contract titles ("Master Services Agreement", "General Terms").
 _TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
+# 0.4.5 (close-out of round 2, N9): ordinal words that start US bank names ("Second ... Bank, N.A.")
+_ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+                            "tenth", "eleventh", "twelfth"})
 # 0.4.5 (close-out of round 2, N11): the head noun of a named site after its type word ("Technology Campus",
 # "Retail Park", "Industrial Estate", "Trading Estate", "Business Centre": Ordnance Survey Open Names local types of
 # business and industrial sites). A site name is masked whole, never in part.
@@ -1569,7 +1572,20 @@ class _Rules:
         s = k + 1
         while s < i and (run[s].low in _NAME_CONNECT and not run[s].cap):
             s += 1
+        if s < i and self.b.lang == "en":
+            s = self.ordinal_lead(run, s)
         return s if s < i else None
+
+    def ordinal_lead(self, run: list[_Tok], s: int) -> int:
+        """0.4.5 (close-out of round 2, N9): an ordinal word right before a company name is the first word of that
+        name ("Second Harbor Bank", "Third Coastline Bank, National Association": the US bank names of the OCC
+        lists start with an ordinal); never across a comma, a line break or a column gap."""
+        if s > 0:
+            o = run[s - 1]
+            if o.low in _ORDINAL_WORDS and o.cap and not o.upper and not (run[s].comma or run[s].newline
+                                                                        or run[s].column):
+                return s - 1
+        return s
 
     def org_meaningful(self, run: list[_Tok], s: int, e: int, *, strong: bool) -> bool:
         toks = [run[k] for k in range(s, e) if not run[k].amp and run[k].low not in _NAME_CONNECT]
@@ -1652,6 +1668,9 @@ class _Rules:
                     continue
             strength = self.form(t)
             dotted = False
+            if not strength and self.b.lang == "en" and t.low == "chartered" and t.comma and t.cap and not t.upper \
+                    and (i + 1 >= n or not run[i + 1].cap or run[i + 1].comma or run[i + 1].newline):
+                strength = "strong"  # 0.4.5 (N9): "<Name>, Chartered", the US professional corporation form
             if not strength:
                 strength = self.dotted_form(run, i)
                 dotted = strength is not None
@@ -1770,6 +1789,8 @@ class _Rules:
             if s >= i:
                 continue
             heads = [run[j] for j in range(s, i) if run[j].cap]
+            if self.b.lang == "en":
+                s = self.ordinal_lead(run, s)  # 0.4.5 (N9): "Second Harbor Bank"
             if not any(self.distinctive(h) or h.low in self.b.common_words or h.low in self.b.places
                        or h.low in self.b.all_first_names or h.upper for h in heads):
                 continue
