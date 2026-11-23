@@ -2646,6 +2646,47 @@ def _x_after_person(text: str, xs: int, vs: int, persons: frozenset[str]) -> int
     return cut
 
 
+# Abbreviations of party names that are also English words (The Bluebook table T6: "Enters." = Enterprises,
+# "Prods." = Products, "Found." = Foundation, "Stores", ...): a full stop after them does not end a sentence.
+_T6_WORD_ABBREVS = frozenset({"enters", "prods", "found", "indus", "assoc", "assocs", "const", "contl", "distrib",
+                              "mach", "props", "trans", "comms", "admin", "admins", "consol", "coops", "mutual",
+                              "bros", "depts", "grain", "metro", "motor", "econ", "labs"})
+_X_SENT_TOK_RE = re.compile(r"[^\s()]+")
+
+
+def _x_after_sentence_end(text: str, xs: int, vs: int) -> int:
+    """0.4.5 repair of round 2 (leaks B3): party X never runs over the end of the sentence before it. A token that
+    ends with a full stop ends a sentence when it holds 3 digits or more (a reference: "Policy No. QZT-55120-38.
+    See ...") or when it is an English word of more than 4 letters that is no abbreviation of a party name ("...
+    in the Dispute. Brackley v ..."). A token with 4 digits or more is a reference and never a part of a party
+    name, with or without a full stop. Party X then starts after the last such token."""
+    seg = text[xs:vs]
+    if "." not in seg and not any(c.isdigit() for c in seg):
+        return xs
+    cut = xs
+    toks = list(_X_SENT_TOK_RE.finditer(text, xs, vs))
+    for i, tm in enumerate(toks[:-1]):  # the last token is the end of party X itself
+        w = tm.group()
+        digits = sum(c.isdigit() for c in w)
+        if digits >= 4:
+            cut = tm.end()
+            continue
+        if not w.endswith(".") or not toks[i + 1].group()[:1].isupper():
+            continue
+        core = w[:-1]
+        if digits >= 3:
+            cut = tm.end()
+        elif len(core) > 4 and core.isalpha() and (core.islower() or core[1:].islower()):
+            low = _low(core)
+            if low in _T6_WORD_ABBREVS:
+                continue
+            from . import en_cross_guard  # local: en_cross_guard imports this module
+
+            if en_cross_guard.dictionary_word(low):
+                cut = tm.end()
+    return cut
+
+
 _X_GIVEN_OF_RE = re.compile(r"(?P<g>[A-Z][a-z'’\-]+)[ \u00a0](?P<s>[A-Z][\w'’\-]+)[ \u00a0]of[ \u00a0](?=[A-Z@])")
 
 
@@ -2710,6 +2751,7 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
         # after it ("... sues Brennick Tools, Inc. Compare Sokolova v. ...")
         for fm in _FORM_THEN_CAP_RE.finditer(text, xs, vm.start()):
             xs = fm.end()
+        xs = _x_after_sentence_end(text, xs, vm.start())
         x0 = xs
         for tok in re.finditer(r"[\w.'’\-&]+", text[x0:vm.start()]):
             if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&" \
