@@ -1042,8 +1042,9 @@ class _Rules:
             return False
         if not t.cap:
             return t.low in _PARTICLES_EN and not t.initial
+        # repair of round 2 (general B3): a particle followed by the same particle is no name ("Mac Mac")
         return t.low in _CAP_PARTICLES_EN and k + 1 < len(run) and run[k + 1].cap and not run[k + 1].upper \
-            and not run[k + 1].comma and not run[k + 1].newline
+            and not run[k + 1].comma and not run[k + 1].newline and run[k + 1].low != t.low
 
     def common_first(self, t: _Tok) -> bool:
         """v0.4.5: a capitalised first name of the lexicon that is also a common word, a month or a modal ("May",
@@ -1072,7 +1073,10 @@ class _Rules:
                 if t.low == "y" and words == 0:
                     break  # v0.4.5: Spanish "y" joins two surnames; right after a first name it is no particle
                 m = k
-                while m < n and self.particle(run, m) and not run[m].comma and (m == k or not run[m].newline):
+                # at most 3 particle words in a row ("de la", "van der", "Mac an t-"): a longer run is no name,
+                # and the walk stays linear on a long run of particles (repair of round 2, general B3)
+                while m < n and m - k < 3 and self.particle(run, m) and not run[m].comma \
+                        and (m == k or not run[m].newline):
                     m += 1
                 if m < n and m > k and not run[m].comma and not run[m].newline and self.person_word(run[m]):
                     k = m
@@ -1248,6 +1252,8 @@ class _Rules:
             strong = self.first(t)
             if t.poss:
                 continue  # "Priya's": the possessive rule
+            if self.b.lang == "en" and ((i + 1 < n and run[i + 1].low == t.low) or (i > 0 and run[i - 1].low == t.low)):
+                continue  # repair of round 2 (general B3): the same word twice is no first name and surname
             if i + 1 < n and run[i + 1].initial and (i + 2 >= n or not run[i + 2].cap or run[i + 2].comma):
                 if strong:
                     self.add(t, run[i + 1], "PERSON", 3, "first_initial")

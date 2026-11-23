@@ -715,6 +715,13 @@ def place_after_short_form(text: str, s: int, e: int) -> bool:
     return _PLACE_NOUN_AFTER_RE.match(text, e) is not None
 
 
+# Repair of round 2 (general B2): a company name holds at most 4 links of "&" or "and" ("Hale, Holt, Marsh & Rowe
+# and Sons" has two). A longer chain is a list, not one name, and the union of its pairs is never built: the work
+# of the dictionary step grows with the cube of the length of one name.
+_LINK_RE = re.compile(r"&|(?<![\w])and(?![\w])")
+_MAX_LINKS = 4
+
+
 def join_crossing_orgs(text: str, spans: list, make) -> list:
     """Two company spans that cross on one line ("Vardock & Lune Building Society" and "Lune Building Society of
     Kendal") are one name: the union replaces both, so that no part of the name is left readable between two
@@ -728,7 +735,8 @@ def join_crossing_orgs(text: str, spans: list, make) -> list:
     cur = orgs[0]
     for sp in orgs[1:]:
         if cur.start < sp.start < cur.end < sp.end and "\n" not in text[cur.start:sp.end] \
-                and (cur.rule in _STRONG_RULES or sp.rule in _STRONG_RULES):
+                and (cur.rule in _STRONG_RULES or sp.rule in _STRONG_RULES) \
+                and len(_LINK_RE.findall(text, cur.start, sp.end)) <= _MAX_LINKS:
             rule = cur.rule if cur.rule in _STRONG_RULES else sp.rule
             drop.update((id(cur), id(sp)))
             if joined and joined[-1] is cur:

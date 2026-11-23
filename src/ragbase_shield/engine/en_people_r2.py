@@ -250,6 +250,7 @@ _GIVEN_BEFORE_RE = re.compile(r"([A-Z" + _ACC[:5] + r"][\w'’\-]*)[ \t]$")
 
 
 _POSSESSIVE_TAIL_RE = re.compile(r"['’]s?$")
+_GA_PARTICLE_WORDS = frozenset({"Mac", "Mag", "Mc", "Nic", "Ua", "Ó", "Ní", "Uí", "Mhic", "Bean"})
 
 
 def gaelic_names(text: str) -> list[tuple[int, int]]:
@@ -266,6 +267,8 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
         plain = part in ("Mac", "Mag", "Mc", "Nic", "Ua")
         if not name[:1].isupper() and not re.match(r"(?:bh|[tnhmgbd])-?[A-Z" + _ACC[:5] + r"]", name):
             continue
+        if name in _GA_PARTICLE_WORDS:
+            continue  # "Mac Mac": a particle after a particle is no surname (repair of round 2, general B3)
         s, e = m.start(), m.end()
         tail = _POSSESSIVE_TAIL_RE.search(name)
         if tail is not None:  # "Ó Súilleabháin's car": the possessive is no part of the name
