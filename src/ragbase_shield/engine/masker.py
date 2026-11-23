@@ -31,6 +31,7 @@ from typing import Callable, Iterable, Optional
 
 from . import detectors as det
 from . import directory as dr
+from . import en_cross_guard as cg
 from . import en_model_legal as eml
 from . import en_orgs
 from . import en_people as enp
@@ -504,6 +505,12 @@ def drop_text_caches() -> None:
     dei._LAST_FRENCH[0] = None
     _LINE_MEMO[0] = None
     enp._parse.cache_clear()
+    # merge of round 2: the word caches of group people (given-name test) and group robust (dictionary test) hold
+    # words of the client texts too
+    for fn in (enr2._given_like_en, cg.dictionary_word):
+        clear = getattr(fn, "cache_clear", None)
+        if clear is not None:
+            clear()
 
 
 def _en_common_word(tok: str) -> bool:
@@ -1888,9 +1895,11 @@ class Masker:
                 d.dropped = True  # v0.4.5 r2: a defined term, a contract word or a US state is not a name
             elif lang == "en" and self._t5_drop(text, d):
                 d.dropped = True  # v0.4 (T5): a name the dossier refutes, a common word, an undeclared acronym
-            elif lang == "en" and eml.model_entity_in_legal_text(text, d.start, d.end, d.kind, eml.model_source(d),
-                                                                 protected, self._en_legal_spans(text)):
-                d.dropped = True  # 0.4.5: a name only the model found, inside a court name or a rule citation
+            elif lang == "en" and eml.model_source(d) == "ner" and eml.model_entity_in_legal_text(
+                    text, d.start, d.end, d.kind, "ner", protected, self._en_legal_spans(text)):
+                # 0.4.5: a name only the model found, inside a court name or a rule citation. Merge of round 2
+                # (speed): the legal spans are read only for a model find, never in Rapide (same output)
+                d.dropped = True
         cands.extend(d for d in dict_cands if not d.dropped)
         if lang == "en":
             cands.extend(self._known_org_aliases(text, dict_cands, protected, code_like))  # v0.4 (T3)
@@ -2068,8 +2077,10 @@ class Masker:
         for s, e, p in enr2.addressed_first_names(text, persons):
             out.append(cand(s, e, p, "casual_en"))
         if self._chat_hint is not False:
+            # merge of round 2: "no English word" also asks the public dictionary of group robust (the test the
+            # last canary uses for a lower-case word), so "anyone else solid?" makes no person "else solid"
             for s, e in enr2.casual_extra_names(text, enp._casual_zones, enr2.chat_first_names(),
-                                                lambda w: enr2._english_word(w, b)):
+                                                lambda w: enr2._english_word(w, b) or cg.dictionary_word(w)):
                 out.append(cand(s, e, None, "casual_en"))
         if surnames:
             def is_person(s: int, e: int) -> bool:

@@ -110,7 +110,12 @@ _LEADER_RE = re.compile(r"[ \u00a0\t]*(?:\.{3,}|\u2026+|_{3,}|\|)[ \u00a0\t]*:?[
 # The value: groups of capital letters and digits joined by "/", "-", "." or ":"; a lower-case group only for a
 # CM/ECF case type ("1:27-cv-00417").
 _GROUP = r"(?:[A-Z0-9]+|" + _CASE_TYPES + r"(?=[\-:]?\d))"
-_EN_VALUE_RE = re.compile(r"(?P<v>[A-Z0-9]+(?:[/\-.:]" + _GROUP + r"){0,7})(?![\w])")
+# Merge of round 2 (people and refs): an English letter reference may put the typist's initials in lower case
+# between two slashes ("Our ref: ABC/def/1234": author, typist, matter number). With its matter number the whole
+# line is one file reference, so it is masked whole (never "PERSON_A/def/1234" when ABC are the initials of a
+# person of the text). Without digits ("ABC/def") the value is refused below and the initials keep their own rule.
+_TYPIST = r"/[a-z]{2,4}(?=/[A-Z0-9])"
+_EN_VALUE_RE = re.compile(r"(?P<v>[A-Z0-9]+(?:[/\-.:]" + _GROUP + r"|" + _TYPIST + r"){0,7})(?![\w])")
 # Spaces, and at most one line break: a label at the end of a letterhead line or of a table cell ("Our ref:" with
 # the value on the next line).
 _GAP_RE = re.compile(r"[ \u00a0\t]{0,14}(?:\r?\n[ \u00a0\t]{0,14})?")
