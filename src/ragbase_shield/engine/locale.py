@@ -1864,7 +1864,9 @@ class _Rules:
             if self.form(run[j]) if j < n else False:
                 continue  # the legal form rule takes it
             head = words[0]
-            if self.first(head, strong=False) or head.low in self.b.places and len(words) == 1:
+            # 0.4.5 (close-out of round 2): a given name that opens a company name ("Orion Advisor Technology")
+            named_firm = self.b.lang == "en" and self.first(head, strong=False) and self.generic_tail(words)
+            if self.first(head, strong=False) and not named_firm or head.low in self.b.places and len(words) == 1:
                 continue
             if len(words) == 1:
                 if not self.distinctive(head) or sum(c.isalpha() for c in head.text) < 4 or head.poss:
@@ -1873,11 +1875,20 @@ class _Rules:
                                                                    or run[j].sent_end) and not run[j].digit:
                     pass
             else:
-                if not any(self.distinctive(w) for w in words) and not (
+                if not named_firm and not any(self.distinctive(w) for w in words) and not (
                         any(w.low in self.b.places or w.low in self.b.common_words for w in words)
                         and any(w.low in self.b.org_generic or w.low in self.b.org_suffixes for w in words)):
                     continue
             self.add(words[0], words[-1], "ORG", 5, "trigger")
+
+    def generic_tail(self, words: list[_Tok]) -> bool:
+        """0.4.5 (close-out of round 2, point 4 of LOST_VS_BASE.md): two capitalised words or more after a company
+        cue that end with a generic company word ("at Orion Advisor Technology", "supplier Rosalind Quarry
+        Products") name a company even when the first word is a given name: a person's name never ends with such a
+        word. The last word is no first name and no place."""
+        last = words[-1]
+        return len(words) >= 2 and not last.upper and last.low in self.b.org_generic \
+            and last.low not in self.b.all_first_names and last.low not in self.b.places
 
     def rule_org_of(self, run: list[_Tok]) -> None:
         """"Bank of America", "University of Northvale", "Institute of Applied Optics": a head noun, "of", then
