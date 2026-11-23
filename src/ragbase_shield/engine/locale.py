@@ -1396,6 +1396,13 @@ class _Rules:
                 continue
             if i > 0 and not run[i].comma and self.person_word(run[i - 1]) and not self.first(run[i - 1], strong=False):
                 continue  # "New York, Priya": part of a longer capitalised phrase
+            if self.b.lang == "en" and i > 0 and not run[i].comma and not run[i].newline and not run[i].column \
+                    and run[i - 1].cap and not run[i - 1].upper and self.first(run[i - 1], strong=False):
+                # 0.4.5 (close-out of round 2, LOST_VS_BASE 3): "Charlotte Quennell, Charlie, <e-mail>": the
+                # surname closes the full name before it; the given name after the comma is a mention of its own
+                # (a preferred name in a table row or a list), not the "Last, First" order
+                self.add(nxt, nxt, "PERSON", 2, "first_alone")
+                continue
             end = i + 2
             while end < n and not run[end].comma and (run[end].initial or (self.first(run[end], strong=False)
                                                                              and not self.person_word(run[end], allow_common=False))):
