@@ -664,6 +664,14 @@ _DOC_TITLE_WORDS = frozenset((
     "information compliance commercial human resources people product legal finance accounting procurement "
     "corporate company").split())
 # Titles that are also adjectives or nouns of contract titles ("Master Services Agreement", "General Terms").
+# Repair of round 2 (law_french S4): the word after "Lord" or "Lady" in the name of an office of state or of the
+# bench (Lord Chief Justice, Lady Chief Justice, Lord Ordinary, Lord President, Lord Justice Clerk, Lord Advocate,
+# Lord Chancellor, Lord Lyon, Lord Mayor, Lord Lieutenant, Lord Provost, Lord Chamberlain, Lord High Chancellor,
+# Lord Privy Seal, Lord Speaker, Lord Commissioner, Lord Keeper, Lord Clerk Register, Lord Steward, Lord Warden).
+# A judge's own name follows the next title word ("Lord Justice <name>") and is read from there.
+_OFFICE_AFTER_LORD = frozenset({"chief", "ordinary", "president", "justice", "advocate", "chancellor", "lyon", "mayor",
+                                "lieutenant", "provost", "chamberlain", "high", "privy", "speaker", "commissioner",
+                                "keeper", "clerk", "steward", "warden", "justices", "commissioners"})
 _TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
 # 0.4.5 (close-out of round 2, N9): ordinal words that start US bank names ("Second ... Bank, N.A.")
 _ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
@@ -1105,6 +1113,8 @@ class _Rules:
             nxt = run[i + 1]
             if nxt.comma or nxt.newline:
                 continue
+            if self.b.lang == "en" and t.low in ("lord", "lady") and nxt.low in _OFFICE_AFTER_LORD and nxt.cap:
+                continue  # repair of round 2 (law_french S4): "Lord Chief Justice", "Lord Ordinary": an office
             end = self.take_person(run, i + 1)
             if end is None and nxt.initial and i + 2 < len(run):
                 end = self.take_person(run, i + 2)
@@ -2277,6 +2287,66 @@ _HM_BODY_RE = re.compile(
     + r"[  ](?:(?:and|&)[  ])?){0,3}(?:Registry|Treasury|Customs|Service|Office|Inspectorate|Coastguard|Government|"
     r"Courts|Revenue)(?![\w])"
 )
+# Repair of round 2 (law_french S3): a court named with its seat, for any town ("County Court at Northampton",
+# "Crown Court at Lewes", "Sheriff Court at Dumfries": the naming form of HMCTS and of the Scottish Courts and
+# Tribunals Service). One town word is enough: a name rule that reads the town as a company is then dropped.
+_COURT_AT_RE = re.compile(
+    r"(?<![\w])(?:County|Crown|Family|Magistrates['’]?|Sheriff|District|Circuit|Youth|High|Coroner['’]?s?)[  ]Courts?"
+    r"[  ]at[  ]" + _CAPW + r"(?:[  ](?:upon|on|under|le|by)[  ]" + _CAPW + r")?")
+# Repair of round 2 (law_french S6): words of The Bluebook that look like a first name with a full stop ("Va. Code
+# Ann. § 8.01-243": annotated code, table T1; "85 Fed. Reg. 12345": Federal Register, rule 14.2; the district
+# courts "D. Del.", "E.D. Va." and the Delaware courts "Del. Ch.", "Del. Super.", table T1), and the Lloyd's Law
+# Reports ("2 Lloyd's Rep 509", "Lloyd's Rep IR", OSCOLA table of law reports).
+_BLUEBOOK_WORDS_RE = re.compile(
+    r"(?<![\w])(?:Fed\.[  ]Reg\.|(?:Code|Stat\.|Stats\.|Laws|Stat\.[  ]Rev\.|Rev\.[  ]Stat\.)[  ]Ann\."
+    r"|(?:[NSEWCM]\.)?D\.[  ]?(?:Del|Va|Ala|Cal|Colo|Conn|Fla|Ga|Ill|Ind|Kan|Ky|La|Me|Md|Mass|Mich|Minn|Miss|Mo|"
+    r"Mont|Neb|Nev|Okla|Or|Pa|Tenn|Tex|Vt|Wash|Wis|Wyo|Ariz|Ark)\."
+    r"|Del\.[  ](?:Ch|Super|Fam)\."
+    r"|Lloyd['’]s[  ](?:Rep(?:orts?)?\b\.?(?:[  ](?:IR|Med|PN|FC|Bank)\b)?|Law[  ]Rep(?:orts?)?\b\.?"
+    r"|List[  ]L(?:aw[  ])?R(?:ep(?:orts?)?)?\b))")
+# Repair of round 2 (law_french S7): the standard form contract families of construction and finance (JCT, NEC,
+# FIDIC, ICE, RIBA; ISDA, LMA): the family name and the capitalised title words after it name a public form.
+_STD_FORM_RE = re.compile(
+    r"(?<![\w])(?:JCT|NEC[34]?|FIDIC|ISDA|LMA)(?:[  ](?:[A-Z][a-z]+|and|of|for|&|(?:19|20)\d{2})){1,7}(?![\w])")
+# A statute or a public text named with a head word after "the": "the Unfair Competition Law", "the Rent
+# Stabilization Law", "the Judicial College Guidelines", "the UNCITRAL Model Law". Every word before the head is an
+# ordinary English word or an acronym in capitals (see :func:`_instrument_spans`): "the Brackley Law firm" is not.
+_INSTRUMENT_RE = re.compile(
+    r"(?<![\w])(?:[Tt]he|[Uu]nder|[Ss]ee)[  ](?:the[  ])?(?P<name>(?:[A-Z][\w'’\-]*[  ]){1,4}"
+    r"(?:Law|Guidelines|Convention|Protocol|Code|Rules))(?![\w]|[  ](?:Firm|Group|Office|Offices|Centre|Center|"
+    r"LLP|Ltd|Limited|LLC|PLLC|PC|P\.C\.|Inc|Chambers|Society|School|Clinic)\b)")
+
+
+def _instrument_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """Spans of :data:`_INSTRUMENT_RE` whose words before the head are all ordinary English words (the Shield lists
+    or the public dictionary) or acronyms in capitals, with one ordinary word at least, and no first name."""
+    if "Law" not in text and "Guidelines" not in text and "Convention" not in text and "Protocol" not in text \
+            and "Code" not in text and "Rules" not in text:
+        return []
+    from . import en_cross_guard  # local: en_cross_guard imports this module
+
+    out: list[tuple[int, int]] = []
+    for m in _INSTRUMENT_RE.finditer(text):
+        words = m.group("name").split()[:-1]
+        plain = 0
+        ok = True
+        for w in words:
+            low = _low(w)
+            if w.isupper() and len(w) >= 3 and w.isalpha():
+                continue  # "UNCITRAL", "ABA"
+            if low in b.all_first_names and low not in b.vocab and low not in b.common_words:
+                ok = False
+                break
+            if low in b.vocab or low in b.common_words or low in b.legal_terms or en_cross_guard.dictionary_word(low):
+                plain += 1
+                continue
+            ok = False
+            break
+        if ok and plain:
+            out.append((m.start("name"), m.end("name")))
+    return out
+
+
 # v0.4.5 (legal): a class or a collective a pleading defines ('(the "Ohio Class")', '(the "FLSA Collective")'):
 # Federal Rule of Civil Procedure 23 classes and 29 U.S.C. 216(b) collectives are defined terms, never companies.
 _CLASS_TERM_RE = re.compile(
@@ -2494,12 +2564,19 @@ _V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(]|[a-z]{1,2}[A-Z])")  # ro
 # round 2 (refs): a party name may hold a bracketed part ("Harlow Brickworks (Midlands) Ltd", "R (Miller) v ...":
 # OSCOLA 2.1.1 keeps the registered company name whole), a series number ("(No 2)", OSCOLA 2.1.1), a name that
 # starts with "@" or a lower-case brand letter ("@Home Lettings Ltd", "eBay Inc"; Companies House allows "@").
+# Repair of round 2 (law_french S1, S6): the Irish legal forms written in lower case ("Aer Rianta cpt": Companies
+# Act 2014), the judicial review form "R (on the application of X) v Y" (OSCOLA 2.1.1) and "(A Child)" stay parts
+# of a party name.
 _PARTY_TOK = (r"(?:[A-Z][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp"
+              r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte"
+              r"|\(on[  ]the[  ]application[  ]of[  ][A-Z][A-Za-z&'’.\- ]{0,60}\)"
               r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")
 _FORM_TOK = r"(?:Inc\.?|Ltd\.?|L\.?L\.?C\.?|LLP|L\.?P\.?|Co\.|Corp\.?|plc|PLC|N\.A\.|S\.A\.|AG|GmbH)"
 _PARTY_X_RE = re.compile(r"(?:" + _PARTY_TOK + r"(?:,[  ](?=" + _FORM_TOK + r"(?:[\s,]|$))|[  ])){0,9}" + _PARTY_TOK
                          + r"$")
-_PARTY_Y_TOK_RE = re.compile(r"(?:,[  ](?=" + _FORM_TOK + r"[\s,]))?[  ]?" + _PARTY_TOK)
+# repair of round 2 (law_french S1): ", ex p <applicant>" goes on with the case name (OSCOLA 2.1.1, the older
+# judicial review form "R v Secretary of State for Transport, ex p <applicant> Ltd (No 2) [1991] 1 AC 603")
+_PARTY_Y_TOK_RE = re.compile(r"(?:,[  ](?=" + _FORM_TOK + r"[\s,]|ex[  ](?:p\.?|parte)[  ][A-Z]))?[  ]?" + _PARTY_TOK)
 _REPORT_TOK = r"[A-Z0-9][A-Za-z0-9.'’]{0,9}"
 _CITE_AFTER_RE = re.compile(
     # merge 0.4.5: the report may start on the next line after the comma (", <line break> 288 F.3d 101 (...)")
@@ -2510,8 +2587,14 @@ _CITE_AFTER_RE = re.compile(
     r"(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?"
     r"(?:,[  ]\d{1,4}[  ]" + _REPORT_TOK + r"(?:[  ]" + _REPORT_TOK + r"){0,3}[  ]\d{1,5}(?:,[  ]\d{1,5}(?:[\-–]\d{1,5})?)?){0,2}"
     r"[  ]\((?:[^()\n]{0,60}[  ])?(?:1[6-9]|20)\d{2}(?:,[  ][^()\n]{1,60})?\)"
-    r"|,?[  ]?\[(?:1[6-9]|20)\d{2}\][  ](?:\d{1,3}[  ])?[A-Z][A-Za-z]{0,6}(?:[  ][A-Z][A-Za-z]{0,6}){0,2}"
+    # repair of round 2 (law_french S6): a report name may hold an apostrophe ("[1975] 2 Lloyd's Rep 509")
+    r"|,?[  ]?\[(?:1[6-9]|20)\d{2}\][  ](?:\d{1,3}[  ])?[A-Z][A-Za-z'’]{0,7}(?:[  ][A-Z][A-Za-z]{0,6}){0,2}"
     r"[  ]\d{1,5}(?:[  ]\([A-Za-z ]{1,12}\))?"
+    # the nominate reports and the older series: the year in round brackets, the volume, the reporter (with "&"
+    # between two reporters' names: "B & S", "M & W", "El & Bl"), the page: "(1863) 3 B & S 826", "(1982) 77 Cr
+    # App R 13" (OSCOLA 2.1.2 and its table of the English Reports)
+    r"|,?[  ]\((?:1[5-9]|20)\d{2}\)[  ]\d{1,3}[  ][A-Z][A-Za-z.'’]{0,7}(?:[  ](?:&[  ])?[A-Z][A-Za-z.]{0,6}){0,3}"
+    r"[  ]\d{1,5}(?![\w])"
     # round 2 (refs): the year in brackets before the report, for the old English "Law Reports" series ("(1870)
     # LR 5 QB 549", OSCOLA 2.2.2) and the California official reports ("(2011) 202 Cal.App.4th 89", California
     # Style Manual 1.1)
@@ -2576,7 +2659,7 @@ _SHORT_CITE_AFTER_RE = re.compile(r",[ \u00a0](?:supra\b|\d{1,4}[ \u00a0]" + _RE
 
 
 _CAMEL_RE = re.compile(r"[a-z]{1,2}[A-Z]")
-_PROC_RE = re.compile(r"(?<![\w])(?:In[  ]re|IN[  ]RE|In[  ]the[  ]Matter[  ]of|Matter[  ]of|Ex[  ]parte|Re)[  ](?=[A-Z@])")
+_PROC_RE = re.compile(r"(?<![\w])(?:In[  ]re|IN[  ]RE|In[  ]the[  ][Mm]atter[  ]of|Matter[  ]of|Ex[  ]parte|Re)[  ](?=[A-Z@])")
 
 
 @lru_cache(maxsize=256)
@@ -2588,7 +2671,7 @@ def _word_start_re(firsts: str) -> "re.Pattern[str]":
 def _party_then_cite(text: str, p: int) -> "tuple[int, Optional[re.Match[str]]]":
     """Party Y that starts at ``p`` and the report citation right after it: (end of Y, citation match or None)."""
     y_end = p
-    for _ in range(10):
+    for _ in range(12):
         tm = _PARTY_Y_TOK_RE.match(text, y_end)
         if tm is None:
             break
@@ -2864,6 +2947,7 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
     title_hits: list[tuple[int, int, str]] = []
     shape_hits: list[tuple[int, int, str]] = []
     bare: set[str] = set()
+    eponyms: Optional[list] = None
     skip_to = -1
     # speed (repair of round 2, B1): only the word starts with the first character of a candidate are read
     firsts = "".join(sorted({k[0] for k in index if re.match(r"[\w&]", k)}))
@@ -2894,7 +2978,14 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
                     text[max(0, s - 3):s] in ("In ", "in ") and text.startswith(",", e)):
                 shape_hits.append((s, e, short))
             else:
-                bare.add(short)
+                # repair of round 2 (law_french S1): a party named inside a legal eponym ("the Revlon duties")
+                # is the law again, not a party of this file
+                if eponyms is None:
+                    from . import en_people_r2  # local: that module imports this one
+
+                    eponyms = en_people_r2.legal_name_intervals(text)
+                if not any(a <= s and e <= z for a, z in eponyms):
+                    bare.add(short)
             break
 
     titles: set[str] = set()
@@ -2951,6 +3042,8 @@ def law_name_intervals_en(text: str) -> IntervalSet:
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE, _COURT_SEAT_RE, _DISTRICT_RE):
         for m in rx.finditer(scan):
             spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
+    if "Court at " in text or "Courts at " in text:
+        spans.extend((m.start(), m.end()) for m in _COURT_AT_RE.finditer(text))  # repair of round 2 (S3)
     spans.extend(_statute_spans(text, b))
     spans.extend(_refs_spans(text, b))
     merged: list[list[int]] = []
@@ -2962,6 +3055,21 @@ def law_name_intervals_en(text: str) -> IntervalSet:
     out = IntervalSet()
     for s, e in merged:
         out.add(s, e)
+    return out
+
+
+def _law_form_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
+    """Repair of round 2 (law_french S3, S6, S7): courts named with their seat, Bluebook words and the Lloyd's
+    reports, standard form contracts, statutes named with a head word. Each scan runs only when its cue is in the
+    text."""
+    out: list[tuple[int, int]] = []
+    if "Court at " in text or "Courts at " in text or "Court at\u00a0" in text:
+        out.extend((m.start(), m.end()) for m in _COURT_AT_RE.finditer(text))
+    if "Ann." in text or "Reg." in text or "D." in text or "Del." in text or "Lloyd" in text:
+        out.extend((m.start(), m.end()) for m in _BLUEBOOK_WORDS_RE.finditer(text))
+    if "JCT" in text or "NEC" in text or "FIDIC" in text or "ISDA" in text or "LMA" in text:
+        out.extend((m.start(), m.end()) for m in _STD_FORM_RE.finditer(text))
+    out.extend(_instrument_spans(text, b))
     return out
 
 
@@ -2983,6 +3091,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         for m in rx.finditer(scan):
             spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
     b = bundle("en")
+    spans.extend(_law_form_spans(text, b))  # repair of round 2 (law_french S3, S6, S7)
     spans.extend(_nhs_spans(text, b))  # v0.4.5 (legal)
     spans.extend(_statute_spans(text, b))
     spans.extend(_place_spans(text, b))

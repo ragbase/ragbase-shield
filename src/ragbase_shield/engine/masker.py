@@ -1792,6 +1792,8 @@ class Masker:
                 continue
             if c.kind in ("CASE_REF", "ID_CODE") and c.detector not in ("isin", "lei") and protected.overlaps(c.start, c.end):
                 continue
+            if lang == "en" and c.kind == "ORG" and c.detector == "school" and _inside(protected, c.start, c.end):
+                continue  # repair of round 2 (law S7): "Judicial College Guidelines": a public text, not a school
             if lang == "en" and c.kind in ("USERNAME", "ADDRESS") and _inside(protected, c.start, c.end):
                 # round 2 (refs): wholly inside a cited case, a court or a statute: "@Home Lettings Ltd v ..." is a
                 # company name, not a handle; "73 S. Ct. 212" is the Supreme Court Reporter, not a street
