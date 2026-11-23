@@ -3956,6 +3956,14 @@ class Masker:
         the hint holds for this call only."""
         if not text:
             return []
+        try:
+            return self._scan_text(text, prepared, chat)
+        finally:
+            # repair of round 2 (general S5): the canary keeps no client text in the speed caches either
+            drop_text_caches()
+            self._eml_cache = None
+
+    def _scan_text(self, text: str, prepared: Optional[ScanPrep], chat: Optional[bool]) -> list[Span]:
         self._chat_hint = chat if chat is None else bool(chat)
         ents = list(self.store.all())
         lex = self._lexicon(ents) if ents else None
