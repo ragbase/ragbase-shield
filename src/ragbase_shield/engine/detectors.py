@@ -3653,6 +3653,49 @@ def _en_detectors() -> tuple:
     return tuple(from_module)
 
 
+# 0.4.5 close-out of round 2 (M4): public numbers of securities, publications and standards are no personal data.
+# - A number right after the name of a public numbering series (CUSIP, ISIN, SEDOL, FIGI, ISBN, ISSN; with "No.",
+#   "Number", "Code" or a colon) names a security or a book, never a person or a file: a CUSIP of 9 digits is not
+#   a French company number, an ISIN is not a private code.
+# - The designation of a standard (ISO 80000-1, ISO/IEC 27001, ANSI/ASTM E119, IEEE 802.11, "BS EN ISO 9001") is not
+#   an account or a policy number, also right after "Policy" or "Plan". Only the bodies whose short name is no
+#   ordinary prefix of file numbers are read, and the two-letter series (BS, EN) only with a second body.
+_EN_SERIES_CUE_RE = re.compile(
+    r"(?<![\w])(?:CUSIP|ISIN|SEDOL|FIGI|ISBN|ISSN)(?:[ \u00a0](?:Nos?\.?|Numbers?|Codes?|#))?[ \u00a0]?[:#]?[ \u00a0]?"
+    r"(?:(?:is|was)[ \u00a0])?\Z"
+)
+_EN_STD_BODY = r"(?:ISO|IEC|ANSI|ASTM|IEEE|NFPA)"
+_EN_STD_HEAD = (r"(?:(?:BS|EN|DIN)[ \u00a0](?:EN[ \u00a0])?)?" + _EN_STD_BODY + r"(?:[/ \u00a0]" + _EN_STD_BODY
+                + r")?|BS[ \u00a0]EN|DIN[ \u00a0]EN")
+_EN_STD_AT_RE = re.compile(r"(?:" + _EN_STD_HEAD + r")[ \u00a0\-]?[A-Z]?\d")
+_EN_STD_BEFORE_RE = re.compile(r"(?<![\w])(?:" + _EN_STD_HEAD + r")[ \u00a0\-]?\Z")
+_EN_PUBLIC_NUMBER_KINDS = frozenset({"SIREN", "SIRET", "ID_CODE", "ACCOUNT_NUMBER", "EMPLOYEE_ID", "CASE_REF"})
+
+
+def _en_public_numbers(text: str, cands: list[Candidate]) -> list[Candidate]:
+    """Drop the identifier candidates that are a public number of a security, a publication or a standard."""
+    if not any(w in text for w in ("CUSIP", "ISIN", "SEDOL", "FIGI", "ISBN", "ISSN", "ISO", "IEC", "ANSI", "ASTM",
+                                   "IEEE", "NFPA", "BS EN", "DIN EN")):
+        return cands
+    series: set[str] = set()  # the values named by a series cue: one value is readable everywhere or nowhere
+    drop: set[int] = set()
+    for k, c in enumerate(cands):
+        if c.kind not in _EN_PUBLIC_NUMBER_KINDS:
+            continue
+        lo = max(0, c.start - 24)
+        if _EN_SERIES_CUE_RE.search(text, lo, c.start):
+            series.add(text[c.start:c.end])
+            drop.add(k)
+        elif c.kind != "EMPLOYEE_ID" and (
+                _EN_STD_AT_RE.match(text, c.start)
+                or (text[c.start:c.start + 2][-1:].isdigit() and _EN_STD_BEFORE_RE.search(text, lo, c.start))):
+            drop.add(k)  # an employee label names a person's number, whatever its letters ("Employee ID IEEE-44817")
+    if not drop:
+        return cands
+    return [c for k, c in enumerate(cands)
+            if k not in drop and not (c.kind in _EN_PUBLIC_NUMBER_KINDS and text[c.start:c.end] in series)]
+
+
 def detect_candidates(text: str, lang: Optional[str] = None,
                       shapes: Iterable[tuple[str, str]] = ()) -> list[Candidate]:
     """Every candidate from every structured detector (valid and invalid), unresolved.
@@ -3676,6 +3719,7 @@ def detect_candidates(text: str, lang: Optional[str] = None,
         out.extend(_find_shapes(text, shapes))
     if lang == "en":
         out = _prefer_ref_labels(text, out)  # 0.4.5 merge: a client or matter label names a reference
+        out = _en_public_numbers(text, out)  # 0.4.5 close-out (M4): securities and standards are public numbers
         out = _repeat_ids(text, out)  # 0.4.5 round 2 (ids): an identifier found once, again where written the same
     return out
 

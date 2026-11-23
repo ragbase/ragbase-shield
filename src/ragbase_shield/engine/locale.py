@@ -2641,6 +2641,24 @@ def _x_after_person(text: str, xs: int, vs: int, persons: frozenset[str]) -> int
     return cut
 
 
+_X_GIVEN_OF_RE = re.compile(r"(?P<g>[A-Z][a-z'’\-]+)[ \u00a0](?P<s>[A-Z][\w'’\-]+)[ \u00a0]of[ \u00a0](?=[A-Z@])")
+
+
+def _x_after_given_name(text: str, xs: int, vs: int, b: Bundle) -> int:
+    """0.4.5 close-out of round 2 (M6): a case name gives a person by the surname and a body by its full name; it
+    never opens with "<given name> <surname> of <body>" (The Bluebook rule 10.2.1(g), OSCOLA 2.1.1). So when party X
+    holds that form with a first name of the lexicon ("Orla Fenwick of Marrowby LLP v Castell [2020] ..."), the
+    person is no part of the case name: party X starts at the body. "Mayor of Kessock", "Bank of Avalon" and
+    "Governors of Halbrook School" open with no first name and keep their start."""
+    if " of " not in text[xs:vs]:
+        return xs
+    for m in _X_GIVEN_OF_RE.finditer(text, xs, vs):
+        if (m.start() == xs or text[m.start() - 1] in " \u00a0") and is_first_name(m.group("g"), b) \
+                and _low(m.group("s")) not in b.org_generic:
+            xs = m.end()  # also after the words before the name ("The statement of <given> <surname> of ...")
+    return xs
+
+
 def _word_span(text: str, s: int, e: int) -> tuple[int, int]:
     """``[s, e)`` without the spaces and punctuation at its ends."""
     while s < e and not (text[s].isalnum() or text[s] == "@"):
@@ -2699,6 +2717,7 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
         if persons is None:
             persons = _title_persons(text)
         xs = _x_after_person(text, xs, vm.start(), persons)
+        xs = _x_after_given_name(text, xs, vm.start(), b)
         while xs < vm.start() and not text[xs].isalnum() and not (text[xs] == "@" and _WORDCH_RE.match(text, xs + 1)):
             xs += 1  # round 2 (refs): "@Home Lettings Ltd" keeps its "@"
         if xs >= vm.start():
@@ -2854,6 +2873,7 @@ def law_name_intervals_en(text: str) -> IntervalSet:
     County" when a client company is "Pinellas Bay Awning LLC"). English texts only."""
     b = bundle("en")
     spans: list[tuple[int, int]] = []
+    scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE, _COURT_SEAT_RE, _DISTRICT_RE):
         for m in rx.finditer(scan):
             spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
@@ -2873,7 +2893,6 @@ def law_name_intervals_en(text: str) -> IntervalSet:
 
 def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int, int]], *,
                            release: Collection[str] = ()) -> IntervalSet:
-    scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
     """Original-text intervals that the English rules and the NER must never mask: whitelist phrases
     (courts, agencies, statutes, vendors), court and public-body patterns, named acts and codes, section
     references. ``release`` (v0.4, P1): folded whitelist phrases that this text's dossier may mask (the vendor that
@@ -2885,6 +2904,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         if released and phrase in released:
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
+    scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE):
         for m in rx.finditer(scan):
             spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
@@ -2894,6 +2914,9 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
     spans.extend(_place_spans(text, b))
     spans.extend(_citation_spans(text, b))
     spans.extend(_refs_spans(text, b))  # round 2 (refs): US counties, rules by number
+    from .detectors_addr_en import ie_county_spans  # here: that module imports the detectors
+
+    spans.extend(ie_county_spans(text))  # 0.4.5 close-out (M7): "Co. Clare", "County Kerry" are places
     if "(" in text:
         terms = {m.group("t") for m in _CLASS_TERM_RE.finditer(text)
                  if not any(is_distinctive(w, b) and _low(w) not in _CLASS_SCOPE_WORDS
@@ -2903,7 +2926,6 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
                 spans.append((m.start(), m.end()))
     spans.extend(_statute_alias_spans(text, spans))
     spans.sort()
-    scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
     merged: list[list[int]] = []
     for s, e in spans:
         if merged and s <= merged[-1][1]:
@@ -2914,9 +2936,6 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         out.add(s, e)
     return out
 
-    from .detectors_addr_en import ie_county_spans  # here: that module imports the detectors
-
-    spans.extend(ie_county_spans(text))  # 0.4.5 close-out (M7): "Co. Clare", "County Kerry" are places
 
 # ---------------------------------------------------------------------------
 # 6. Per-language regexes for the masker (title and salutation before a known name)

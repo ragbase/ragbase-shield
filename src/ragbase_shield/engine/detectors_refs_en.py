@@ -198,6 +198,9 @@ def find_en_refs(text: str) -> Iterator["Candidate"]:
             continue  # "caveator (no. X)": a bracket opened before the marker must close after the value
         g = _LEADER_RE.match(text, lab.end()) or (_GAP2_RE if num else _GAP_RE).match(text, lab.end())
         found = _value_at(text, g.end())
+        if num or word == "tracking" and marked:
+            # close-out of round 2 (M5): after a number marker the value may be written with spaces
+            found = _spaced_value_at(text, g.end(), word == "tracking") or found
         if found is None:
             continue
         s, e = found
@@ -231,6 +234,50 @@ def find_en_refs(text: str) -> Iterator["Candidate"]:
                 break
             yield det.Candidate(s2, e2, "CASE_REF", True, pr, "en_ref_label")
             pos = e2
+
+
+# Close-out of round 2 (M5): values written with spaces after a number marker.
+# - A letter prefix, a space, then the number ("Accident report no. ARN 2026/4471", "Incident number INC 25/00871"):
+#   police forces, insurers and courts print the series letters apart from the number. The prefix is 2 to 5
+#   capitals and is no public series (statutory instruments, EU acts, standards), no currency and no common word in
+#   capitals; the number has a separator or 6 digits.
+# - A carrier tracking number in groups ("1Z 999 AA1 01 2345 6784", "9400 1118 9922 3301 4471 02", "AK 1234 5678
+#   9GB": UPS, USPS IMpb and UPU S10 print forms): 2 to 8 groups of capitals and digits, each later group with a
+#   digit, 10 to 34 characters and 8 digits or more in all. Only after a tracking label.
+_PREFIX_SPACE_RE = re.compile(r"(?P<p>[A-Z]{2,5})[ \u00a0](?=\d)")
+_PREFIX_STOP = frozenset({
+    "NO", "NOS", "THE", "AND", "OF", "FOR", "IS", "WAS", "TO", "IN", "ON", "AT", "BY", "IF", "OR", "AS", "PAGE",
+    "ITEM", "PART", "FORM", "RULE", "ACT", "ART", "SEC", "SI", "SSI", "SR", "NISR", "UKSI", "WSI", "ASP", "EU",
+    "EC", "EEC", "OJ", "ISO", "IEC", "BS", "EN", "DIN", "ANSI", "ASTM", "IEEE", "CPR", "PD", "USC", "CFR", "ECF",
+    "USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "NZD", "SEK", "NOK", "DKK", "ZAR", "INR", "HKD", "SGD", "AED",
+})
+_TRACKING_GROUPS_RE = re.compile(
+    r"(?P<v>[A-Z0-9]{1,6}(?:[ \u00a0](?=[A-Z0-9]{1,6}(?![\w]))[A-Z0-9]*\d[A-Z0-9]*){1,7})(?![\w])"
+)
+
+
+def _spaced_value_at(text: str, pos: int, tracking: bool) -> "tuple[int, int] | None":
+    """A value with spaces that starts at ``pos`` (see above), or None."""
+    if tracking:
+        t = _TRACKING_GROUPS_RE.match(text, pos)
+        if t is not None:
+            v = t.group("v")
+            if 10 <= sum(c.isalnum() for c in v) <= 34 and sum(c.isdigit() for c in v) >= 8:
+                return t.start("v"), t.end("v")
+    m = _PREFIX_SPACE_RE.match(text, pos)
+    if m is None or m.group("p") in _PREFIX_STOP:
+        return None
+    tail = _value_at(text, m.end())
+    if tail is None:
+        return None
+    number = text[tail[0]:tail[1]]
+    digits = sum(c.isdigit() for c in number)
+    if digits < 4 or not (digits >= 6 or re.search(r"\d[/\-]\d", number)) or _value_refused(text, *tail, number) \
+            and not _INSTRUMENT_RE.fullmatch(number) and not _YEAR_RANGE_RE.fullmatch(number):
+        return None
+    if det._DATE_SHAPE_RE.fullmatch(number) or _EU_CASE_RE.fullmatch(number):
+        return None
+    return m.start(), tail[1]
 
 
 def _value_end(text: str, pos: int) -> int:
