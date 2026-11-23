@@ -5182,6 +5182,7 @@ ashish	M
 asif	M
 awa	F
 babatunde	M
+barnaby	M
 bartosz	M
 beckett	M
 bentley	M
@@ -5241,6 +5242,7 @@ faisal	M
 fang	F
 farhan	M
 fatou	F
+felicity	F
 femi	M
 feng	M
 ffion	F
