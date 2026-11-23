@@ -813,6 +813,18 @@ class Masker:
             # "grelmont quay") gets no partial variant made of English common words: no sighting shows such a
             # word as a name ("meadow" of "meadow vane" stays a word; "grelmont" of "grelmont quay" stays a variant)
             variants = [v for v in variants if not (v.partial and all(_en_common_word(t) for t in v.tokens))]
+        if kind == "ORG" and self._lang == "en" and not (source == "ner" and not confirmed):
+            # repair of round 2 (leaks S1): the name without its covered legal form is a short form of the company
+            # ("exe valley" for "Exe Valley Building Society"), with the variants of that shorter name
+            core = en_orgs.name_without_covered_form(value)
+            if core is not None and not (len(core.split()) == 1 and cg.dictionary_word(fold_word(core))):
+                extra = {(v.tokens, v.need): v for v in self._variants("ORG", core)
+                         if not (v.partial and all(_en_common_word(t) or cg.dictionary_word(t) for t in v.tokens))}
+                # the whole short name replaces the partial reading of the same words ("exe valley": any case)
+                variants = [v for v in variants if not (v.partial and (v.tokens, v.need) in extra
+                                                        and not extra[(v.tokens, v.need)].partial)]
+                have = {(v.tokens, v.need) for v in variants}
+                variants += [v for k, v in extra.items() if k not in have]
         if kind in _SLOT_KINDS:
             # v0.3 (S2): a login name or an identifier is found again only in its own slot (after "@", after a
             # label, or shaped like an id), never as a word of the prose: the handle "octavia" does not hide the
@@ -1904,6 +1916,8 @@ class Masker:
                 d.dropped = True  # v0.4.5: "Surname First" over a line break, or a list read as "Surname, First"
             elif en_terms is not None and self._en_contract_word(text, d, en_terms):
                 d.dropped = True  # v0.4.5 r2: a defined term, a contract word or a US state is not a name
+            elif lang == "en" and d.kind == "ORG" and self._en_org_lower_word(text, d):
+                d.dropped = True  # repair of round 2 (leaks S4): one ordinary lower-case word of a company name
             elif lang == "en" and d.kind == "PERSON" and self._en_not_a_mention(text, d):
                 d.dropped = True  # repair of round 2 (leaks S11, S12): an ordinary word, an exhibit mark, a title
             elif lang == "en" and self._t5_drop(text, d):
@@ -1925,16 +1939,42 @@ class Masker:
     # v0.4.5 round 2 (English only): contract words and US states are not names (see ``en_orgs``)
     # ------------------------------------------------------------------
 
+    def _en_org_lower_word(self, text: str, d: _Cand) -> bool:
+        """Repair of round 2 (leaks S4), English only. A lower-case match of the first words of a known company
+        ("mourne" of "Mourne Shield Insurance") first grows over the next words of the same name written right
+        after it ("mourne shield"): the longest short form is one mention. Then True (drop) when what is left is
+        ONE ordinary English word in lower case ("the lone ranger" with a company "Lone Mesa Capital"): such a
+        word alone is never a mention of the company."""
+        surface = text[d.start:d.end]
+        full = d.full_text or ""
+        if not surface or surface != surface.lower() or not full or (d.need or "").endswith("_en"):
+            return False
+        words = [fold_word(w) for w in _EN_NAME_WORD_RE.findall(full)]
+        toks = [fold_word(w) for w in _EN_NAME_WORD_RE.findall(surface)]
+        n = len(toks)
+        at = next((i for i in range(len(words) - n + 1) if words[i:i + n] == toks), -1)
+        if at >= 0:
+            j, e = at + n, d.end
+            while j < len(words):
+                m = _EN_NEXT_LOWER_WORD_RE.match(text, e)
+                if m is None or fold_word(m.group(1)) != words[j]:
+                    break
+                e, j = m.end(), j + 1
+            if e != d.end:
+                d.end = e
+                d.surface = text[d.start:d.end] if hasattr(d, "surface") else None
+                surface = text[d.start:d.end]
+        return len(full.split()) >= 2 and cg.lower_common_word(surface)
+
     def _en_not_a_mention(self, text: str, d: _Cand) -> bool:
         """Repair of round 2 (leaks S11, S12), English only. A dictionary match of a known person is not a mention
         of that person when:
-        - it is one ordinary English word written in lower case in formal prose, and the person's name has two
-          words or more ("The police gave chase" with a Mr Chase in the file): decided change (4) for a part of a
-          name. Chat-like text keeps the lower-case rule, and so does a word right after a title or "@";
         - it is a group of capitals glued to a digit or a letter ("Exhibits BGT1 to BGT3"): an exhibit mark, a
           reference of the file (LABELS.md), not the initials of the person;
         - it is a group of capitals that is a professional title, right after a possessive or a determiner ("our
-          client's CPA", "the CFO")."""
+          client's CPA", "the CFO").
+        An ordinary word in lower case that is the surname of a person of the file ("gave chase") keeps the rule of
+        0.4 (T5: masked unless the folder shows the word in ordinary use): no decision changes it."""
         surface = text[d.start:d.end]
         if not surface or (d.need or "").endswith("_en"):
             return False  # the English forms of ``en_people`` have their own context tests
@@ -1943,14 +1983,7 @@ class Masker:
                 return True
             if surface in _EN_TITLE_INITIALS and _EN_POSSESSIVE_BEFORE_RE.search(text, max(0, d.start - 16), d.start):
                 return True
-            return False
-        full = d.full_text or ""
-        if len(full.split()) < 2 or not cg.lower_common_word(surface) or self._chat_text(text):
-            return False
-        before = text[max(0, d.start - 24):d.start]
-        if before.endswith("@") or self._title_re().search(before) or _EN_LOWER_TITLE_BEFORE_RE.search(before):
-            return False
-        return True
+        return False
 
     def _en_contract_word(self, text: str, c: _Cand, terms: "en_orgs.DefinedTerms") -> bool:
         """A person or company find of the model or of the dossier's known names that is a defined term of this
@@ -4363,8 +4396,8 @@ _INITIAL_NEEDS = ("dotted", "ini_ctx", "inits", "acro")
 # counsel, finance director, vice president, personal assistant, member of parliament).
 _EN_TITLE_INITIALS = frozenset({"CPA", "CFO", "CEO", "COO", "CTO", "CIO", "CMO", "CLO", "QC", "KC", "JP", "MD", "GP",
                                 "GC", "FD", "VP", "PA", "MP", "HR", "IT"})
-_EN_LOWER_TITLE_BEFORE_RE = re.compile(r"(?i)(?<![\w])(?:mr|mrs|ms|mx|miss|dr|prof|sir|dame|lord|lady|judge|justice)"
-                                       r"\.?[ \t\u00a0]+$")
+_EN_NAME_WORD_RE = re.compile(r"[^\W_][\w'’]*")
+_EN_NEXT_LOWER_WORD_RE = re.compile(r"[ \t\u00a0]([a-z][a-z'’]*)(?![\w'’\-])")
 _EN_POSSESSIVE_BEFORE_RE = re.compile(r"(?:['’]s|s['’]|(?<![\w])(?:[Tt]he|[Aa]n?|[Oo]ur|[Yy]our|[Tt]heir|[Hh]is|"
                                       r"[Hh]er|[Ii]ts|[Mm]y))[ \t\u00a0]+$")
 

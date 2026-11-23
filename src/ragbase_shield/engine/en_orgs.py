@@ -121,6 +121,28 @@ def _letters_ok(tok: str) -> bool:
     return True
 
 
+def name_without_covered_form(value: str) -> Optional[str]:
+    """Repair of round 2 (leaks S1): the company name ``value`` without the covered legal form at its end ("Exe
+    Valley Building Society" -> "Exe Valley", "Tullagreen Marine DAC" -> "Tullagreen Marine"), or None when it has
+    no such form or nothing distinctive is left. People name a company by this short form, also in lower case in
+    a chat."""
+    words = value.split()
+    core: Optional[list[str]] = None
+    folded = [fold_word(w.rstrip(",.")) for w in words]
+    for phrase in sorted(COVERED_SPELLED, key=len, reverse=True):
+        n = len(phrase)
+        if len(words) > n and tuple(folded[-n:]) == phrase:
+            core = words[:-n]
+            break
+    if core is None and len(words) > 1 and _key(words[-1].rstrip(",")) in COVERED_FORMS \
+            and folded[-1] not in ("company", "companies") and _letters_ok(words[-1]):
+        core = words[:-1]
+    if not core:
+        return None
+    out = " ".join(core).rstrip(" ,")
+    return out if len(out) >= 4 and out[:1].isupper() else None
+
+
 def cover_form_end(text: str, end: int) -> Optional[int]:
     """End of a covered legal form written right after a company name that ends at ``end`` (same line), or None.
 

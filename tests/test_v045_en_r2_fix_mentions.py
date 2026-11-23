@@ -1,7 +1,7 @@
 """v0.4.5 round 2 repair (review "leaks" S8, S9, S11, S12): what is and what is not a mention of a known name.
 
-S11: an ordinary English word in lower case in formal prose is not the person whose surname it is ("The police gave
-chase"); a professional title after a possessive is not the initials of a person ("our client's CPA"). S12: capitals
+S11: a professional title after a possessive is not the initials of a person ("our client's CPA"); the lower-case
+surname word keeps the rule of 0.4 (no decision changes it). S12: capitals
 glued to a digit are an exhibit mark, not initials ("Exhibits BGT1 to BGT3"). S9: the Welsh and Gaelic particles
 stay inside the name after dotted initials ("R. ab Owain") and after a given name ("Calum Mac an Aba"). S8: a company
 with a legal form whose name starts with a building name is a company ("Fairmead Court Management Ltd"). Invented
@@ -16,26 +16,12 @@ def _m(locale: str = "en") -> Masker:
     return Masker(MemoryStore(locale=locale), locale=locale, use_ner=False)
 
 
-def test_ordinary_lower_case_word_in_formal_prose_is_not_the_person():
-    text = ("Mr Osric Chase called. The police gave chase. Ms Ottilie Marsh wrote. The marsh at the rear floods. "
-            "Mr Ansgar Wells signed. The wells on the land are dry.\n")
+def test_lower_case_surname_word_keeps_the_rule_of_0_4():
+    # review "leaks" S11, first part: NOT changed. 0.4 (T5) masks a lower-case word that is the surname of a person
+    # of the file unless the folder shows the word in ordinary use; no decision reverses that rule.
     m = _m()
-    out = m.mask(text).text
-    assert "gave chase" in out and "The marsh at" in out and "The wells on" in out, out
-    assert "Osric" not in out and "Ottilie" not in out and "Ansgar" not in out
-    assert m.unmask(out) == text
-
-
-def test_the_surname_with_a_capital_or_after_a_title_is_still_the_person():
-    out = _m().mask("Mr Osric Chase called. Later Chase wrote again. I spoke to mr chase on Monday.\n").text
-    assert "Chase" not in out and "mr chase" not in out, out
-
-
-def test_lower_case_surname_in_a_chat_is_still_the_person():
-    m = _m()
-    m.mask("Mr Osric Chase is the tenant.\n")
-    out = m.mask("hey\nchase rang again\nsays the deed is lost\nthx\n").text
-    assert "chase" not in out, out
+    out = m.mask("Mr Kestrel Roster signed the lease on Monday. Please send the roster to Roster today.\n").text
+    assert "roster" not in out.lower().replace("kestrel", ""), out
 
 
 def test_capitals_glued_to_a_digit_are_an_exhibit_mark():
@@ -76,3 +62,26 @@ def test_french_lower_case_name_rule_is_unchanged():
     m2 = _m("fr")
     m2.mask("Monsieur Yann Marchand est le locataire.\n")
     assert a == m2.mask("le marchand de biens a signé. marchand a rappelé hier.\n").text
+
+
+def test_short_form_without_the_covered_legal_form_in_a_chat():
+    # review "leaks" S1: the form of one jurisdiction joined the stored name; the name without it is still a mention
+    m = _m()
+    m.mask("Lender: Exmoor Vale Building Society, roll number 7039/158260.\n")
+    out = m.mask("brisa: yes. exmoor vale want the roll number 7039/158260\n").text
+    assert "exmoor vale" not in out and "7039" not in out, out
+    m = _m()
+    m.mask("We act against Tullagreen Marine DAC.\n")
+    assert "tullagreen marine" not in m.mask("ok. tullagreen marine paid today\n").text
+
+
+def test_longest_lower_case_short_form_is_one_mention_and_one_word_alone_is_none():
+    # review "leaks" S4
+    m = _m()
+    m.mask("We act against Mourneside Shield Insurance DAC.\n")
+    out = m.mask("tell him to go through mourneside shield\n").text
+    assert "shield" not in out and "mourneside" not in out, out
+    m = _m()
+    m.mask("We act for Lone Mesa Capital LLC.\n")
+    out = m.mask("lone mesa has the money. the lone ranger joke was old\n").text
+    assert "lone mesa" not in out and "the lone ranger joke" in out, out
