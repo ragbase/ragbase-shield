@@ -122,7 +122,7 @@ KEEP_ALIVE = [
     ('K08', 'Firm reference no. 788123 appears on the FCA register.', ['788123']),
     ('K11', 'Pay Lakeside Federal Credit Union, account no. 0012233445, by Friday.', ['0012233445']),
     ('K11', 'Routing & Transit No. 322271627 appears on the cheque.', ['322271627']),
-    ('K11', 'Ashby Mutual Building Society (account 33221144) froze the funds.', ['33221144']),
+    ('K11', 'Ellerby Mutual Building Society (account 33221144) froze the funds.', ['33221144']),
     ('K13', 'registration number YD15 HRK was on the parking ticket', ['YD15 HRK']),
     ('K13', 'a grey Ford Fiesta, reg FG63 KLM, was parked outside', ['FG63 KLM']),
     ('K13', 'Northern Ireland registration KAZ 4412 was recorded by the PSNI.', ['KAZ 4412']),

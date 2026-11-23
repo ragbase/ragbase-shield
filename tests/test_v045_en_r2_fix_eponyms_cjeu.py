@@ -53,7 +53,7 @@ def test_eponym_sentences_of_the_reviews(text):
 
 
 def test_a_person_with_the_name_of_a_weak_eponym_is_still_masked():
-    out = _mask("We act for Mr Alford Brackenthwaite. Mr Ogden Hartsell wrote. Ms Jameel Thistlewood-Voss replied.\n")
+    out = _mask("We act for Mr Alford Brackenthwaite. Mr Ogden Hartsell wrote. Ms Jameel Thistlewood-Garroway replied.\n")
     assert "Brackenthwaite" not in out and "Hartsell" not in out and "Thistlewood" not in out
 
 
