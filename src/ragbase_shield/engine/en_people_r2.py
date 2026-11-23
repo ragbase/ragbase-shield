@@ -249,6 +249,9 @@ _GA_SPELLING_RE = re.compile(r"(?:[bcdfgmpst]h|a[io]|e[aio]|i[aou]|oi|u[ai])")
 _GIVEN_BEFORE_RE = re.compile(r"([A-Z" + _ACC[:5] + r"][\w'’\-]*)[ \t]$")
 
 
+_POSSESSIVE_TAIL_RE = re.compile(r"['’]s?$")
+
+
 def gaelic_names(text: str) -> list[tuple[int, int]]:
     """PERSON spans of Gaelic surnames, with the given name right before them when it is a name word. A plain
     particle ("Mac", "Nic", "Mag", "Ua") before an unmutated name word needs a name cue: a first name of the lexicon
@@ -264,6 +267,12 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
         if not name[:1].isupper() and not re.match(r"(?:bh|[tnhmgbd])-?[A-Z" + _ACC[:5] + r"]", name):
             continue
         s, e = m.start(), m.end()
+        tail = _POSSESSIVE_TAIL_RE.search(name)
+        if tail is not None:  # "Ó Súilleabháin's car": the possessive is no part of the name
+            e -= len(tail.group())
+            name = name[:-len(tail.group())]
+            if len(name) < 2:
+                continue
         g = _GIVEN_BEFORE_RE.search(text, max(0, s - 40), s)
         cue_before = bool(g) and (fold_word(g.group(1)) in b.titles or (
             fold_word(g.group(1)) in b.all_first_names and fold_word(g.group(1)) not in b.stopwords))
@@ -284,6 +293,9 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
             if _company_after(text, m2.end(1), b):
                 continue  # "Ó Ceallaigh Ruane Solicitors": the company rules take the firm
             e = m2.end(1)  # close-out of round 2 (N10): "Ó Ceallaigh Ruane, solicitors": a firm of two surnames
+            tail2 = _POSSESSIVE_TAIL_RE.search(m2.group(1))
+            if tail2 is not None:
+                e -= len(tail2.group())
         if g and _given_like(g.group(1), b) and fold_word(g.group(1)) not in b.titles:
             s = g.start(1)
         out.append((s, e))
@@ -314,7 +326,11 @@ _LETTER_LABELS = frozenset("""
     paragraph para clause form rule box plot unit block flat note figure table chapter division series level room
     gate platform page row column stage list group team zone area sch app vitamin hepatitis model version vol
     volume track route war tier
+    count subchapter subsection subtitle subpart subdivision subparagraph subclause title book canon amendment
+    directive regulation order protocol recital proviso
 """.split())
+# Letters that are also Roman numerals: after a division word a numeral with a dot is a number ("Count V.").
+_ROMAN_LETTERS = frozenset("IVXLCDM")
 _INITIALS_NAME_RE = re.compile(
     r"(?<![\w.\-'’])(?P<ini>(?:[A-Z]\.[ \t]?){1,3})(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
     r"ter|le|la|bin|ibn|al)[ \t]+){0,3})"
@@ -379,8 +395,17 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
         given, sur = m.group("given"), m.group("sur")
         if not _given_like(given, b) or not _surname_like(sur, b):
             continue
-        if fold_word(given) in _LETTER_LABELS:
+        given_low = fold_word(given)
+        if given_low in _LETTER_LABELS:
             continue
+        if given_low not in b.all_first_names:
+            from . import en_cross_guard  # local: en_cross_guard imports locale
+
+            if en_cross_guard.dictionary_word(given_low):
+                continue  # "Canon V. Diligence": an English word of the public dictionary is no given name
+            if m.group("ini")[0] in _ROMAN_LETTERS and en_cross_guard.dictionary_word(
+                    fold_word(re.sub(r"['’]s$", "", sur))):
+                continue  # "Lemma V. Timekeepers": a Roman numeral, then an English word
         if _company_after(text, m.end(), b):
             continue
         out.append((m.start(), m.end()))
