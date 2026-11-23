@@ -670,6 +670,10 @@ _ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixt
 # "Retail Park", "Industrial Estate", "Trading Estate", "Business Centre": Ordnance Survey Open Names local types of
 # business and industrial sites). A site name is masked whole, never in part.
 _SITE_HEADS = frozenset({"campus", "park", "estate", "centre", "center", "village", "quarter", "hub"})
+# 0.4.5 (close-out of round 2, N8): the heads of member bodies of the [suffix] list (clubs, societies, associations,
+# pension schemes). They make a company only with a word of their own name ("Halberton Golf Club"), never with plain
+# or place words alone ("the Royal Society", "the Residents Association", "Leeds Golf Club" stays a public name).
+_MEMBER_BODY_HEADS = frozenset({"club", "society", "association", "scheme"})
 # 0.4.5 (close-out of round 2, N4): head words of courts, court lists, chambers and public bodies. After a title
 # adjective ("General Regulatory Chamber") or after "and Companies" ("Insolvency and Companies List") they end the
 # name of a body, never of a person or a firm (HMCTS court and list names; Tribunals, Courts and Enforcement Act 2007).
@@ -1749,9 +1753,7 @@ class _Rules:
 
     def plain_word(self, t: _Tok) -> bool:
         """0.4.5 (N4): an ordinary word of the public dictionary (``en_cross_guard``), no first name of the lists."""
-        from . import en_cross_guard  # local: en_cross_guard imports this module
-
-        return t.low not in self.b.all_first_names and en_cross_guard.dictionary_word(t.low)
+        return t.low not in self.b.all_first_names and _plain_en(t.low)
 
     def dict_word(self, low: str) -> bool:
         b = self.b
@@ -1797,6 +1799,9 @@ class _Rules:
             if all(h.low in self.b.vocab and h.low not in self.b.common_words and h.low not in self.b.places
                    and h.low not in self.b.all_first_names and not h.upper for h in heads):
                 continue
+            if self.b.lang == "en" and t.low in _MEMBER_BODY_HEADS \
+                    and not any(self.distinctive(h) and not self.plain_word(h) for h in heads):
+                continue  # 0.4.5 (N8): "the Royal Society", "the Residents Association": no own name, no company
             if self.suffix_not_a_name(run, s, i):
                 continue  # v0.4.5 (legal): a job title, a document title or a clause heading
             end = t
@@ -2098,6 +2103,56 @@ _ACT_RE = re.compile(
     r"(?<![\w])(?:" + _CAPW + r" ){1,6}(?:Act|Acts|Regulations?|Code|Rules|Directive|Ordinance|Statute|Amendment)"
     r"(?:,? (?:of )?(?:19|20)\d{2})?(?![\w])"
 )
+# 0.4.5 (close-out of round 2, N8): the rule books of a private body or a person are no law. The words of an _ACT_RE
+# match, the end words of a rule book, and the heads of the bodies that keep members or funds and write rule books.
+_ACT_WORD_RE = re.compile(_CAPW)
+_RULE_BOOK_ENDS = frozenset({"Rules", "Regulations", "Regulation", "Code"})
+_RULE_BOOK_HEADS = frozenset({"club", "society", "association", "scheme", "trust", "academy", "fund", "foundation",
+                              "school", "college"})
+
+
+_PLAIN_PREFIXES = frozenset({"co", "re", "pre", "non", "sub", "inter", "multi", "anti", "post", "self", "cross",
+                             "counter"})
+
+
+def _plain_en(low: str) -> bool:
+    """0.4.5 (close-out of round 2): an ordinary word of the public dictionary (``en_cross_guard``), also when it is
+    written with hyphens ("co-operative", "self-help", "inter-county")."""
+    from . import en_cross_guard  # local: en_cross_guard imports this module
+
+    if en_cross_guard.dictionary_word(low):
+        return True
+    if "-" not in low:
+        return False
+    parts = [p for p in low.split("-") if p]
+    return bool(parts) and (en_cross_guard.dictionary_word("".join(parts))
+                            or all(p in _PLAIN_PREFIXES or en_cross_guard.dictionary_word(p) for p in parts))
+
+
+def _act_law_start(m: "re.Match[str]") -> int:
+    """Where the law starts in an ``_ACT_RE`` match. The rules of a private body ("the Halberton Golf Club Rules",
+    "the Kestrelwood Pension Scheme Rules": a word of the body's own name, then a member-body head, then "Rules",
+    "Regulations" or "Code") or of a person ("<Given> <Surname> Rules"): only the end word and its year are law, the
+    owner is a company or a person of the file. A public rule book has no own name word ("Civil Procedure Rules",
+    "Pension Protection Fund Rules", "LCIA Rules", "Football Association Rules", "Hague-Visby Rules") and keeps the
+    whole span; an Act always keeps it ("Sherman Act")."""
+    words = list(_ACT_WORD_RE.finditer(m.group(0)))
+    k = next((i for i in range(len(words) - 1, -1, -1) if words[i].group(0) in _RULE_BOOK_ENDS), None)
+    if k is None or k == 0:
+        return m.start()
+    b = bundle("en")
+
+    def own(w: str) -> bool:  # a word of a proper name: no English word, no place, no first name, no acronym
+        return is_distinctive(w, b) and not _plain_en(_low(w))
+
+    before = [w.group(0) for w in words[:k]]
+    for j, w in enumerate(before):
+        if _low(w) in _RULE_BOOK_HEADS and any(own(x) for x in before[:j]):
+            return m.start() + words[k].start()  # "the Halberton Golf Club" + "Rules"
+        if j + 1 < len(before) and _low(w) in b.all_first_names and own(before[j + 1]) and w[:1].isupper() \
+                and not w.isupper():
+            return m.start() + words[k].start()  # "Ansel Torvikson" + "Rules": a person
+    return m.start()
 # v0.4.5 (legal): places that are part of a court or a public body. "the Family Court sitting at Leeds" (HMCTS
 # court names), the US judicial districts ("Northern District of Ohio", 28 U.S.C. ch. 5), and the caption lines
 # written in capitals ("SOUTHERN DISTRICT OF OHIO", "STATE OF OHIO ) ss.:", "COUNTY OF KINGS").
@@ -2771,7 +2826,7 @@ def law_name_intervals_en(text: str) -> IntervalSet:
     spans: list[tuple[int, int]] = []
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE, _COURT_SEAT_RE, _DISTRICT_RE):
         for m in rx.finditer(text):
-            spans.append((m.start(), m.end()))
+            spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
     spans.extend(_statute_spans(text, b))
     spans.extend(_refs_spans(text, b))
     merged: list[list[int]] = []
@@ -2801,7 +2856,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE):
         for m in rx.finditer(text):
-            spans.append((m.start(), m.end()))
+            spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
     b = bundle("en")
     spans.extend(_nhs_spans(text, b))  # v0.4.5 (legal)
     spans.extend(_statute_spans(text, b))

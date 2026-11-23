@@ -346,6 +346,14 @@ collective
 network
 exchange
 marketplace
+# 0.4.5 (close-out of round 2, N8): the heads of private bodies that keep members and write their own rule books:
+# clubs, societies and associations (organisations in the OntoNotes 5.0 named-entity guidelines; UK housing
+# associations, Housing and Regeneration Act 2008) and occupational pension schemes (Pensions Act 2004 s.318).
+# A head alone or after plain words ("the Golf Club", "the Law Society") names no company.
+club
+society
+association
+scheme
 # tokens that join two names into a firm ("Smith & Wesson", "Baker and McKenzie")
 &
 and
