@@ -2534,6 +2534,14 @@ _CITE_AFTER_RE = re.compile(
     # keeps readable: ", No. 1:19-cv-01234 (S.D.N.Y. Jan. 2, 2020)", ", No. 19-1234, 2020 WL 123456 (...)". The
     # court and date parenthetical is required, so the title of the client's own matter ("A v B, No. 4471")
     # stays maskable.
+    # repair of round 2 (law_french B2): the Court of Justice of the European Union. A case is cited by its
+    # name with the European Case Law Identifier (Council conclusions 2011/C 127/01: "EU:C:2015:650",
+    # "ECLI:EU:T:2019:1"), the European Court Reports ("[2010] ECR I-13849") or the case number in brackets
+    # ("(Case C-466/12)", "(Joined Cases C-293/12 and C-594/12)") right after the name
+    r"|,?[  ]\(?(?:ECLI:)?EU:[CTF]:(?:19|20)\d{2}:\d{1,4}\)?"
+    r"|,?[  ]\[(?:19|20)\d{2}\][  ]ECR[  ](?:I{1,2}-)?\d{1,5}"
+    r"|,?[  ]\((?:Joined[  ])?Cases?[  ][CTF][\-‑–]\d{1,4}/\d{2}(?:[  ]P{1,2}U?)?"
+    r"(?:(?:,[  ]|[  ]and[  ]|[  ]to[  ])[CTF][\-‑–]\d{1,4}/\d{2}(?:[  ]P{1,2}U?)?){0,4}\)"
     r"|,[  ]Nos?\.[  ][\w:.\-–/]{1,30}(?:,[  ](?:19|20)\d{2}[  ](?:WL|LEXIS)[  ]\d{1,8})?"
     r"[  ]\([^()\n]{0,40}(?:19|20)\d{2}\)"
 )

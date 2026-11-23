@@ -99,3 +99,48 @@ Molineux | weak | hearing, evidence, ruling | People v Molineux 168 N.Y. 264 (19
 Pitchess | strong | motion | Pitchess v Superior Court 11 Cal. 3d 531 (1974)
 Marsden | weak | motion, hearing | People v Marsden 2 Cal. 3d 118 (1970)
 Romero | weak | motion | People v Superior Court (Romero) 13 Cal. 4th 497 (1996)
+# ---- Repair of round 2 (reviews "law_french" B2 and S5, "general_speed_diff" S4): more glossary eponyms
+Alford | weak | plea, pleas | North Carolina v. Alford, 400 U.S. 25 (1970)
+Ogden | weak | tables, table, rate, multiplier, multipliers | Actuarial Tables for Personal Injury (Sir Michael Ogden QC, 1984)
+Jameel | weak | abuse, jurisdiction, application | Jameel v Dow Jones & Co [2005] EWCA Civ 75
+Corwin | weak | cleansing, doctrine | Corwin v. KKR Financial Holdings LLC, 125 A.3d 304 (Del. 2015)
+Mathews | weak | balancing, test, factors | Mathews v. Eldridge, 424 U.S. 319 (1976)
+McKenzie | weak | friend, friends | McKenzie v McKenzie [1971] P 33
+Newton | weak | hearing, hearings | R v Newton (1982) 77 Cr App R 13
+Scott | weak | schedule, schedules | Official Referee G A Scott KC (the Scott schedule of the Technology and Construction Court Guide)
+Isaac Wunder | weak | order, orders | Wunder v Hospitals Trust (1940) Ltd, Supreme Court of Ireland, 1967
+Marvin | weak | hearing, claim, action | Marvin v. Marvin, 18 Cal. 3d 660 (1976)
+Lucas | weak | direction, directions | R v Lucas [1981] QB 720
+Benjamin | weak | order, orders | Re Benjamin [1902] 1 Ch 723
+Sabine Pilot | weak | doctrine, claim, exception | Sabine Pilot Service, Inc. v. Hauck, 687 S.W.2d 733 (Tex. 1985)
+Revlon | weak | duties, duty, review, mode | Revlon, Inc. v. MacAndrews & Forbes Holdings, Inc., 506 A.2d 173 (Del. 1986)
+Jackson | weak | reforms, reform | Review of Civil Litigation Costs: Final Report (Jackson LJ, 2009)
+Turnbull | weak | direction, directions, warning, guidelines | R v Turnbull [1977] QB 224
+Galbraith | weak | submission, test | R v Galbraith [1981] 1 WLR 1039
+Goodyear | weak | indication, indications | R v Goodyear [2005] EWCA Crim 888
+Vye | weak | direction, directions | R v Vye [1993] 1 WLR 471
+Riddick | weak | principle, undertaking | Riddick v Thames Board Mills Ltd [1977] QB 881
+Gourley | weak | principle, deduction | British Transport Commission v Gourley [1956] AC 185
+Braganza | weak | duty, duties, principle | Braganza v BP Shipping Ltd [2015] UKSC 17
+Francovich | weak | damages, claim, liability | Joined Cases C-6/90 and C-9/90 Francovich v Italy [1991] ECR I-5357
+Marleasing | weak | principle, interpretation | Case C-106/89 Marleasing SA v La Comercial [1990] ECR I-4135
+Zambrano | weak | carer, carers, right | Case C-34/09 Ruiz Zambrano v ONEm [2011] ECR I-1177
+Markman | weak | hearing, hearings, order, ruling | Markman v. Westview Instruments, Inc., 517 U.S. 370 (1996)
+Pinkerton | weak | liability, instruction, doctrine | Pinkerton v. United States, 328 U.S. 640 (1946)
+Howey | weak | test | SEC v. W.J. Howey Co., 328 U.S. 293 (1946)
+Pickering | weak | balancing, test | Pickering v. Board of Education, 391 U.S. 563 (1968)
+Brandenburg | weak | test, standard | Brandenburg v. Ohio, 395 U.S. 444 (1969)
+Twombly | weak | standard, pleading, motion | Bell Atlantic Corp. v. Twombly, 550 U.S. 544 (2007)
+Iqbal | weak | standard, pleading, motion | Ashcroft v. Iqbal, 556 U.S. 662 (2009)
+Zubulake | weak | duty, factors, sanctions | Zubulake v. UBS Warburg LLC, 220 F.R.D. 212 (S.D.N.Y. 2003)
+Upjohn | weak | warning, warnings | Upjohn Co. v. United States, 449 U.S. 383 (1981)
+Tarasoff | weak | duty, warning, warnings | Tarasoff v. Regents of the University of California, 17 Cal. 3d 425 (1976)
+Cumis | weak | counsel | San Diego Navy Federal Credit Union v. Cumis Insurance Society, 162 Cal. App. 3d 358 (1984)
+Apprendi | weak | error, claim, rule | Apprendi v. New Jersey, 530 U.S. 466 (2000)
+Bruton | weak | rule, problem, error | Bruton v. United States, 391 U.S. 123 (1968)
+Crawford | weak | objection, violation | Crawford v. Washington, 541 U.S. 36 (2004)
+Massiah | weak | violation, claim | Massiah v. United States, 377 U.S. 201 (1964)
+Blockburger | weak | test | Blockburger v. United States, 284 U.S. 299 (1932)
+Unocal | weak | standard, review, test | Unocal Corp. v. Mesa Petroleum Co., 493 A.2d 946 (Del. 1985)
+Caremark | weak | claim, claims, duty, duties | In re Caremark International Inc. Derivative Litigation, 698 A.2d 959 (Del. Ch. 1996)
+Blasius | weak | review, standard | Blasius Industries, Inc. v. Atlas Corp., 564 A.2d 651 (Del. Ch. 1988)
