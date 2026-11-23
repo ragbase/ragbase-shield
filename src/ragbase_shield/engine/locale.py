@@ -663,6 +663,10 @@ _DOC_TITLE_WORDS = frozenset((
     "corporate company").split())
 # Titles that are also adjectives or nouns of contract titles ("Master Services Agreement", "General Terms").
 _TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
+# 0.4.5 (close-out of round 2, N11): the head noun of a named site after its type word ("Technology Campus",
+# "Retail Park", "Industrial Estate", "Trading Estate", "Business Centre": Ordnance Survey Open Names local types of
+# business and industrial sites). A site name is masked whole, never in part.
+_SITE_HEADS = frozenset({"campus", "park", "estate", "centre", "center", "village", "quarter", "hub"})
 # 0.4.5 (close-out of round 2, N4): head words of courts, court lists, chambers and public bodies. After a title
 # adjective ("General Regulatory Chamber") or after "and Companies" ("Insolvency and Companies List") they end the
 # name of a body, never of a person or a firm (HMCTS court and list names; Tribunals, Courts and Enforcement Act 2007).
@@ -1774,7 +1778,12 @@ class _Rules:
                 continue
             if self.suffix_not_a_name(run, s, i):
                 continue  # v0.4.5 (legal): a job title, a document title or a clause heading
-            self.add(run[s], t, "ORG", 4, "suffix")
+            end = t
+            if self.b.lang == "en" and i + 1 < n and run[i + 1].cap and run[i + 1].low in _SITE_HEADS \
+                    and not (run[i + 1].comma or run[i + 1].newline or run[i + 1].column) \
+                    and (i + 2 >= n or not run[i + 2].cap or run[i + 2].comma or run[i + 2].newline):
+                end = run[i + 1]  # 0.4.5 (N11): "Kilbride Technology Campus", "Halsey Retail Park": the whole site
+            self.add(run[s], end, "ORG", 4, "suffix")
 
     def rule_partnerships(self, run: list[_Tok]) -> None:
         """"Baker & McKenzie", "Smith, Jones & Rowe": surname-like words joined by "&"."""
