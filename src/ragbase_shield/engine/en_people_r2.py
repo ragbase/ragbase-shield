@@ -186,31 +186,29 @@ def _eponym_re() -> re.Pattern:
 
 
 @lru_cache(maxsize=1)
-def _eponym_first_words() -> tuple[str, ...]:
-    """The first word of every alternative of :func:`_eponym_re` (all are plain words)."""
+def _eponym_first_words() -> frozenset:
+    """The leading "capital and lower-case letters" part of every alternative of :func:`_eponym_re` ("Calderbank",
+    "Hastings" of "Hastings-Bass", "Mc" of "McKenzie")."""
     strong, weak = _eponyms()
     names = [*_TERM_DAYS, *_QUARTER_DAY_PHRASES, *_LAW_TERMS, *strong, *weak]
-    firsts = {re.match(r"[^\s]+", n).group() for n in names if n.strip()}
-    # a word that starts with another word of the set is found by the search for the shorter one
-    return tuple(sorted(f for f in firsts if not any(g != f and f.startswith(g) for g in firsts)))
+    return frozenset(_CAP_RUN_RE.match(n).group() for n in names if _CAP_RUN_RE.match(n))
+
+
+_CAP_RUN_RE = re.compile(r"[A-Z][a-z]*")
 
 
 def _eponym_matches(text: str) -> list:
-    """The matches of ``_eponym_re().finditer(text)``, found faster (repair of round 2, B1): a plain string search
-    for the first word of each entry, then the pattern at these places only. Same matches, same order."""
-    starts: set[int] = set()
-    find = text.find
-    for w in _eponym_first_words():
-        pos = find(w)
-        while pos >= 0:
-            starts.add(pos)
-            pos = find(w, pos + 1)
-    if not starts:
-        return []
+    """The matches of ``_eponym_re().finditer(text)``, found faster (repair of round 2, B1): one pass reads every
+    capital letter with the lower-case letters after it; the pattern is tried only where this run is the first
+    run of an entry. Every entry starts with a capital, so no match starts elsewhere. Same matches, same order."""
+    firsts = _eponym_first_words()
     rx = _eponym_re()
     out = []
     last = -1
-    for s in sorted(starts):
+    for cm in _CAP_RUN_RE.finditer(text):
+        if cm.group() not in firsts:
+            continue
+        s = cm.start()
         if s < last:
             continue
         m = rx.match(text, s)
@@ -777,12 +775,35 @@ def _line_end(text: str, k: int) -> int:
     return len(text) if le < 0 else le
 
 
+def _slot_matches(text: str) -> list:
+    """The matches of ``_SLOT_RE.finditer(text)``, found faster (repair of round 2, B1): the pattern can only
+    start at the start of a line or right after ". ", "; " or "/ ", so it is tried there only."""
+    starts = {0}
+    find = text.find
+    for mark, off in (("\n", 1), (". ", 2), ("; ", 2), ("/ ", 2)):
+        i = find(mark)
+        while i >= 0:
+            starts.add(i + off)
+            i = find(mark, i + 1)
+    out = []
+    last = -1
+    n = len(text)
+    for p in sorted(starts):
+        if p < last or p > n:
+            continue
+        m = _SLOT_RE.match(text, p)
+        if m is not None:
+            out.append(m)
+            last = m.end() if m.end() > p else p + 1
+    return out
+
+
 def _staff_groups(text: str) -> list[tuple[str, int, str, bool]]:
     """(group, start, source, strong) of every initials group found in a staff place of this text. ``source`` is
     "person" (a slot that only holds people), "mixed" (a slot that may hold a body), "ledger", "action", "signed",
     "hours" or "ref"; ``strong`` is True for a role in brackets ("XX (partner)") or a ledger timekeeper column."""
     out: list[tuple[str, int, str, bool]] = []
-    for m in _SLOT_RE.finditer(text):
+    for m in _slot_matches(text):
         src = "person" if m.group("person") else "mixed"
         k = m.end()
         le = _line_end(text, k)

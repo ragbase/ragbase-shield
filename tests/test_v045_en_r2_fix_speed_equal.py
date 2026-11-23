@@ -13,6 +13,8 @@ from ragbase_shield.engine import locale as lc
 from ragbase_shield.engine.normalize import finditer_at
 
 PAIRS = [
+    (lc._COURT_AT_RE, lc._COURT_AT_FIRSTS),
+    (lc._BLUEBOOK_WORDS_RE, lc._BLUEBOOK_FIRSTS),
     (lc._PERSON_TITLE_RE, lc._PERSON_TITLE_FIRSTS),
     (lc._TITLE_THEN_WORD_RE, lc._TITLE_FIRSTS),
     (lc._PROC_RE, lc._PROC_FIRSTS),
@@ -27,7 +29,11 @@ WORDS = ["Mr", "Mrs", "Ms", "Mx", "Miss", "Dr", "Sir", "Dame", "Lord", "Lady", "
          "Investigator", "Special Agent", "Police Constable", "Detective Constable", "Detective Sergeant",
          "Detective Inspector", "PC 4127", "PC", "DC", "DS", "DI", "DCI", "PCSO", "Tpr.", "Insp.", "Supt", "Dep.",
          "T.", "K.L.", "A. B. C.", "an", "na", "a'", "Giolla", "tSealgair", "Brackenthwaite", "Hartsell", "van",
-         "de", "Orla", "the", "and", "of", "v", "Co.", "Ltd", "4471", "x", "McHartsell", "MacBrack", "O'Hartsell"]
+         "de", "Orla", "the", "and", "of", "v", "Co.", "Ltd", "4471", "x", "McHartsell", "MacBrack", "O'Hartsell",
+         "County Court at", "Crown Courts at", "Magistrates' Court at", "Sheriff Court at", "Leeds", "upon", "Tyne",
+         "Fed. Reg.", "Code Ann.", "Stat. Ann.", "Rev. Stat. Ann.", "D. Del.", "E.D. Va.", "N.D.Cal.", "Del. Ch.",
+         "Lloyd's Rep", "Lloyd’s Rep IR", "Lloyd's List LR", "LTD.", "Fee earner:", "From:", "Prepared by", "ZW",
+         "QJT", "Attending:", "cc:", "Partner -", "1.", "- "]
 GLUE = [" ", " ", " ", "  ", "\t", "\n", ", ", ". ", ".", "-", "'", " ", "", "(", ") ", ": "]
 
 
@@ -194,3 +200,16 @@ def test_digit_run_scans_give_the_matches_of_the_patterns():
         if det._plain_case(t):
             assert [(m.start(), m.end()) for m in det._scan_at_stems(det._URL_RE, t, ("http", "www."))] == want
         det.drop_scan_memos()
+
+
+def test_slot_scan_and_initials_scan_give_the_matches_of_the_patterns():
+    for t in _texts():
+        want = [(m.start(), m.end(), m.lastgroup) for m in enr2._SLOT_RE.finditer(t)]
+        got = [(m.start(), m.end(), m.lastgroup) for m in enr2._slot_matches(t)]
+        assert got == want, t[:80]
+    persons = enp.people([("Zenobia Whitlock", None, False), ("Quentin J. Thistlewood", None, False),
+                          ("Mr Ansgar Hartsell", None, False)])
+    text = ("Fee earner: ZW\nQJT said so. ZW and QJT attended; AH (partner) was absent. XZW, ZWX, ZW1 and Z.W. are "
+            "other things. The EU and the UK agreed. 12/03/2026 ZW 0.5 Email to client.\n") * 30
+    a = enp.initials_mentions(text, persons, base_context=lambda t, s, e: False)
+    assert a and all(text[s:e] in ("ZW", "QJT", "AH") for s, e, _p in a)

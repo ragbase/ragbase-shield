@@ -570,6 +570,9 @@ def _base_context(base_context: Callable[[str, int, int], bool], text: str, line
     return base_context(text[w0:w1], s - w0, e - w0)
 
 
+_CAPS_RUN_RE = re.compile(r"[A-Z]{2,}")
+
+
 def initials_mentions(text: str, persons: list[Person], *,
                       base_context: Callable[[str, int, int], bool]) -> list[tuple[int, int, Optional[Person]]]:
     """Mentions of the initials (2 to 4 capitals) of a known person (None: of two different people, never
@@ -592,7 +595,17 @@ def initials_mentions(text: str, persons: list[Person], *,
     lines = _Lines(text)
     alt = "|".join(sorted(pick, key=len, reverse=True))
     rx = re.compile(r"(?<![\w&/.\-])(" + alt + r")(?![\w&\-]|\.\w)")
-    hits = [(m.start(), m.end(), m.group()) for m in rx.finditer(text)]
+    if all(g.isascii() for g in pick):
+        # speed (repair of round 2, B1): a match is a whole run of capitals (no word character before or after), so
+        # one pass over the runs of capitals finds the places; the pattern confirms each
+        hits = []
+        for cm in _CAPS_RUN_RE.finditer(text):
+            if cm.group() in pick:
+                m = rx.match(text, cm.start())
+                if m is not None:
+                    hits.append((m.start(), m.end(), m.group()))
+    else:
+        hits = [(m.start(), m.end(), m.group()) for m in rx.finditer(text)]
     sure: set[str] = set()
     out: list[tuple[int, int, Optional[Person]]] = []
     rest = []

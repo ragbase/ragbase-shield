@@ -2322,6 +2322,35 @@ _INSTRUMENT_RE = re.compile(
     r"LLP|Ltd|Limited|LLC|PLLC|PC|P\.C\.|Inc|Chambers|Society|School|Clinic)\b)")
 
 
+_INSTRUMENT_HEADS = ("Law", "Guidelines", "Convention", "Protocol", "Code", "Rules")
+_COURT_AT_FIRSTS = ("County", "Crown", "Family", "Magistrates", "Sheriff", "District", "Circuit", "Youth", "High",
+                    "Coroner")
+_BLUEBOOK_FIRSTS = ("Fed.", "Code", "Stat.", "Stats.", "Laws", "Rev.", "N.D.", "S.D.", "E.D.", "W.D.", "C.D.", "M.D.",
+                    "D.", "Del.", "Lloyd")
+
+
+def _instrument_matches(text: str) -> list:
+    """The matches of :data:`_INSTRUMENT_RE` that end with a head word, found from the head words (speed, repair of
+    round 2: the pattern opens with "the", which stands everywhere). For each head word the pattern is searched
+    in the 160 characters before it; a match counts when its name ends with that head word."""
+    out = []
+    seen: set[tuple[int, int]] = set()
+    find = text.find
+    n = len(text)
+    for head in _INSTRUMENT_HEADS:
+        k = len(head)
+        h = find(head)
+        while h >= 0:
+            end = h + k
+            if h > 0 and text[h - 1] in " \u00a0" and not (end < n and (text[end].isalnum() or text[end] == "_")):
+                for m in _INSTRUMENT_RE.finditer(text, max(0, h - 160), min(n, end + 12)):
+                    if m.end("name") == end and (m.start("name"), end) not in seen:
+                        seen.add((m.start("name"), end))
+                        out.append(m)
+            h = find(head, h + 1)
+    return out
+
+
 def _instrument_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     """Spans of :data:`_INSTRUMENT_RE` whose words before the head are all ordinary English words (the Shield lists
     or the public dictionary) or acronyms in capitals, with one ordinary word at least, and no first name."""
@@ -2331,7 +2360,7 @@ def _instrument_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     from . import en_cross_guard  # local: en_cross_guard imports this module
 
     out: list[tuple[int, int]] = []
-    for m in _INSTRUMENT_RE.finditer(text):
+    for m in _instrument_matches(text):
         words = m.group("name").split()[:-1]
         plain = 0
         ok = True
@@ -3072,9 +3101,9 @@ def _law_form_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     text."""
     out: list[tuple[int, int]] = []
     if "Court at " in text or "Courts at " in text or "Court at\u00a0" in text:
-        out.extend((m.start(), m.end()) for m in _COURT_AT_RE.finditer(text))
+        out.extend((m.start(), m.end()) for m in finditer_at(_COURT_AT_RE, text, _COURT_AT_FIRSTS))
     if "Ann." in text or "Reg." in text or "D." in text or "Del." in text or "Lloyd" in text:
-        out.extend((m.start(), m.end()) for m in _BLUEBOOK_WORDS_RE.finditer(text))
+        out.extend((m.start(), m.end()) for m in finditer_at(_BLUEBOOK_WORDS_RE, text, _BLUEBOOK_FIRSTS))
     if "JCT" in text or "NEC" in text or "FIDIC" in text or "ISDA" in text or "LMA" in text:
         out.extend((m.start(), m.end()) for m in _STD_FORM_RE.finditer(text))
     out.extend(_instrument_spans(text, b))
