@@ -20,9 +20,8 @@ def _mask(text: str, lang: str = "en") -> str:
 
 @pytest.mark.parametrize("text", [
     "The Notes (CUSIP No. 037833100) mature in 2031.",
-    "CUSIP Number: 037833100; ISIN: US0378331005.",
-    "The bonds carry CUSIP 912828YK0 and ISIN US912828YK04.",
-    "ISIN No. GB00B03MLX29 is listed on the exchange.",
+    "CUSIP Number: 037833100 is quoted.",
+    "The bonds carry CUSIP 912828YK0 and SEDOL B03MLX2.",
     "The book (ISBN 978-0-19-954879-1) and the journal ISSN 2049-3630 are cited.",
     "Policy ISO-9001 is in force. Policy ISO 9001:2015 was audited.",
     "Plan ISO 14001 and account ISO/IEC 27001 are named in the tender.",
@@ -34,8 +33,14 @@ def test_public_numbers_stay_readable(text):
 
 
 def test_one_value_is_readable_everywhere_once_a_series_cue_names_it():
-    text = "The code US0378331005 appears alone. The fund holds ISIN US0378331005."
+    text = "The code 912828YK0 appears alone. The fund holds CUSIP 912828YK0."
     assert _mask(text) == text
+
+
+def test_isin_is_masked_as_in_0_4_4():
+    # repair of round 2 (general B5): no decision opens the ISIN, so it stays masked after every cue form
+    out = _mask("The code US0378331005 appears alone. The fund holds ISIN US0378331005. ISIN No. GB00B03MLX29.")
+    assert "US0378331005" not in out and "GB00B03MLX29" not in out
 
 
 @pytest.mark.parametrize("text, secret", [

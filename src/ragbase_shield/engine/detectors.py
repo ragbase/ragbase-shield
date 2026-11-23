@@ -3661,7 +3661,7 @@ def _en_detectors() -> tuple:
 #   an account or a policy number, also right after "Policy" or "Plan". Only the bodies whose short name is no
 #   ordinary prefix of file numbers are read, and the two-letter series (BS, EN) only with a second body.
 _EN_SERIES_CUE_RE = re.compile(
-    r"(?<![\w])(?:CUSIP|ISIN|SEDOL|FIGI|ISBN|ISSN)(?:[ \u00a0](?:Nos?\.?|Numbers?|Codes?|#))?[ \u00a0]?[:#]?[ \u00a0]?"
+    r"(?<![\w])(?:CUSIP|SEDOL|FIGI|ISBN|ISSN)(?:[ \u00a0](?:Nos?\.?|Numbers?|Codes?|#))?[ \u00a0]?[:#]?[ \u00a0]?"
     r"(?:(?:is|was)[ \u00a0])?\Z"
 )
 _EN_STD_BODY = r"(?:ISO|IEC|ANSI|ASTM|IEEE|NFPA)"
@@ -3669,12 +3669,49 @@ _EN_STD_HEAD = (r"(?:(?:BS|EN|DIN)[ \u00a0](?:EN[ \u00a0])?)?" + _EN_STD_BODY + 
                 + r")?|BS[ \u00a0]EN|DIN[ \u00a0]EN")
 _EN_STD_AT_RE = re.compile(r"(?:" + _EN_STD_HEAD + r")[ \u00a0\-]?[A-Z]?\d")
 _EN_STD_BEFORE_RE = re.compile(r"(?<![\w])(?:" + _EN_STD_HEAD + r")[ \u00a0\-]?\Z")
+# 0.4.5 repair of round 2 (general B4): the true shape of a designation, read from the first character after the
+# body name to the end of the value. ISO, IEC, ANSI, BS EN, DIN EN: 1 to 5 digits (ANSI: an optional letter before),
+# up to three parts of 1 or 2 digits, an optional year ("IEC 60364-4-41", "ISO 9001:2015", "ANSI Z87.1"); ASTM: one
+# letter and 1 to 4 digits, an optional year suffix ("ASTM D4169-16"); IEEE: digits with dotted parts ("IEEE
+# 802.11ax"); NFPA: 1 to 4 digits and an optional letter ("NFPA 70E").
+_EN_STD_SHAPE_RE = re.compile(
+    r"(?P<head>" + _EN_STD_HEAD + r")[ \u00a0\-]?"
+    r"(?:[A-Z]?\d{1,5}(?:[.\-]\d{1,2}[a-z]{0,2}){0,3}[A-Z]?(?:[:\-](?:19|20)\d{2}[a-z]?)?)(?![\w]|[.\-:]\w)")
+# The label of a private number right before the designation ("Customer number", "Loan no.", "Account #"): the value
+# is that number, whatever its first letters. "Policy", "Plan" and "Standard" name a document or the standard itself.
+_EN_PRIVATE_NO_CUE_RE = re.compile(
+    r"(?i)(?<![\w])(?P<label>[a-z][\w\-]*)[ \u00a0](?:no|nos|number|numbers|num|id|ref|reference|code)\b\.?"
+    r"[ \u00a0]?[:#]?[ \u00a0]?\Z|(?<![\w])(?P<label2>[a-z][\w\-]*)[ \u00a0]?[#:][ \u00a0]?\Z")
+_EN_STD_OK_LABELS = frozenset({"policy", "plan", "standard", "standards", "to", "with", "under", "of", "see", "and",
+                               "or", "the", "meets", "by", "in"})
+
+
+def _en_standard_at(text: str, start: int, end: int) -> bool:
+    """The candidate ``[start, end)`` is a standard designation of the true shape, and no label of a private
+    number stands before it."""
+    hs = start
+    if text[start:start + 1].isdigit() or (text[start:start + 1].isupper() and text[start + 1:start + 2].isdigit()):
+        hm = _EN_STD_BEFORE_RE.search(text, max(0, start - 24), start)
+        if hm is None:
+            return False
+        hs = hm.start()
+    m = _EN_STD_SHAPE_RE.match(text, hs)
+    if m is None or m.end() < end:
+        return False
+    cue = _EN_PRIVATE_NO_CUE_RE.search(text, max(0, hs - 40), hs)
+    if cue is not None:
+        label = (cue.group("label") or cue.group("label2") or "").lower()
+        if cue.group("label2") is None or label not in _EN_STD_OK_LABELS:
+            return False  # "Customer number ISO 4217840", "Policy number: IEC ..."
+    return True
+
+
 _EN_PUBLIC_NUMBER_KINDS = frozenset({"SIREN", "SIRET", "ID_CODE", "ACCOUNT_NUMBER", "EMPLOYEE_ID", "CASE_REF"})
 
 
 def _en_public_numbers(text: str, cands: list[Candidate]) -> list[Candidate]:
     """Drop the identifier candidates that are a public number of a security, a publication or a standard."""
-    if not any(w in text for w in ("CUSIP", "ISIN", "SEDOL", "FIGI", "ISBN", "ISSN", "ISO", "IEC", "ANSI", "ASTM",
+    if not any(w in text for w in ("CUSIP", "SEDOL", "FIGI", "ISBN", "ISSN", "ISO", "IEC", "ANSI", "ASTM",
                                    "IEEE", "NFPA", "BS EN", "DIN EN")):
         return cands
     series: set[str] = set()  # the values named by a series cue: one value is readable everywhere or nowhere
@@ -3686,9 +3723,7 @@ def _en_public_numbers(text: str, cands: list[Candidate]) -> list[Candidate]:
         if _EN_SERIES_CUE_RE.search(text, lo, c.start):
             series.add(text[c.start:c.end])
             drop.add(k)
-        elif c.kind != "EMPLOYEE_ID" and (
-                _EN_STD_AT_RE.match(text, c.start)
-                or (text[c.start:c.start + 2][-1:].isdigit() and _EN_STD_BEFORE_RE.search(text, lo, c.start))):
+        elif c.kind != "EMPLOYEE_ID" and _en_standard_at(text, c.start, c.end):
             drop.add(k)  # an employee label names a person's number, whatever its letters ("Employee ID IEEE-44817")
     if not drop:
         return cands
