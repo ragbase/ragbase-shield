@@ -202,7 +202,11 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
         return True
     got = lower_seen.get(low)
     if got is None:
-        got = lower_seen[low] = word.lower() in _text_prose_words(text, lower_seen)
+        wl = word.lower()
+        runs = lower_seen.get(_RUNS_KEY)
+        if runs is None:
+            runs = lower_seen[_RUNS_KEY] = frozenset(_RUN_RE.findall(text))
+        got = lower_seen[low] = wl in runs and _prose_word_in(text, wl, lower_seen)
     return got
 
 
@@ -236,10 +240,17 @@ def _ordinary_in_prose(text: str, word: str, b: lc.Bundle, lower_seen: dict) -> 
     low = fold_word(form)
     if low in b.all_first_names or not _cg.dictionary_word(low):
         return False
-    return word.lower() in _text_prose_words(text, lower_seen)
+    wl = word.lower()
+    # speed (repair of round 2, B1): the prose words are a part of the word runs of the text, and the runs are read
+    # in one C pass; the slow pass over every run happens only for a word the text really writes in lower case
+    runs = lower_seen.get(_RUNS_KEY)
+    if runs is None:
+        runs = lower_seen[_RUNS_KEY] = frozenset(_RUN_RE.findall(text))
+    return wl in runs and _prose_word_in(text, wl, lower_seen)
 
 
 _PROSE_WORDS_KEY = "\0prose words"
+_RUNS_KEY = "\0word runs"
 _RUN_RE = re.compile(r"[\w'’\-]+")
 
 
@@ -275,6 +286,47 @@ def _prose_words(text: str, zones: Optional[list] = None) -> frozenset:
 
 
 _WORD_CHAR_RE = re.compile(r"\w")
+_RUN_CHAR_RE = re.compile(r"[\w'’\-]")
+_ONE_WORD_KEY = "\0one word"
+_ONE_WORD_MAX = 8  # after that many different words the one pass over the whole text is cheaper
+
+
+def _prose_word_in(text: str, wl: str, lower_seen: dict) -> bool:
+    """``wl`` is one of the prose words of ``text`` (same answer as ``wl in _prose_words(text, zones)``). Speed
+    (repair of round 2, B1): the first few words are searched one by one (a plain string search); a text that asks
+    for many words gets the one pass of :func:`_text_prose_words`."""
+    words = lower_seen.get(_PROSE_WORDS_KEY)
+    if words is not None:
+        return wl in words
+    memo = lower_seen.get(_ONE_WORD_KEY)
+    if memo is None:
+        memo = lower_seen[_ONE_WORD_KEY] = {}
+    got = memo.get(wl)
+    if got is not None:
+        return got
+    if len(memo) >= _ONE_WORD_MAX or not wl:
+        return wl in _text_prose_words(text, lower_seen)
+    zones = lower_seen.get("\0zones")
+    if zones is None:
+        zones = lower_seen["\0zones"] = _casual_zones(text)
+    n, k = len(text), len(wl)
+    found = False
+    pos = text.find(wl)
+    while pos >= 0:
+        s, e = pos, pos + k
+        pos = text.find(wl, pos + 1)
+        if (s and _RUN_CHAR_RE.match(text, s - 1)) or (e < n and _RUN_CHAR_RE.match(text, e)):
+            continue  # not a whole run of word letters
+        if any(a <= s < z for a, z in zones):
+            continue
+        if s and text[s - 1] in ".@/":
+            continue
+        if e < n and (text[e] in "@/" or (text[e] == "." and e + 1 < n and _WORD_CHAR_RE.match(text, e + 1))):
+            continue
+        found = True
+        break
+    memo[wl] = found
+    return found
 
 
 _WORD_BEFORE_RE = re.compile(r"([^\W\d_][\w'’\-]*)[ \t]+$")
@@ -303,7 +355,10 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
     # Speed (merge review B4): find the surnames first, then read the one word before each, instead of trying the
     # surname alternation after every word of the text. Same matches as the pattern
     # (?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(<surname>)(?![\w'’\-@]) read from left to right without overlap.
-    rx = re.compile(r"(?<=[ \t])(" + alt + r")(?![\w'’\-@])")
+    # speed (repair of round 2, B1): the first letters of the surnames as one character set in front of the
+    # alternation, so a word that starts with another letter costs one test
+    firsts = "".join(sorted({f[0] for f in forms}))
+    rx = re.compile(r"(?<=[ \t])(?=[" + re.escape(firsts) + r"])(" + alt + r")(?![\w'’\-@])")
     out: list[tuple[int, int]] = []
     lower_seen: dict = {}  # folded word -> bool, or the prose words of the text (see _verb_at_sentence_start)
     last = 0
@@ -585,7 +640,21 @@ _LC_SIGNOFF_BEFORE_RE = re.compile(r"(?:^|\n|[.?!,])[ \t>]*$")
 _LC_SIGNOFF_AFTER_RE = re.compile(r"[ \t!.]*(?:\n|$)")
 
 
+_LAST_ZONES: list = [None]  # (text, zones) of the last text; emptied by ``masker.drop_text_caches``
+
+
 def _casual_zones(text: str) -> list[tuple[int, int]]:
+    """:func:`_casual_zones_impl`, read once per text object (speed, repair of round 2: four callers per mask
+    call). The callers only read the list."""
+    got = _LAST_ZONES[0]
+    if got is not None and got[0] is text:
+        return got[1]
+    zones = _casual_zones_impl(text)
+    _LAST_ZONES[0] = (text, zones)
+    return zones
+
+
+def _casual_zones_impl(text: str) -> list[tuple[int, int]]:
     """Parts of ``text`` written informally: a paragraph (lines between blank lines) whose first line starts with
     a lower-case letter, after any quote marks; the value of a "Subject:" line that starts in lower case."""
     zones: list[tuple[int, int]] = []

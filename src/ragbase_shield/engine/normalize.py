@@ -27,6 +27,7 @@ __all__ = [
     "split_tokens",
     "split_windows",
     "PhraseMatcher",
+    "finditer_at",
     "TOKEN_RE",
 ]
 
@@ -300,6 +301,15 @@ class PhraseMatcher:
         self._index.setdefault(phrase[0], []).append((phrase, payload))
         self._size += 1
 
+    def may_start(self, toks: list[tuple[str, int, int]]) -> bool:
+        """One of the tokens is the first word of a phrase (a cheap test before :meth:`find_all` on a small
+        window: ``find_all`` yields nothing when this is False)."""
+        index = self._index
+        for t in toks:
+            if t[0] in index:
+                return True
+        return False
+
     def find_all(
         self, ftext: str, toks: list[tuple[str, int, int]], first: Optional[int] = None
     ) -> Iterator[tuple[int, int, object]]:
@@ -324,3 +334,36 @@ class PhraseMatcher:
                         break
                 if ok:
                     yield i, i + n, payload
+
+
+def finditer_at(rx: "re.Pattern[str]", text: str, firsts: tuple[str, ...], dense: int = 12) -> list:
+    """The matches of ``rx.finditer(text)`` for a pattern that can only match where one of the plain strings
+    ``firsts`` starts (a leading look-behind is fine). Speed (0.4.5 repair of round 2, B1): a plain string search
+    finds these places, and the pattern is tried there only; a pattern that opens with a look-behind is tried at
+    every character by ``finditer``. When the places are dense (more than one per ``dense`` characters) the plain
+    scan is used. Same matches in the same order as ``finditer``."""
+    find = text.find
+    starts: list[int] = []
+    limit = len(text) // dense + 8
+    for w in firsts:
+        pos = find(w)
+        while pos >= 0:
+            starts.append(pos)
+            pos = find(w, pos + 1)
+        if len(starts) > limit:
+            return list(rx.finditer(text))
+    if not starts:
+        return []
+    starts = sorted(set(starts))
+    out = []
+    last = -1
+    match = rx.match
+    for s in starts:
+        if s < last:
+            continue
+        m = match(text, s)
+        if m is not None:
+            out.append(m)
+            last = m.end() if m.end() > s else s + 1
+    return out
+

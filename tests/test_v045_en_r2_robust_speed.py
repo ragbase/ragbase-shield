@@ -91,6 +91,10 @@ def test_verb_rule_reads_many_words_with_one_pass():
     assert enp._verb_at_sentence_start(text, "Loop", end, b, seen) is True
     assert enp._verb_at_sentence_start(text, "Base", end, b, seen) is True
     assert enp._verb_at_sentence_start(text, "Trails", end, b, seen) is False
+    # repair of round 2 (speed): the first few words are searched one by one; a text that asks for many different
+    # words gets the one pass over all its words
+    for w in ("Plain", "Words", "Here", "Team", "Facts", "Back", "Pay", "We", "On", "It"):
+        enp._verb_at_sentence_start(text, w, end, b, seen)
     assert enp._PROSE_WORDS_KEY in seen
 
 

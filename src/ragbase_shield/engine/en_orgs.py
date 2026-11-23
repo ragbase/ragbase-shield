@@ -320,7 +320,12 @@ def rule_sector_heads(rules, run) -> None:
     n = len(run)
     b = rules.b
     i = 1
+    heads = _HEAD_FIRST
     while i < n:
+        t0 = run[i]
+        if not t0.cap or t0.low not in heads:  # speed: most words open no head phrase (same answer as _head_at)
+            i += 1
+            continue
         width = _head_at(run, i)
         if not width or (width == 1 and run[i].low in _EXTEND_ONLY):
             i += 1
@@ -504,7 +509,11 @@ class DefinedTerms:
         self.has_definition = False
         if _QUOTE_CAP_RE.search(text):
             kinds = _WordKinds(text, b)
+            # speed: no "means" clause without one of its verbs, no bracket clause without "("
+            means = "mean" in text or "includes" in text
             for rx in (_DEF_BRACKET_RE, _DEF_MEANS_RE):
+                if (rx is _DEF_MEANS_RE and not means) or (rx is _DEF_BRACKET_RE and "(" not in text):
+                    continue
                 for m in rx.finditer(text):
                     term = m.group("t")
                     words = [fold_word(w) for w in _WORD_RE.findall(term)]
@@ -528,7 +537,8 @@ class DefinedTerms:
         self.terms = frozenset(terms)
         #: the text reads like a contract: a definition, a drafting word ("Agreement", "hereby", "shall"), or two
         #: different capitalised role or deal words ("The Holder ... at Closing")
-        self.contract = self.has_definition or _CONTRACT_CUE_RE.search(text) is not None \
+        self.contract = self.has_definition or (any(w in text for w in _CONTRACT_CUE_WORDS)
+                                                and _CONTRACT_CUE_RE.search(text) is not None) \
             or _two_contract_words(text)
 
     @staticmethod
@@ -546,6 +556,21 @@ class DefinedTerms:
         if not key:
             return False
         return key in self.terms or (self.contract and key in CONTRACT_TERMS)
+
+
+# Speed (repair of round 2, B1): the defined terms of the last text, read once per mask call (the rules and the
+# masker both ask for them). It holds client text, so ``masker.drop_text_caches`` empties it after each call.
+_LAST_TERMS: list = [None]
+
+
+def defined_terms(text: str, b=None) -> "DefinedTerms":
+    """:class:`DefinedTerms` of ``text``, kept for the next call with the same text object."""
+    got = _LAST_TERMS[0]
+    if got is not None and got[0] is text and got[1] is b:
+        return got[2]
+    dt = DefinedTerms(text, b)
+    _LAST_TERMS[0] = (text, b, dt)
+    return dt
 
 
 _CAP_WORD_RE = re.compile(r"\b[A-Z][A-Za-z\-]+")
@@ -570,16 +595,12 @@ def _means_a_name(text: str, end: int, words: list[str], kinds: "_WordKinds") ->
 
 
 def _two_contract_words(text: str) -> bool:
-    seen = set()
-    for m in _CAP_WORD_RE.finditer(text):
-        w = m.group().lower()
-        if w in CONTRACT_TERMS:
-            seen.add(w.rstrip("s"))
-            if len(seen) >= 2:
-                return True
-    return False
+    # speed: the distinct capitalised words of the text, read in one C pass (same answer as a walk over them)
+    seen = {w.lower().rstrip("s") for w in set(_CAP_WORD_RE.findall(text)) if w.lower() in CONTRACT_TERMS}
+    return len(seen) >= 2
 
 
+_CONTRACT_CUE_WORDS = ("Agreement", "AGREEMENT", "hereby", "hereinafter", "hereto", "hereunder", "shall", "SHALL")
 _CONTRACT_CUE_RE = re.compile(r"\b(?:Agreement|AGREEMENT|hereby|hereinafter|hereto|hereunder|shall|SHALL)\b")
 
 
@@ -637,7 +658,7 @@ def drop_contract_terms(text: str, spans: list, title_before, vocab_word=None, b
             continue  # "Florida law", "the Ohio Secured Records Office": a state, not a person
         if sp.kind in ("ORG", "PERSON") and sp.rule not in _STRONG_RULES:
             if dt is None:
-                dt = DefinedTerms(text, b)
+                dt = defined_terms(text, b)
             surface = text[sp.start:sp.end]
             if dt.covers(surface) and not (sp.kind == "PERSON" and title_before(text, sp.start)) \
                     and not is_surname_mention(surface, surnames):

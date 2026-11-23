@@ -38,7 +38,7 @@ from typing import Collection, Iterator, Optional
 from . import en_orgs
 from . import lexicon as lx
 from .detectors import IntervalSet, blank_long_runs
-from .normalize import Folded, PhraseMatcher, fold_word, phrase_tokens
+from .normalize import Folded, PhraseMatcher, finditer_at, fold_word, phrase_tokens
 from .protect_refs_en import legal_ref_spans_en
 
 __all__ = [
@@ -2579,6 +2579,12 @@ _CAMEL_RE = re.compile(r"[a-z]{1,2}[A-Z]")
 _PROC_RE = re.compile(r"(?<![\w])(?:In[  ]re|IN[  ]RE|In[  ]the[  ]Matter[  ]of|Matter[  ]of|Ex[  ]parte|Re)[  ](?=[A-Z@])")
 
 
+@lru_cache(maxsize=256)
+def _word_start_re(firsts: str) -> "re.Pattern[str]":
+    """:data:`_WORD_START_RE` for the words that start with one of ``firsts``."""
+    return re.compile(r"(?<![\w\-])[" + re.escape(firsts) + r"]")
+
+
 def _party_then_cite(text: str, p: int) -> "tuple[int, Optional[re.Match[str]]]":
     """Party Y that starts at ``p`` and the report citation right after it: (end of Y, citation match or None)."""
     y_end = p
@@ -2606,6 +2612,10 @@ def _surname_party(party: str) -> bool:
 _PERSON_TITLE_RE = re.compile(r"(?<![\w])(?:Mr|Mrs|Ms|Mx|Miss|Dr)\.?[ \u00a0]+([A-Z][\w'\u2019\-]+)"
                               r"(?:[ \u00a0]+([A-Z][\w'\u2019\-]+))?")
 _PERSON_TITLES = frozenset({"mr", "mrs", "ms", "mx", "miss", "dr"})
+# The plain strings one of these patterns starts with (see ``normalize.finditer_at``); "Mrs" starts with "Mr".
+_PERSON_TITLE_FIRSTS = ("Mr", "Ms", "Mx", "Miss", "Dr")
+_TITLE_FIRSTS = ("Mr", "Ms", "Mx", "Miss", "Dr", "Sir", "Dame", "Lord", "Lady")
+_PROC_FIRSTS = ("In ", "In\u00a0", "IN ", "IN\u00a0", "Matter", "Ex ", "Ex\u00a0", "Re ", "Re\u00a0")
 _JUDICIAL_AFTER_TITLE = frozenset({"Justice", "Recorder", "Registrar", "Judge", "Deputy", "President", "Commissioner",
                                    "Speaker", "Chancellor", "Master"})
 _X_TOK_RE = re.compile(r"\([^()\n]{0,40}\)|[\w.'\u2019\-&@]+")
@@ -2616,7 +2626,7 @@ def _title_persons(text: str) -> frozenset[str]:
     if "M" not in text and "D" not in text:
         return frozenset()
     words: set[str] = set()
-    for m in _PERSON_TITLE_RE.finditer(text):
+    for m in finditer_at(_PERSON_TITLE_RE, text, _PERSON_TITLE_FIRSTS):
         if m.group(1) in _JUDICIAL_AFTER_TITLE:
             continue  # "Mr Justice Hale": a judge of a reported case, not a person of the file
         words.update(w for w in m.groups() if w)
@@ -2790,7 +2800,7 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
     # 120 (Tex. 2022)", "Ex parte Ollard, 12 So. 3d 4 (Ala. 2009)", "Re Brantmoor Ltd [2005] UKHL 41"; The Bluebook
     # rule 10.2.1(b), OSCOLA 2.1.1). Stored with an empty party X, so the rules below treat it as "X v Y".
     if "re " in text or "Re " in text or "RE " in text or "parte" in text or "atter of" in text:
-        for pm in _PROC_RE.finditer(text):
+        for pm in finditer_at(_PROC_RE, text, _PROC_FIRSTS):
             y_end, cite = _party_then_cite(text, pm.end())
             if cite is not None:
                 found.append((pm.start(), pm.start(), pm.end(), y_end, cite.end()))
@@ -2810,7 +2820,7 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
         if wm is not None:
             form_ends.setdefault(wm.group(1), []).append(fm.start())
     title_starts: dict[str, list[int]] = {}
-    for tm in _TITLE_THEN_WORD_RE.finditer(text):
+    for tm in finditer_at(_TITLE_THEN_WORD_RE, text, _TITLE_FIRSTS):
         if not cites.overlaps(tm.start("w"), tm.end("w")):
             title_starts.setdefault(tm.group("w"), []).append(tm.start("w"))
 
@@ -2855,7 +2865,10 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
     shape_hits: list[tuple[int, int, str]] = []
     bare: set[str] = set()
     skip_to = -1
-    for wm in _WORD_START_RE.finditer(text):
+    # speed (repair of round 2, B1): only the word starts with the first character of a candidate are read
+    firsts = "".join(sorted({k[0] for k in index if re.match(r"[\w&]", k)}))
+    starts = _word_start_re(firsts) if 0 < len(firsts) <= 40 else _WORD_START_RE
+    for wm in (starts.finditer(text) if firsts else ()):
         s = wm.start()
         if s < skip_to:
             continue

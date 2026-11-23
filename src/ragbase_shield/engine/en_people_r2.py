@@ -30,7 +30,7 @@ from functools import lru_cache
 from typing import Callable, Iterable, Optional
 
 from . import locale as lc
-from .normalize import fold_word
+from .normalize import finditer_at, fold_word
 
 # ---------------------------------------------------------------------------
 # 0. Shared word tests
@@ -185,6 +185,41 @@ def _eponym_re() -> re.Pattern:
         r"|(?P<weak>" + "|".join(weak_alts) + r"))(?![\w'’\-])")
 
 
+@lru_cache(maxsize=1)
+def _eponym_first_words() -> tuple[str, ...]:
+    """The first word of every alternative of :func:`_eponym_re` (all are plain words)."""
+    strong, weak = _eponyms()
+    names = [*_TERM_DAYS, *_QUARTER_DAY_PHRASES, *_LAW_TERMS, *strong, *weak]
+    firsts = {re.match(r"[^\s]+", n).group() for n in names if n.strip()}
+    # a word that starts with another word of the set is found by the search for the shorter one
+    return tuple(sorted(f for f in firsts if not any(g != f and f.startswith(g) for g in firsts)))
+
+
+def _eponym_matches(text: str) -> list:
+    """The matches of ``_eponym_re().finditer(text)``, found faster (repair of round 2, B1): a plain string search
+    for the first word of each entry, then the pattern at these places only. Same matches, same order."""
+    starts: set[int] = set()
+    find = text.find
+    for w in _eponym_first_words():
+        pos = find(w)
+        while pos >= 0:
+            starts.add(pos)
+            pos = find(w, pos + 1)
+    if not starts:
+        return []
+    rx = _eponym_re()
+    out = []
+    last = -1
+    for s in sorted(starts):
+        if s < last:
+            continue
+        m = rx.match(text, s)
+        if m is not None:
+            out.append(m)
+            last = m.end()
+    return out
+
+
 _GENERIC_HEAD_RE = re.compile(r"[ \t]+(?:" + "|".join(h.capitalize() for h in _GENERIC_HEADS) + r")\b")
 _TITLE_BEFORE_RE = re.compile(r"(?:^|[^\w])(?:Mr|Mrs|Ms|Mx|Miss|Dr|Prof|Sir|Dame|Lord|Lady|Judge|Justice|Hon|Rev)"
                               r"\.?[ \t]+$")
@@ -198,7 +233,7 @@ def legal_name_spans(text: str) -> list[tuple[int, int, bool]]:
     rules only, never against a known person of the file."""
     b = _bundle()
     out: list[tuple[int, int, bool]] = []
-    for m in _eponym_re().finditer(text):
+    for m in _eponym_matches(text):
         s, e = m.start(), m.end()
         before = text[max(0, s - 24):s]
         if _TITLE_BEFORE_RE.search(before):
@@ -239,6 +274,7 @@ _GA_NAME = r"(?:(?:bh|[tnhmgbd])-?)?[A-Z" + _ACC[:5] + _ACC[10:15] + r"][a-z" + 
 _GA_PART_PLAIN = r"Mac|Mag|Mc|Nic|Ua"
 _GA_PART_ACC = r"Ó|Ní|Uí|Mhic|Bean[ \t]+Uí|Bean[ \t]+Mhic"
 _GA_INNER = r"an|na|a['’]|Giolla|Ghiolla|Gille|Ghille"
+_GA_FIRSTS = ("Ó", "Ní", "Uí", "Mhic", "Bean", "Mac", "Mag", "Mc", "Nic", "Ua")
 _GA_RE = re.compile(
     r"(?<![\w'’\-])(?P<part>" + _GA_PART_ACC + r"|" + _GA_PART_PLAIN + r")"
     r"(?P<inner>(?:[ \t]+(?:" + _GA_INNER + r")){0,2})[ \t]+(?P<name>" + _GA_NAME + r")(?![\w'’])")
@@ -260,7 +296,7 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
     the lists ("Mac Suibhne"). "Mac charger", "Nic Cage" are not read here. Not before a company word."""
     b = _bundle()
     out: list[tuple[int, int]] = []
-    for m in _GA_RE.finditer(text):
+    for m in finditer_at(_GA_RE, text, _GA_FIRSTS):
         part, inner, name = m.group("part"), m.group("inner"), m.group("name")
         mutated = name[:1].islower() or (len(name) > 2 and name[1] == "h") or any(c in _ACC for c in name)
         inner_words = inner.split()
@@ -341,6 +377,10 @@ _INITIALS_NAME_RE = re.compile(
 _MIDDLE_RE = re.compile(
     r"(?<![\w.\-'’])(?P<given>[A-Z][a-z" + _ACC[5:10] + _ACC[15:] + r"]+(?:-[A-Z][a-z]+)?)[ \t]+(?P<ini>[A-Z]\.)[ \t]+"
     r"(?P<sur>(?:Ma?c|O['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
+# Speed (repair of round 2, B1): the plain strings these patterns start with (``normalize.finditer_at``), and a
+# cheap test for "a space, a capital with a dot, a space", without which _MIDDLE_RE cannot match.
+_INITIAL_FIRSTS = tuple(c + "." for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_MIDDLE_GATE_RE = re.compile(r"[ \t][A-Z]\.[ \t]")
 _WORD_BEFORE_RE = re.compile(r"([\w'’\-]+)[ \t]*$")
 _LINE_START_RE = re.compile(r"(?:^|\n)[ \t>*\-•(]*$")
 # An abbreviation with its dot right before the initials ("Fed. R.", "Cal. Civ."), titles left out; or the "surname"
@@ -370,7 +410,7 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
     end of a list of codes."""
     b = _bundle()
     out: list[tuple[int, int]] = []
-    for m in _INITIALS_NAME_RE.finditer(text):
+    for m in finditer_at(_INITIALS_NAME_RE, text, _INITIAL_FIRSTS):
         s, e = m.start(), m.end()
         letters = re.sub(r"[ \t]", "", m.group("ini"))
         if len(letters) == 2 and _LINE_START_RE.search(text, max(0, s - 12), s):
@@ -394,7 +434,7 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
         if _company_after(text, e, b):
             continue
         out.append((s, e))
-    for m in _MIDDLE_RE.finditer(text):
+    for m in (_MIDDLE_RE.finditer(text) if _MIDDLE_GATE_RE.search(text) else ()):
         given, sur = m.group("given"), m.group("sur")
         if not _given_like(given, b) or not _surname_like(sur, b):
             continue
@@ -453,6 +493,9 @@ _RANK_RE = re.compile(
     r"[ \t]+(?=[A-Z])")
 
 
+_RANK_FIRSTS = ("Deputy", "Trooper", "Inspector", "Chief", "Superintendent", "Constable", "Commander", "Sheriff",
+                "Undersheriff", "Marshal", "Investigator", "Special", "Police", "Detective", "PC", "DC", "DS", "DI",
+                "Tpr", "Insp", "Supt", "Dep")
 # The CID and uniformed short forms are also common abbreviations (personal computer, District of Columbia): after
 # them a full name (a given name and a surname) is needed, or a collar number ("PC 4127 Venn": the
 # number is part of the rank match, so the short-form check does not apply).
@@ -541,7 +584,7 @@ def rank_names(text: str) -> list[tuple[int, int, int]]:
     """(rank start, name start, name end) of a name after a police or sheriff rank; the rank stays readable."""
     b = _bundle()
     out: list[tuple[int, int, int]] = []
-    for m in _RANK_RE.finditer(text):
+    for m in finditer_at(_RANK_RE, text, _RANK_FIRSTS):
         words = []
         k = m.end()
         while len(words) < 3:

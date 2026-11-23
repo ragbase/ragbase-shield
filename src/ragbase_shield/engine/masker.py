@@ -504,6 +504,8 @@ def drop_text_caches() -> None:
     lc._LAST_SCORES[0] = None
     dei._LAST_FRENCH[0] = None
     _LINE_MEMO[0] = None
+    en_orgs._LAST_TERMS[0] = None  # repair of round 2 (speed): the defined terms of the last text
+    enp._LAST_ZONES[0] = None  # repair of round 2 (speed): the informal zones of the last text
     enp._parse.cache_clear()
     # merge of round 2: the word caches of group people (given-name test) and group robust (dictionary test) hold
     # words of the client texts too
@@ -1255,10 +1257,13 @@ class Masker:
         context_memo: dict = {}
         views = [ftoks] + list(split or [])
         for toks in views:
+            small = len(toks) <= 12
             for group in matchers:
                 for matcher in group:
                     if not len(matcher):
                         continue
+                    if small and not matcher.may_start(toks):
+                        continue  # speed (repair of round 2, B1): no word of this small window opens a phrase
                     for i, j, ref in matcher.find_all(folded.text, toks):
                         v = ref.variant
                         if owners is not None and v.need in _FIRST_NEEDS \
@@ -1813,7 +1818,7 @@ class Masker:
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
-        en_terms = en_orgs.DefinedTerms(text, lc.bundle("en")) if lang == "en" else None
+        en_terms = en_orgs.defined_terms(text, lc.bundle("en")) if lang == "en" else None
         if en_terms is not None:
             # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name
             en_terms.surnames = en_orgs.surnames_of(text, [*rule_cands, *ner_cands])
