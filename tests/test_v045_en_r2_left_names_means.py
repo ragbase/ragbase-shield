@@ -1,5 +1,5 @@
 """0.4.5 round 2 close-out (persons and organisations), point P1 of LOST_VS_BASE.md: a "means" clause that gives
-the short name of a person or of a company ("'Greg' means Gregory Thelwell", '"Kestrelmoor" means Kestrelmoor
+the short name of a person or of a company ("'Walt' means Walter Thelwell", '"Kestrelmoor" means Kestrelmoor
 Holdings Ltd') does not define a contract term. The quoted short name is a name: 0.4.4 and round 1 masked it, the
 first merge of round 2 left it readable (the defined-term filter of ``en_orgs`` took every "X means" term).
 
@@ -20,9 +20,9 @@ def _mask(text: str, lang: str = "en") -> str:
 
 
 @pytest.mark.parametrize("text, name", [
-    ("Use 'Greg' and never 'Jordan'. 'Greg' means Gregory Thelwell, Head of Stores. Greg's approval is needed.",
-     "Greg"),
-    ("Naming note: 'Theo' means Theodore Ndukwe, Area Manager.", "Theo"),
+    ("Use 'Walt' and never 'Jordan'. 'Walt' means Walter Thelwell, Head of Stores. Walt's approval is needed.",
+     "Walt"),
+    ("Naming note: 'Barney' means Barnaby Ndukwe, Area Manager.", "Barney"),
     ("'Orla' means Orla Kinsella-Rowe. Orla agreed the plan.", "Orla"),
     ("In this pack 'Petra' means Petra Valdane, Head of Sales. Ask Petra first.", "Petra"),
 ])
@@ -54,11 +54,11 @@ def test_contract_terms_defined_by_means_stay_readable(text, term):
 
 def test_defined_terms_object_keeps_plain_terms_and_drops_short_names():
     b = lc.bundle("en")
-    text = ("1.1 \"Completion Date\" means 4 June 2026. 1.2 \"Greg\" means Gregory Thelwell. 1.3 \"Kestrelmoor\" means "
+    text = ("1.1 \"Completion Date\" means 4 June 2026. 1.2 \"Walt\" means Walter Thelwell. 1.3 \"Kestrelmoor\" means "
             "Kestrelmoor Holdings Ltd. 1.4 \"Escrow Letter\" means the letter in Schedule 2.")
     terms = en_orgs.DefinedTerms(text, b)
     assert terms.covers("Completion Date") and terms.covers("the Escrow Letter")
-    assert not terms.covers("Greg") and not terms.covers("Kestrelmoor")
+    assert not terms.covers("Walt") and not terms.covers("Kestrelmoor")
 
 
 def test_french_means_like_clause_is_not_touched():

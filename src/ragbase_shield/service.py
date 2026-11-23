@@ -1161,7 +1161,7 @@ class Service:
     @staticmethod
     def _lower_common_word(text: str, sp: Span, prose) -> bool:
         """0.4.5 round 2 (B3): a PERSON or ORG hit written as one lower-case ordinary English word ("base",
-        "premium", never "okonkwo"), not a handle ("@base"), in English prose. English writes a name with a capital,
+        "premium", never "tregwynt"), not a handle ("@base"), in English prose. English writes a name with a capital,
         so the canary leaves it: a word that a rule registered as a name by mistake ("Base salary") no longer
         spreads to the dossiers read after it. A lower-case word that is no ordinary English word is a name written
         informally and is still replaced."""

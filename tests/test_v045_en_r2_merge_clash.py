@@ -107,8 +107,8 @@ def test_i3_the_output_is_the_same_with_warm_and_dropped_caches():
 # --- i4. a letter reference with the typist's initials is one reference -------------------------------------------
 
 @pytest.mark.parametrize("text, ref", [
-    ("Our ref: RQV/kls/0412-17\nDear Sirs,\nWe write about the lease.\nYours faithfully\nRozenn Q. Velloway",
-     "RQV/kls/0412-17"),
+    ("Our ref: RQV/kls/0638-17\nDear Sirs,\nWe write about the lease.\nYours faithfully\nRozenn Q. Velloway",
+     "RQV/kls/0638-17"),
     ("Our Ref: JWD/ab/5518/2027. Your Ref: ZT/9981.\nJWD will call.\nJonquil W. Dunmarrow", "JWD/ab/5518/2027"),
     ("DX 52018 Harrogate\nOur ref: AB/cd/5518\nYour ref: none", "AB/cd/5518"),
 ])
@@ -122,10 +122,10 @@ def test_i4_a_letter_reference_with_typist_initials_is_masked_whole(text, ref):
 
 
 def test_i4_the_author_initials_keep_their_person_code_outside_the_reference():
-    text = ("Our ref: RQV/kls/0412-17\nDear Sirs,\nRQV will call you on Monday.\nYours faithfully\n"
+    text = ("Our ref: RQV/kls/0638-17\nDear Sirs,\nRQV will call you on Monday.\nYours faithfully\n"
             "Rozenn Q. Velloway")
     r, spans = _spans(text)
-    assert ("CASE_REF", "RQV/kls/0412-17") in spans
+    assert ("CASE_REF", "RQV/kls/0638-17") in spans
     assert ("PERSON", "RQV") in spans, spans
     codes = {w for w in r.text.split() if w.startswith("PERSON_")}
     assert len(codes) == 1, r.text  # the initials and the name share one code

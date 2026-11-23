@@ -18,7 +18,7 @@ def _mask(text: str, locale: str = "en") -> str:
 
 @pytest.mark.parametrize("text, short", [
     ("Name, Preferred name, Email\nCharlotte Quennell, Lottie, c.q@harrowmede.example", "Lottie"),
-    ("Employee, Known as, Start date\nTheodore Ashwick, Teddy, 4 May 2026", "Teddy"),
+    ("Employee, Known as, Start date\nBarnaby Ashwick, Barney, 4 May 2026", "Barney"),
     ("Attendees: Margaret Ellory, Peggy, and the tenant.", "Peggy"),
 ])
 def test_the_preferred_name_after_the_full_name_is_masked(text, short):

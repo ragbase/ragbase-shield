@@ -102,7 +102,7 @@ def test_resolve_and_apply_keep_their_answers_with_many_names():
     # many people and companies in one text: the set lookups of _resolve and _apply give the same output as
     # one mask per paragraph would give codes for (no lost or doubled entity)
     rnd = random.Random(3)
-    given = ["Aldwin", "Brisa", "Corvin", "Delwyn", "Ebba", "Faraday", "Gwyneira", "Hollis"]
+    given = ["Aldwin", "Brisa", "Corvin", "Delwyn", "Ebba", "Faraday", "Gwyneira", "Hadrian"]
     sur = ["Quennell", "Rathbone", "Sowerby", "Tregear", "Ullathorne", "Varley", "Winstanley", "Yelland"]
     paras = [f"Mr {rnd.choice(given)} {rnd.choice(sur)} met {rnd.choice(sur)} Logistics Ltd on 3 May 2026."
              for _ in range(300)]

@@ -19,7 +19,7 @@ def _mask(text: str, lang: str = "en") -> str:
 
 @pytest.mark.parametrize("text, name, cite", [
     ("Orla Fenwicke of Marrowby LLP v Castellan [2020] EWHC 91 (QB) at [14].", "Fenwicke", "v Castellan [2020] EWHC 91 (QB)"),
-    ("The statement of Declan Hartigane of Halbrooke Ltd v Dunmorrow Ltd [2019] EWHC 221 (Ch) is at tab 4.",
+    ("The statement of Cormac Hartigane of Halbrooke Ltd v Dunmorrow Ltd [2019] EWHC 221 (Ch) is at tab 4.",
      "Hartigane", "v Dunmorrow Ltd [2019] EWHC 221 (Ch)"),
     ("Per Fiona Kesslar of Brantwode Estates Ltd v Pellett [2011] UKSC 4, the test is strict.", "Kesslar",
      "v Pellett [2011] UKSC 4"),

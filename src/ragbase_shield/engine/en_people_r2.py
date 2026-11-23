@@ -681,7 +681,7 @@ _TIME_LINE_RE = re.compile(r"(?im)^[ \t]*(?:time(?:[ \t]+(?:spent|recorded|engag
                            r"[^\n]{0,160}")
 _HOURS_GROUP_RE = re.compile(r"(?<![\w&/.\-])(" + _GROUP + r")[ \t]+\d{1,2}(?:\.\d{1,2})?[ \t]*(?:h|hrs?|hours?)\b")
 # The reference line of a business letter: author's initials / typist's initials (Gregg Reference Manual, letter
-# parts; UK practice "ABC/def"), alone on a line or after "Our ref:" / "Your ref:" / "Ref:". A third part ("/0412")
+# parts; UK practice "ABC/def"), alone on a line or after "Our ref:" / "Your ref:" / "Ref:". A third part ("/0638")
 # makes it a file reference: then the reference stays whole (a reference is masked whole or not at all) and the
 # initials only count for their other uses in the text.
 _LETTER_REF_RE = re.compile(

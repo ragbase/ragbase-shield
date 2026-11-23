@@ -28,8 +28,8 @@ def masked(text: str, lang: str = "en") -> str:
     ("PIP claim QLM-27-55120 is open with the carrier.", "QLM-27-55120"),
     ("Hospital MRN ........... 00441902", "00441902"),
     ("Medical record no. 7741-0092 was sent.", "7741-0092"),
-    ("She lodged a caveat (caveat no. 2027/PB/0412) in the registry.", "2027/PB/0412"),
-    ("Caveator (no. 2027/PB/0412): her brother.", "2027/PB/0412"),
+    ("She lodged a caveat (caveat no. 2027/PB/0638) in the registry.", "2027/PB/0638"),
+    ("Caveator (no. 2027/PB/0638): her brother.", "2027/PB/0638"),
     ("The equipment loan (loan GCAP-21-70415) is secured on the stock.", "GCAP-21-70415"),
     ("Loan No. 8812047740 is in arrears.", "8812047740"),
     ("Policy No.: HOX-4471-0098 renews in June.", "HOX-4471-0098"),
@@ -47,7 +47,7 @@ def test_reference_is_masked_whole(text, value):
 
 @pytest.mark.parametrize("text", [
     "Executive Order No. 14117 and General Order No. 2026-03 apply.",
-    "Standing Order 2026-0412 of the court governs e-filing.",
+    "Standing Order 2026-0638 of the court governs e-filing.",
     "Order 14 of the Rules of the Court of Judicature (NI) applies.",
     "The order was made on 12 March 2026 and the claim was struck out.",
     "The claim is worth 2,500 units and the policy runs to 2027.",

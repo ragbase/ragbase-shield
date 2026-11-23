@@ -40,13 +40,13 @@ def test_run_of_one_gaelic_particle_ends_fast_and_is_no_person():
 
 
 def test_runs_of_other_particles_end_fast():
-    for unit in ("Van ", "Ní ", "St. ", "de ", "Rhys ab "):
+    for unit in ("Van ", "Ní ", "St. ", "de ", "Iolo ab "):
         res, sec = _mask(unit * 6000 + "\n")
         assert sec < 6.0, (unit, sec)
 
 
 def test_real_names_with_particles_and_real_firms_are_still_masked():
-    res, _ = _mask("Mr Tiernan Mac an tSionnaigh met Ms Odile van der Hoogenband. Brock, Hale & Thistlewood act "
+    res, _ = _mask("Mr Fiachra Mac an tSionnaigh met Ms Odile van der Hoogenband. Brock, Hale & Thistlewood act "
                    "for the seller. Mr Cormac Mac Fhionnghaile signed.\n")
     out = res.text
     for name in ("Sionnaigh", "Hoogenband", "Thistlewood", "Fhionnghaile"):
@@ -54,5 +54,5 @@ def test_real_names_with_particles_and_real_firms_are_still_masked():
 
 
 def test_french_particles_are_unchanged():
-    res, _ = _mask("Maître Jean de la Fontenelle représente M. Alain de de Kervoas.\n", "fr")
+    res, _ = _mask("Maître Yann de la Fontenelle représente M. Alain de de Kervoas.\n", "fr")
     assert "Fontenelle" not in res.text

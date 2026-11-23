@@ -3352,7 +3352,7 @@ def _en_parts_back(text: str, pos: int, head: bool = False, need_city: bool = Fa
         elif pending is not None:
             break  # the house name has no sub-building part before it
         elif not street and not head and (bx := _PO_BOX_END_RE.search(p)):
-            # merge of round 2: "PO Box 4471, Leeds LS1 1AA": a box takes the place of the street (Royal Mail PAF
+            # merge of round 2: "PO Box 3305, Leeds LS1 1AA": a box takes the place of the street (Royal Mail PAF
             # PO Box line), so the box, the town and the postcode are one address, masked whole
             found = street = True
             start = ps + bx.start()

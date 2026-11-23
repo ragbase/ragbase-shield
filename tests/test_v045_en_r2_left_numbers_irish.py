@@ -38,9 +38,9 @@ def test_irish_address_without_street_is_one_span(text, address):
 
 
 def test_person_before_the_townland_keeps_the_own_code():
-    text = "Mr Tiernan Dolan, Cloonfadda West, Ballyhaunis, Co. Mayo, F35 PX28 is the owner."
+    text = "Mr Fiachra Dolan, Cloonfadda West, Ballyhaunis, Co. Mayo, F35 PX28 is the owner."
     spans = [(s.kind, text[s.start:s.end]) for s in _res(text).spans]
-    assert spans == [("PERSON", "Tiernan Dolan"), ("ADDRESS", "Cloonfadda West, Ballyhaunis, Co. Mayo, F35 PX28")]
+    assert spans == [("PERSON", "Fiachra Dolan"), ("ADDRESS", "Cloonfadda West, Ballyhaunis, Co. Mayo, F35 PX28")]
 
 
 def test_eircode_after_its_cue_is_masked():

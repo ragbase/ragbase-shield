@@ -17,7 +17,7 @@ move.
    list (GLEIF) for Ireland, the United Kingdom and the US states; Companies House and CRO naming rules. These forms
    are masked with the name ("COMPANY_A" for "Quenby Data Systems DAC").
 2. Sector head nouns (:data:`HEAD_PHRASES`): an organisation with no legal form often ends with the noun of its
-   trade ("... Surveyors", "... Credit Union", "... Physical Therapy & Rehab", "... Funeral Directors"). Source: the
+   trade ("... Surveyors", "... Credit Union", "... Chiropractic & Rehab", "... Funeral Directors"). Source: the
    industry titles of NAICS 2022 (US) and UK SIC 2007, and the names the regulators give to regulated bodies (FCA
    register: credit union, building society, friendly society; Charity Commission and OSCR: sanctuary, hospice;
    Bar Standards Board: chambers). A capitalised phrase that ends with such a head and holds a word that is not a
@@ -185,7 +185,7 @@ def _ends_name(text: str, e: int) -> bool:
 
 # ---------------------------------------------------------------------------------------------- 2. sector head nouns
 #: Head phrases (folded words) that end an organisation name. Single words first, then phrases. A phrase is matched
-#: on capitalised words; "&" or "and" may join two heads ("Physical Therapy & Rehab").
+#: on capitalised words; "&" or "and" may join two heads ("Chiropractic & Rehab").
 HEAD_PHRASES: tuple[tuple[str, ...], ...] = tuple(tuple(p.split()) for p in (
     # property, land and professional services (NAICS 5413, 5312; UK SIC 68, 69, 71)
     "surveyors", "chartered surveyors", "valuers", "auctioneers", "conveyancers", "estate agents", "letting agents",
@@ -313,7 +313,7 @@ def _head_at(run, i: int) -> int:
 
 def rule_sector_heads(rules, run) -> None:
     """English rule: capitalised name words, then a sector head phrase that ends the name ("Trevassa Vale Surveyors",
-    "Hollenby Thrift & Loan", "Marrisk Tree Care", "Quenby Physical Therapy & Rehab"). The name words follow the
+    "Hollenby Thrift & Loan", "Marrisk Tree Care", "Quenby Chiropractic & Rehab"). The name words follow the
     walk of the suffix rule (at most four, no comma, line break or column gap, no title or role word); one of them
     must be a word that is not a dictionary word (a coined name, a surname or a place name), and the phrase is not a
     job title, a document title or a clause heading (``rules.suffix_not_a_name``)."""
@@ -532,7 +532,7 @@ class DefinedTerms:
                             continue  # '("Peggy")', '(the "Tolvane Group")': a short name, not a term
                     elif rx is _DEF_MEANS_RE and key not in CONTRACT_TERMS and _means_a_name(text, m.end(), words,
                                                                                              kinds):
-                        continue  # "'Greg' means Gregory Thelwell": the short name of a person or a company
+                        continue  # "'Walt' means Walter Thelwell": the short name of a person or a company
                     terms.add(key)
         self.terms = frozenset(terms)
         #: the text reads like a contract: a definition, a drafting word ("Agreement", "hereby", "shall"), or two
@@ -581,7 +581,7 @@ _MEANS_HEAD_RE = re.compile(r"[ \t ]{1,4}[\"“'‘]?([A-Z][\w'’\-]{0,40})")
 def _means_a_name(text: str, end: int, words: list[str], kinds: "_WordKinds") -> bool:
     """A "X means ..." clause that gives the short name of a person or a company (close-out of round 2, P1 of
     LOST_VS_BASE.md): the term is not made of plain words of the language (a first name, a nickname, a coined
-    word) and the definition starts with a capitalised name word ("'Greg' means Gregory Thelwell", '"Kestrelmoor"
+    word) and the definition starts with a capitalised name word ("'Walt' means Walter Thelwell", '"Kestrelmoor"
     means Kestrelmoor Holdings Ltd'). A clause that defines a thing starts with a plain word or in lower case ('"Will"
     means the last will', '"Property" means Plot 4'), so its term stays a defined term."""
     sig = [w for w in words if w not in _SMALL and len(w) >= 3] or words

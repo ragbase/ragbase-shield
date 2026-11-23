@@ -85,7 +85,7 @@ def test_blanking_keeps_ordinary_text_and_offsets():
 
 
 def test_law_after_a_giant_word_stays_readable_and_a_name_is_masked():
-    text = "Token " + "Zq7-" * 100 + " was sent. Under the Housing Act 1988, Mr Tobias Wendlow must reply."
+    text = "Token " + "Zq7-" * 100 + " was sent. Under the Housing Act 1988, Mr Barnaby Wendlow must reply."
     out = _mask(text).text
     assert "Housing Act 1988" in out and "Wendlow" not in out
 

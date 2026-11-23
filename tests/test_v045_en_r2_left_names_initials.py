@@ -25,7 +25,7 @@ def _mask(text: str, lang: str = "en") -> str:
     ("Owner,Status\nDorothea Pellow,cleared 2026-02-05 (DP)", "DP"),
     ("Prepared by Dorothea Pellow, 4 March 2026 (DP)", "DP"),
     ("Owner: Dorothea Pellow. Status: on hold (DP).", "DP"),
-    ("Harriet Quellbrook checked the draft. Version 3 approved (HQ) and sent on.", "HQ"),
+    ("Henrietta Quellbrook checked the draft. Version 3 approved (HQ) and sent on.", "HQ"),
     ("Task | Owner | Note\nFile the bundle | Imogen Arkwright | done 12/03/2026 (IA)", "IA"),
 ])
 def test_initials_of_a_person_in_brackets_after_a_status_or_date(text, group):

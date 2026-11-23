@@ -145,8 +145,8 @@ def test_own_lower_case_part_of_a_longer_name_is_still_replaced(tmp_path, monkey
     service.reset()
     mine = _dossier(tmp_path, "solo2", "File note.\n", people=["Nkemdi Arrowsmith"], orgs=["Kettlewick Data Ltd"])
     svc = service.default()
-    text = ("Dear Ms Pryce,\nThank you for your letter of 3 May.\nI also told nkemdi about the kettlewick files.\n"
-            "Yours sincerely,\nA. Pryce\n")
+    text = ("Dear Ms Tregear,\nThank you for your letter of 3 May.\nI also told nkemdi about the kettlewick files.\n"
+            "Yours sincerely,\nA. Tregear\n")
     out = svc.guard_output(text, mine)
     assert "nkemdi" not in out and "kettlewick" not in out
 

@@ -20,7 +20,7 @@ def _mask(text: str, store=None) -> str:
 
 
 @pytest.mark.parametrize("text, kept", [
-    ("We act for Ms Delphine Quarrington. Under G.B. Harlowe Furniture Co. v. Coastal Surety Co., 212 S.W.3d 880 "
+    ("We act for Ms Rosamund Quarrington. Under G.B. Harlowe Furniture Co. v. Coastal Surety Co., 212 S.W.3d 880 "
      "(Tex. App. 2006), the insurer must accept.", "G.B. Harlowe Furniture Co. v. Coastal Surety Co., 212 S.W.3d 880"),
     ("We act for Mr Ansel Torvick. See Brecklande Weavers Ltd v Lyall [2014] EWCA Civ 12 for the test.",
      "Brecklande Weavers Ltd v Lyall [2014] EWCA Civ 12"),
@@ -35,7 +35,7 @@ def test_citation_after_a_sentence_with_a_titled_person_stays_readable(text, kep
 
 def test_legal_term_built_on_the_case_name_is_readable_in_the_whole_folder():
     store = MemoryStore(locale="en")
-    first = _mask("We act for Ms Delphine Quarrington. Under G.B. Harlowe Furniture Co. v. Coastal Surety Co., "
+    first = _mask("We act for Ms Rosamund Quarrington. Under G.B. Harlowe Furniture Co. v. Coastal Surety Co., "
                   "212 S.W.3d 880 (Tex. App. 2006), the insurer must accept a reasonable offer.", store)
     second = _mask("MEMO\n\nThe Harlowe demand expired on 4 May. A second Harlowe demand letter was sent.\n"
                    "Ms Quarrington agreed.", store)

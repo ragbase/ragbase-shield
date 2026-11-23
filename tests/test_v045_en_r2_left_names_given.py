@@ -20,7 +20,7 @@ def _run(texts: list[str], lang: str = "en") -> list[str]:
 
 
 def test_ordinary_word_before_a_word_surname_is_no_given_name():
-    out = _run(["Tobias Lane is the tenant.", "Use the Fast Lane or the Express Lane at the depot."])[1]
+    out = _run(["Barnaby Lane is the tenant.", "Use the Fast Lane or the Express Lane at the depot."])[1]
     assert "Fast" in out and "Express" in out, out
 
 
@@ -38,11 +38,11 @@ def test_word_written_in_lower_case_in_the_text_is_no_given_name_before_a_strong
 
 
 def test_real_given_names_before_known_surnames_stay_masked():
-    out = _run(["Marcus Holt signed.", "On Monday Grace Holt and Fionnghuala Holt attended.",
-                "Tobias Lane is the tenant.", "Later Niamh Lane will attend.",
+    out = _run(["Marcus Holt signed.", "On Monday Joy Holt and Fionnghuala Holt attended.",
+                "Barnaby Lane is the tenant.", "Later Sorcha Lane will attend.",
                 "Ms Anjali Mehta is the claimant.", "Yesterday Rowan Mehta also called."])
-    assert "Grace" not in out[1] and "Fionnghuala" not in out[1], out[1]
-    assert "Niamh" not in out[3], out[3]
+    assert "Joy" not in out[1] and "Fionnghuala" not in out[1], out[1]
+    assert "Sorcha" not in out[3], out[3]
     assert "Rowan" not in out[5], out[5]
 
 

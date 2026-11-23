@@ -121,14 +121,14 @@ def test_b_a_staff_slot_value_does_not_spread_to_the_tribunal_elsewhere():
 # --- c. a firm named after its founder, and the founder ------------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
-    "Wexcombe Darrow LLP acts for the buyer. Mr Leopold Wexcombe is the partner. WEXCOMBE DARROW LLP signed. "
-    "Mr Wexcombe signed too.",
-    "Wexcombe Darrow LLP acts for the buyer. MR LEOPOLD WEXCOMBE is the partner. Wexcombe Darrow LLP signed. "
-    "Mr Wexcombe signed too.",
+    "Wexholme Darrow LLP acts for the buyer. Mr Leopold Wexholme is the partner. WEXHOLME DARROW LLP signed. "
+    "Mr Wexholme signed too.",
+    "Wexholme Darrow LLP acts for the buyer. MR LEOPOLD WEXHOLME is the partner. Wexholme Darrow LLP signed. "
+    "Mr Wexholme signed too.",
 ])
 def test_c_firm_and_founder_keep_two_codes_in_every_case_form(text):
     r, spans = _spans(text)
-    assert "Wexcombe" not in r.text and "WEXCOMBE" not in r.text, r.text
+    assert "Wexholme" not in r.text and "WEXHOLME" not in r.text, r.text
     orgs = {r.text[i:i + 9] for i in range(len(r.text)) if r.text.startswith("COMPANY_", i)}
     people = {r.text[i:i + 8] for i in range(len(r.text)) if r.text.startswith("PERSON_", i)}
     assert len(orgs) == 1 and len(people) == 1, r.text
@@ -282,12 +282,12 @@ CACHE_TEXTS = [
     PRECIS_TEXT,
     "From: CR\nRef: CR/AB/2027-0042\nCorvin Rathmell (CR) wrote to Brisa Sowerton. Loop Sowerton in.\nSigned: CR\n",
     "Prepared by: Ottilie Vane-Brockhurst (OVB)\nAttending: KT, OVB\nThe ET listed the case. OVB said Seán Ó "
-    "Murchadha and Niamh Nic Giolla Phádraig will attend. MRN 63019284 and Patient ID 63019284.",
+    "Murchadha and Sorcha Nic Giolla Bhríde will attend. MRN 63019284 and Patient ID 63019284.",
     "Westbrae Building Society, 3 Quarry Court, Halifax HX1 2RB, lends to Kilnmoor Ltd. Write to PO Box 5528, "
     "Leeds LS1 1AA. DX 52018 Harrogate. Tremlow v Ashgate [1994] 2 WLR 77 was cited; Mr Tremlow is our client.",
     "hey\nspoke to corvin about the escrow\nkeep base pay as is, loop in the team\nthx",
     "| Name | Ref | Amount |\n| Brisa Sowerton | KX-2028-71154 | £12,400 |\n| Halverby Freight Ltd | 6620-38 | $9,100 |\n"
-    "Order No. 6620-38 and Claim No. KX-2028-71154 were paid. The Respondent, Wexcombe Darrow LLP, agrees.",
+    "Order No. 6620-38 and Claim No. KX-2028-71154 were paid. The Respondent, Wexholme Darrow LLP, agrees.",
 ]
 
 

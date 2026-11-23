@@ -7,7 +7,7 @@ every later dossier and made it a name there too, so the false name spread to ev
 The rules here come from one general property of English: English writes a proper name with a capital letter.
 So, in English prose, a one-word value written all in lower case that is an ordinary English word (Webster's Second
 International, public domain, see ``bench/tools/build_en_dictionary.py``; minus first names and frequent surnames)
-is the word, not the name. A lower-case word that is NOT an ordinary word ("okonkwo") is still a name written
+is the word, not the name. A lower-case word that is NOT an ordinary word ("tregwynt") is still a name written
 informally, and is still replaced. Capitalised ordinary words at a place where English capitalises any word (start
 of a sentence, of a line, of a table cell, a heading in capitals) are still replaced, but never made into a new name
 of the text's dossier (so they cannot spread).
@@ -211,7 +211,7 @@ class ProseJudge:
 # --------------------------------------------------------------------------------------------- one hit's surface
 
 def lower_common_word(surface: str) -> bool:
-    """One word written all in lower case that is an ordinary English word ("base", "premium", not "okonkwo")."""
+    """One word written all in lower case that is an ordinary English word ("base", "premium", not "tregwynt")."""
     if not surface or surface != surface.lower() or not surface.isalpha():
         return False
     return dictionary_word(fold_word(surface))

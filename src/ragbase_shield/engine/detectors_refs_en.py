@@ -114,7 +114,7 @@ _GROUP = r"(?:[A-Z0-9]+|" + _CASE_TYPES + r"(?=[\-:]?\d))"
 # between two slashes ("Our ref: ABC/def/1234": author, typist, matter number). With its matter number the whole
 # line is one file reference, so it is masked whole (never "PERSON_A/def/1234" when ABC are the initials of a
 # person of the text). Without digits ("ABC/def") the value is refused below and the initials keep their own rule.
-# Close-out of round 2 (M2): the same letter reference written with full stops ("Our reference: QTR.ab.20417/3").
+# Close-out of round 2 (M2): the same letter reference written with full stops ("Our reference: QTR.ab.60583/3").
 _TYPIST = r"(?:/[a-z]{2,4}(?=/[A-Z0-9])|\.[a-z]{2,4}(?=\.[A-Z0-9]))"
 _EN_VALUE_RE = re.compile(r"(?P<v>[A-Z0-9]+(?:[/\-.:]" + _GROUP + r"|" + _TYPIST + r"){0,7})(?![\w])")
 # Spaces, and at most one line break: a label at the end of a letterhead line or of a table cell ("Our ref:" with

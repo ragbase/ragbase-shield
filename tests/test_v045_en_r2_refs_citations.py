@@ -72,7 +72,7 @@ def test_surname_party_stays_readable_beside_a_witness_of_that_name():
 
 
 def test_company_party_of_the_file_is_still_masked_inside_its_own_case():
-    text = ("Brasklin Holdings LLC v. Ostrander Supply Co., 134 S.W.3d 777 (Tex. 2004). "
+    text = ("Brasklin Holdings LLC v. Ostervane Supply Co., 134 S.W.3d 777 (Tex. 2004). "
             "Our client Brasklin Holdings LLC disagrees.")
     out = masked(text)
     assert "Brasklin" not in out
@@ -82,7 +82,7 @@ def test_company_party_of_the_file_is_still_masked_inside_its_own_case():
     "In re the sale of the Premises, the buyer pays the deposit.",
     "Re: Kelvin Marsh, invoice of 4 May 2026.",
     "Ex parte hearing listed for 12 May 2026 before the judge.",
-    "Matter of Tobias Fenwick: notes of the call of 3 June.",
+    "Matter of Barnaby Fenwick: notes of the call of 3 June.",
 ])
 def test_procedural_phrase_without_report_is_not_protected(text):
     assert protected(text) == [] or not any("Fenwick" in p or "Marsh" in p for p in protected(text))

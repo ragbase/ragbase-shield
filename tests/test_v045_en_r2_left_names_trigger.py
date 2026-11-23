@@ -20,7 +20,7 @@ def _mask(text: str, locale: str = "en") -> str:
 
 @pytest.mark.parametrize("text, words", [
     ("Our account contact at Sienna Advisor Networks is helpful.", ("Sienna", "Advisor", "Networks")),
-    ("The supplier Rosalind Quarry Products sent the invoice.", ("Rosalind", "Quarry", "Products")),
+    ("The supplier Rosamund Quarry Products sent the invoice.", ("Rosamund", "Quarry", "Products")),
     ("We renewed the licence with the vendor Talia Advisor Software last week.", ("Talia", "Advisor", "Software")),
     ("Since May she works at Jasper Advisor Logistics in Hull.", ("Jasper", "Advisor", "Logistics")),
 ])

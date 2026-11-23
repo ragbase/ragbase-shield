@@ -36,7 +36,7 @@ def test_the_build_script_drops_frequent_surnames_and_hashed_names():
     h = mod.name_hash("zorblatt")
     assert mod.dropped("zorblatt", set(), {h})
     assert mod.dropped("webb", mod.frequent_surnames(), set())
-    assert not mod.dropped("aoife", mod.frequent_surnames(), set())
+    assert not mod.dropped("sorcha", mod.frequent_surnames(), set())
 
 
 def test_dictionary_is_sorted_and_holds_no_first_name_or_frequent_surname():
@@ -53,7 +53,7 @@ def test_dictionary_word_reads_ordinary_words_and_regular_endings():
     for w in ("base", "premium", "practice", "seasonal", "partnerships", "ledger", "quorum", "retainer",
               "escrow", "closing", "harbour", "organisation", "centre", "analysed", "accruals"):
         assert cg.dictionary_word(w), w
-    for w in ("quarrington", "pellingham", "okonedo", "brakevald", "sullivan", "webb", "aoife", "zz", "a1b2"):
+    for w in ("quarrington", "pellingham", "okonedo", "brakevald", "sullivan", "webb", "sorcha", "zz", "a1b2"):
         assert not cg.dictionary_word(w), w
 
 

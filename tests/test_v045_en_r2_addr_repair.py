@@ -79,7 +79,7 @@ def test_a_second_place_that_is_no_county_stays_out(text: str) -> None:
 
 
 @pytest.mark.parametrize("text,value", [
-    ("URB VILLA ESPERANZA\n18 CALLE 7\nPONCE PR 00698", "URB VILLA ESPERANZA\n18 CALLE 7\nPONCE PR 00698"),
+    ("URB VILLA SERENA\n18 CALLE 7\nPONCE PR 00698", "URB VILLA SERENA\n18 CALLE 7\nPONCE PR 00698"),
     ("COND TORRE DEL SOL APT 804\n250 AVE LAS PALMAS\nSAN JUAN PR 00907",
      "COND TORRE DEL SOL APT 804\n250 AVE LAS PALMAS\nSAN JUAN PR 00907"),
 ])

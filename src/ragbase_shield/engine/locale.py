@@ -1911,7 +1911,7 @@ class _Rules:
 
     def generic_tail(self, words: list[_Tok]) -> bool:
         """0.4.5 (close-out of round 2, point 4 of LOST_VS_BASE.md): two capitalised words or more after a company
-        cue that end with a generic company word ("at Sienna Advisor Networks", "supplier Rosalind Quarry
+        cue that end with a generic company word ("at Sienna Advisor Networks", "supplier Rosamund Quarry
         Products") name a company even when the first word is a given name: a person's name never ends with such a
         word. The last word is no first name and no place."""
         last = words[-1]
@@ -1996,7 +1996,7 @@ class _Rules:
 
 
 # 0.4.5 (close-out of round 2, N10): the particles of Irish surnames (Ó, Ní, Nic, Uí, Ua, Mac, Mag, Mc) written as a
-# word of their own right before a name; a company name that starts after one starts with it ("Ó Murchú Breathnach
+# word of their own right before a name; a company name that starts after one starts with it ("Ó Faoláin Tuffnell
 # Solicitors"). Read on the 6 characters before the company span only.
 _GAELIC_PARTICLE_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?:Ó|Ní|Nic|Uí|Ua|Mac|Mag|Mc)[ \t]$")
 
