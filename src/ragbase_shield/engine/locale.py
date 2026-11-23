@@ -865,6 +865,14 @@ _OFFICE_HOLDERS = frozenset({
     "intervenor", "intervener", "appellee", "appellant", "cross-appellant", "cross-appellee"})
 
 
+# The party designations of court rules (CPR Parts 2, 19 and 20; FRCP 7, 13, 14 and 24; insolvency and family
+# procedure): only these and the office-holders end the walk back over a company name. A profession in the plural
+# ("Consulting Engineers", "Registered Agents", "Chartered Surveyors") is a word of the company name, not a caption.
+_PARTY_ROLES = frozenset({
+    "claimant", "defendant", "plaintiff", "respondent", "appellant", "appellee", "petitioner", "applicant",
+    "complainant", "movant", "relator", "garnishee", "debtor", "creditor", "counterclaimant", "party", "parties"})
+
+
 def _party_or_office_word(low: str, b: "Bundle") -> bool:
     parts = [p for p in re.split(r"[-/]", low) if p]
     if not parts:
@@ -875,7 +883,7 @@ def _party_or_office_word(low: str, b: "Bundle") -> bool:
         if p in ("counter", "cross"):
             continue
         sing = p[:-1] if p.endswith("s") and len(p) > 4 else p
-        if not (p in b.roles or p in _OFFICE_HOLDERS or sing in b.roles or sing in _OFFICE_HOLDERS):
+        if not (p in _PARTY_ROLES or p in _OFFICE_HOLDERS or sing in _PARTY_ROLES or sing in _OFFICE_HOLDERS):
             return False
     return True
 
@@ -929,7 +937,7 @@ class _Rules:
         if not self.party_or_office(t):
             return False
         low = t.low
-        return "/" in low or "-" in low or (low.endswith("s") and low[:-1] in self.b.roles)
+        return "/" in low or "-" in low or (low.endswith("s") and low[:-1] in _PARTY_ROLES)
 
     def distinctive(self, t: _Tok) -> bool:
         return not (t.digit or t.amp or t.initial) and self._memo(t, "di", lambda: is_distinctive(t.text, self.b))

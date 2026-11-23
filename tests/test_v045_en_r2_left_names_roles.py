@@ -51,3 +51,19 @@ def test_role_alone_and_party_names_unchanged():
 def test_french_company_after_a_role_is_not_touched():
     out = _mask("Le liquidateur de la société Corvelle Industries SAS a écrit au tribunal.", lang="fr")
     assert "Le liquidateur de la société" in out and "Corvelle" not in out, out
+
+
+@pytest.mark.parametrize("text, words", [
+    ("Dr Quilla Marrow-Fenwick of Marrow Fenwick Consulting Engineers LLP inspected the beams.",
+     ("Marrow", "Fenwick", "Consulting", "Engineers")),
+    ("It may be served through its registered agent, Bellmont Registered Agents, Inc., in Dallas.",
+     ("Bellmont", "Registered", "Agents")),
+    ("The valuation came from Halvorsen Pike Chartered Surveyors LLP on 4 May 2026.",
+     ("Halvorsen", "Pike", "Surveyors")),
+    ("Our client instructed Quennock Lyle Architects Ltd for the extension.", ("Quennock", "Lyle", "Architects")),
+])
+def test_a_profession_in_the_plural_stays_in_the_company_name(text, words):
+    # repair of N3 (gate run of the close-out): only party roles and office-holders end the walk back
+    out = _mask(text)
+    for w in words:
+        assert w not in out, out
