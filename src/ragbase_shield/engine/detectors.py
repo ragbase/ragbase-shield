@@ -1418,6 +1418,48 @@ _CITY_POSTCODE_RE = re.compile(
     r"(?<![\w\-])(?P<city>[" + _UP + r"][\w'’\-]+(?:[ \-](?:sur|sous|en|lès|les|de|du|des|la|le|d['’]|aux|[" + _UP
     + r"][\w'’\-]+)){0,4})\s*\(\s*(?P<cp>(?:0[1-9]|[1-8]\d|9[0-8])\d{3})\s*\)"
 )
+# B4 (0.4.5): the pattern above reads a hyphen both as a part of a word and as a link between two words, so on a
+# long run of "A1-A1-A1-..." it tries every way to cut the run (80 groups: 3 s; 200 groups: minutes). The pattern
+# below gives the same matches with one reading only: words are cut at spaces; a hyphen is a link only after a
+# lower-case link word ("de-", "sur-"), which no capitalised word can swallow. It allows more link words than the
+# first pattern (which counts 5 pieces at most), so `_city_postcode_spans` counts the pieces and, when there are
+# too many, looks for a later start, as the first pattern does.
+_CITY_LINK = r"(?:sur|sous|en|lès|les|de|du|des|la|le|d['’]|aux)"
+_CITY_POSTCODE_FAST_RE = re.compile(
+    r"(?<![\w\-])(?P<city>[" + _UP + r"][\w'’\-]+(?: (?:" + _CITY_LINK + r"-)*(?:" + _CITY_LINK + "|[" + _UP
+    + r"][\w'’\-]+)){0,4})\s*\(\s*(?P<cp>(?:0[1-9]|[1-8]\d|9[0-8])\d{3})\s*\)"
+)
+_CITY_LINK_HYPHEN_RE = re.compile(_CITY_LINK + "-")
+
+
+def _city_pieces(city: str) -> int:
+    """How many pieces the first pattern needs at least for this town: one per word, plus one per link word
+    joined by a hyphen at the start of a word ("de-la-Tour": three pieces)."""
+    n = 0
+    for k, chunk in enumerate(city.split(" ")):
+        n += 1
+        pos = 0
+        while k:
+            m = _CITY_LINK_HYPHEN_RE.match(chunk, pos)
+            if m is None:
+                break
+            n += 1
+            pos = m.end()
+    return n
+
+
+def _city_postcode_spans(text: str) -> Iterator[tuple[int, int]]:
+    """The (start, end) of every match of ``_CITY_POSTCODE_RE``, in the same order, in linear time."""
+    if "(" not in text:
+        return
+    for m in _CITY_POSTCODE_FAST_RE.finditer(text):
+        end = m.end()
+        while m is not None and _city_pieces(m.group("city")) > 5:
+            m = _CITY_POSTCODE_FAST_RE.search(text, m.start() + 1, end)
+        if m is not None:
+            yield m.start(), end
+
+
 _CITY_CTX = re.compile(r"(?i)(?:\b(?:à|a|de|d['’]|au|demeurant|domicili[ée]e?s?|r[ée]sidant|si[èe]ge(?:\s+social)?(?:\s+est)?"
                        r"|situ[ée]e?s?|sis(?:e|es)?)\s*(?:à\s*)?)$")
 
@@ -1777,10 +1819,10 @@ def _find_address(text: str, en_guard: bool = False) -> Iterator[Candidate]:
     """French addresses, and the shared UK path. ``en_guard`` (English text only, see :func:`_find_address_en`)
     refuses courts, citations and legal units in the UK street path."""
     pr = PRIORITY["ADDRESS"]
-    for m in _CITY_POSTCODE_RE.finditer(text):
+    for cs, ce in _city_postcode_spans(text):
         # "dont le siège social est à Francheville (69340)", "Demeurant à Lyon (69003)"
-        if _CITY_CTX.search(text[max(0, m.start() - 40):m.start()]):
-            yield Candidate(m.start(), m.end(), "ADDRESS", True, pr - 1, "city_postcode")
+        if _CITY_CTX.search(text[max(0, cs - 40):cs]):
+            yield Candidate(cs, ce, "ADDRESS", True, pr - 1, "city_postcode")
     voies = list(_VOIE_RE.finditer(text))
     for m in voies:
         vs, ve = m.start(), m.end()
@@ -2257,8 +2299,23 @@ def _row_cells(text: str, ls: int, le: int) -> Optional[list[tuple[int, int]]]:
     return cells
 
 
+# B4 (0.4.5 close-out, M9): several detectors read the table rows of the same text in one ``detect_candidates``
+# call. The rows are read once per call: the slot holds (text, rows) only while that call runs.
+_TABLE_ROWS_MEMO: list = [None]
+
+
 def _table_rows(text: str) -> list[tuple[list[tuple[int, int]], list[str]]]:
-    """Data rows of the pipe tables of ``text`` with the folded labels of their block's first row."""
+    """Data rows of the pipe tables of ``text`` with the folded labels of their block's first row. The callers
+    only read the list."""
+    memo = _TABLE_ROWS_MEMO[0]
+    if memo is None or memo[0] is not text:
+        return _table_rows_read(text)
+    if memo[1] is None:
+        memo[1] = _table_rows_read(text)
+    return memo[1]
+
+
+def _table_rows_read(text: str) -> list[tuple[list[tuple[int, int]], list[str]]]:
     out: list[tuple[list[tuple[int, int]], list[str]]] = []
     if "|" not in text:
         return out
@@ -2667,6 +2724,22 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
     """US street addresses ("742 Evergreen Terrace, Suite 4, Springfield, IL 62704"), PO boxes and a bare
     "City, ST 12345" line. A year-like house number needs a tail (city or state) or an address label. A bare
     ZIP code is never masked."""
+# B4 (0.4.5 close-out, M9): one "word" of thousands of letters, digits, hyphens and apostrophes ("A1-A1-A1-..." with
+# no space: no real text has one) makes every pattern that starts at a capital after a hyphen walk to the end of
+# the word from each hyphen: the time grows with the square of the length (16,000 groups: over 40 s). No name,
+# court, town or statute lies inside such a run, so the patterns that scan the whole text for capitalised names
+# read a copy where a run of 160 characters or more is blanked out (same length, so every offset stays true).
+_LONG_RUN_RE = re.compile(r"[\w'’\-]{160,}")
+
+
+def blank_long_runs(text: str) -> str:
+    """``text`` with each run of 160 or more word characters, hyphens and apostrophes replaced by "\x00" (same
+    length); ``text`` itself when it has no such run (every ordinary text)."""
+    if _LONG_RUN_RE.search(text) is None:
+        return text
+    return _LONG_RUN_RE.sub(lambda m: "\x00" * (m.end() - m.start()), text)
+
+
     pr = PRIORITY["ADDRESS"]
     for m in _us_addr_matches(text):
         end = _us_tail(text, m.end())
@@ -2686,7 +2759,7 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "address_us")
     for m in _PO_BOX_RE.finditer(text):
         yield Candidate(m.start(), _us_tail(text, m.end()), "ADDRESS", True, pr, "po_box")
-    for m in _CITY_STATE_ZIP_RE.finditer(text):
+    for m in _CITY_STATE_ZIP_RE.finditer(blank_long_runs(text)):
         if m.group("st") in _US_STATE_ABBR and fold_word(m.group("city").split()[0]) not in _ADDR_CITY_STOP:
             yield Candidate(m.start(), m.end(), "ADDRESS", True, pr - 1, "city_state_zip")
 
@@ -3580,13 +3653,17 @@ def detect_candidates(text: str, lang: Optional[str] = None,
     runs every detector. ``shapes`` are the (kind, template) id layouts learnt in the dossier (see
     :func:`shape_template`): their unlabelled matches are added (v0.2)."""
     out: list[Candidate] = []
-    for det in DETECTORS + _en_detectors():
-        langs = getattr(det, "langs", None)
-        if lang is not None and langs is not None and lang not in langs:
-            continue
-        if lang is None and getattr(det, "canary", True) is False:
-            continue  # 0.4.5: a detector kept out of the canary (English references, detectors_refs_en.py)
-        out.extend(det(text))
+    _TABLE_ROWS_MEMO[0] = [text, None]
+    try:
+        for det in DETECTORS + _en_detectors():
+            langs = getattr(det, "langs", None)
+            if lang is not None and langs is not None and lang not in langs:
+                continue
+            if lang is None and getattr(det, "canary", True) is False:
+                continue  # 0.4.5: a detector kept out of the canary (English references, detectors_refs_en.py)
+            out.extend(det(text))
+    finally:
+        _TABLE_ROWS_MEMO[0] = None
     if shapes:
         out.extend(_find_shapes(text, shapes))
     if lang == "en":

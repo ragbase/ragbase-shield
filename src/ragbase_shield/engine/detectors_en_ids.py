@@ -67,6 +67,7 @@ from typing import Iterable, Iterator, Optional
 from . import detectors as det
 from .detectors import Candidate
 
+_ANY_DIGIT_RE = re.compile(r"\d")  # B4 (0.4.5): one C scan, not one Python call per character
 __all__ = ["DETECTORS_EN_IDS", "find_en_labelled_ids", "find_en_labelled_ids_r2", "find_en_shaped_ids", "vin_check_ok",
            "uk_licence_date_ok"]
 
@@ -565,7 +566,7 @@ def find_en_labelled_ids_r2(text: str) -> Iterator[Candidate]:
     round 1 labels read with the round 2 gaps, lists and values (form leaders, a bracketed state or short form, a
     licence class, "AND" in a list); only the values the round 1 reading does not give are yielded here, so the
     round 1 detector, which is in the canary, stays as it was."""
-    if _french_text(text) or not any(c.isdigit() for c in text):
+    if _french_text(text) or _ANY_DIGIT_RE.search(text) is None:
         return
     yield from _labelled(text, det._scan_at_stems(_LABEL_R2_RE, text, _STEMS_R2), r2=True)
     labs = list(det._scan_at_stems(_LABEL_RE, text, _STEMS, _CASED_STEMS))
@@ -586,7 +587,7 @@ def _sentence(text: str, s: int, e: int) -> str:
 
 
 def _labelled(text: str, labels: Iterable["re.Match[str]"], r2: bool = False) -> Iterator[Candidate]:
-    has_digit = any(c.isdigit() for c in text)
+    has_digit = _ANY_DIGIT_RE.search(text) is not None
     recording = None
     for lab in labels:
         group = lab.lastgroup

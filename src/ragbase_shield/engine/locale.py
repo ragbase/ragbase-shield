@@ -37,7 +37,7 @@ from typing import Collection, Iterator, Optional
 
 from . import en_orgs
 from . import lexicon as lx
-from .detectors import IntervalSet
+from .detectors import IntervalSet, blank_long_runs
 from .normalize import Folded, PhraseMatcher, fold_word, phrase_tokens
 from .protect_refs_en import legal_ref_spans_en
 
@@ -380,6 +380,8 @@ def _bundle(lang: str) -> Bundle:
 
 def bundle(lang: str = "fr") -> Bundle:
     """The lexicon bundle of ``lang`` ("fr" or "en"), loaded once per process."""
+    if lang == "en" or lang == "fr":  # B4 (0.4.5): the two usual calls, with no string work
+        return _bundle(lang)
     return _bundle("en" if str(lang).lower().startswith("en") else "fr")
 
 
@@ -2853,7 +2855,7 @@ def law_name_intervals_en(text: str) -> IntervalSet:
     b = bundle("en")
     spans: list[tuple[int, int]] = []
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE, _COURT_SEAT_RE, _DISTRICT_RE):
-        for m in rx.finditer(text):
+        for m in rx.finditer(scan):
             spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
     spans.extend(_statute_spans(text, b))
     spans.extend(_refs_spans(text, b))
@@ -2871,6 +2873,7 @@ def law_name_intervals_en(text: str) -> IntervalSet:
 
 def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int, int]], *,
                            release: Collection[str] = ()) -> IntervalSet:
+    scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
     """Original-text intervals that the English rules and the NER must never mask: whitelist phrases
     (courts, agencies, statutes, vendors), court and public-body patterns, named acts and codes, section
     references. ``release`` (v0.4, P1): folded whitelist phrases that this text's dossier may mask (the vendor that
@@ -2883,7 +2886,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
     for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE):
-        for m in rx.finditer(text):
+        for m in rx.finditer(scan):
             spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
     b = bundle("en")
     spans.extend(_nhs_spans(text, b))  # v0.4.5 (legal)
@@ -2901,6 +2904,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
     spans.extend(_statute_alias_spans(text, spans))
     spans.sort()
     merged: list[list[int]] = []
+    scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
     for s, e in spans:
         if merged and s <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], e)

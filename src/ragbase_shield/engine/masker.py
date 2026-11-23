@@ -507,6 +507,9 @@ def drop_text_caches() -> None:
     enp._parse.cache_clear()
     # merge of round 2: the word caches of group people (given-name test) and group robust (dictionary test) hold
     # words of the client texts too
+    from .normalize import _fold_value_cached
+
+    _fold_value_cached.cache_clear()  # B4: the folded short values (names, identifiers) of this call
     for fn in (enr2._given_like_en, cg.dictionary_word):
         clear = getattr(fn, "cache_clear", None)
         if clear is not None:

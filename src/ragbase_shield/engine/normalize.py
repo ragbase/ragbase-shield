@@ -108,6 +108,7 @@ def fold(text: str, *, confusables: bool = False) -> Folded:
     append_s = starts.append
     append_e = ends.append
     conf = _CONFUSABLE if confusables else None
+    cached = _cache.get
     for i, ch in enumerate(text):
         if ch in _SPACES:
             if out and out[-1] == " ":
@@ -119,7 +120,9 @@ def fold(text: str, *, confusables: bool = False) -> Folded:
             continue
         if ch in _DROP:
             continue
-        f = _fold_char(ch)
+        f = cached(ch)  # B4 (0.4.5): the folded form of a character seen before, with no function call
+        if f is None:
+            f = _fold_char(ch)
         if not f:
             # A combining mark (decomposed text, NFD) folds to nothing: it belongs to the previous character, so
             # a span that ends on that character also covers its accent ("Hélène" written e + U+0301).
@@ -151,6 +154,13 @@ def _fold_word_cached(text: str, confusables: bool) -> str:
     return fold(text, confusables=confusables).text.strip()
 
 
+@lru_cache(maxsize=65536)
+def _fold_value_cached(text: str, confusables: bool) -> str:
+    """B4 (0.4.5): the folded form of a short value (a name, an identifier). It may hold client text, so the
+    masker empties it at the end of each mask call (``masker.drop_text_caches``)."""
+    return fold(text, confusables=confusables).text.strip()
+
+
 def fold_word(text: str, *, confusables: bool = False) -> str:
     """Fold a short string without keeping offsets (lexicon entries, keys). Cached."""
     if len(text) > 200:
@@ -160,7 +170,9 @@ def fold_word(text: str, *, confusables: bool = False) -> str:
 
 def normalize(text: str) -> str:
     """Normalised key: lower case, no accents, unified apostrophes/hyphens, single spaces."""
-    return fold(text).text.strip()
+    if len(text) > 200:
+        return fold(text).text.strip()
+    return _fold_value_cached(text, False)  # B4 (0.4.5): a short value is folded once per mask call
 
 
 TOKEN_RE = re.compile(r"[^\W_]+")
@@ -259,7 +271,10 @@ def split_windows(folded: Folded, toks: list[tuple[str, int, int]], radius: int 
 
 def phrase_tokens(text: str, *, confusables: bool = False) -> tuple[str, ...]:
     """Tokens of a phrase, folded (used to register phrases in a :class:`PhraseMatcher`)."""
-    return tuple(t for t, _, _ in tokens(fold(text, confusables=confusables).text))
+    if len(text) > 200:
+        return tuple(t for t, _, _ in tokens(fold(text, confusables=confusables).text))
+    # B4 (0.4.5): a short phrase (a name, a value) is folded once per mask call
+    return tuple(TOKEN_RE.findall(_fold_value_cached(text, confusables)))
 
 
 class PhraseMatcher:
