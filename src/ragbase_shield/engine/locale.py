@@ -663,6 +663,13 @@ _DOC_TITLE_WORDS = frozenset((
     "corporate company").split())
 # Titles that are also adjectives or nouns of contract titles ("Master Services Agreement", "General Terms").
 _TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
+# 0.4.5 (close-out of round 2, N4): head words of courts, court lists, chambers and public bodies. After a title
+# adjective ("General Regulatory Chamber") or after "and Companies" ("Insolvency and Companies List") they end the
+# name of a body, never of a person or a firm (HMCTS court and list names; Tribunals, Courts and Enforcement Act 2007).
+_COURT_LIST_HEADS = frozenset({"list", "court", "courts", "judge", "registrar", "division", "bench", "chamber"})
+_INSTITUTION_HEADS = _COURT_LIST_HEADS | frozenset({
+    "chambers", "tribunal", "committee", "council", "board", "office", "department", "commission", "authority",
+    "agency", "service", "registry", "panel", "assembly", "synod", "directorate", "inspectorate"})
 _PREPOSITIONS = frozenset({"to", "of", "for", "at", "in", "on", "by", "from", "with", "per", "into", "upon"})
 _HEADING_LINE_RE = re.compile(
     r"[ \t]*(?P<num>(?:\d{1,3}(?:\.\d{1,3})*\.?|[A-Z]\.|[IVXivx]{1,5}\.|\(?[a-zA-Z0-9]{1,3}\))[ \t]+)?"
@@ -1082,6 +1089,9 @@ class _Rules:
                 end = self.take_person(run, i + 2, lead_ok=True)
             if end is None:
                 continue
+            if self.b.lang == "en" and t.low in _TITLE_ADJECTIVES and run[end - 1].low in _INSTITUTION_HEADS \
+                    and all(self.title_word(run[k]) or self.plain_word(run[k]) for k in range(i + 1, end - 1)):
+                continue  # 0.4.5 (N4): "General Regulatory Chamber", "General Medical Council": a body, no person
             if t.low in _TITLE_ADJECTIVES and self.document_title_after(run, end) \
                     and all(self.title_word(run[k]) for k in range(i + 1, end)):
                 # v0.4.5 (legal): "Master Hosting and Support Services Agreement", a contract title. Merge: only
@@ -1583,6 +1593,9 @@ class _Rules:
         if i + 2 < len(run) and not run[i + 2].comma and not run[i + 2].newline \
                 and (run[i + 2].low in self.b.roles or run[i + 2].low in _COMPANY_OFFICES):
             return False  # "and Company Secretary": an office, not a firm name
+        if self.b.lang == "en" and i + 2 < len(run) and not run[i + 2].comma and not run[i + 2].newline \
+                and run[i + 2].low in _COURT_LIST_HEADS:
+            return False  # 0.4.5 (N4): "Insolvency and Companies List", "Insolvency and Companies Court Judge"
         return nxt.low in _FIRM_WORDS and (nxt.low != "co" or nxt.dot or nxt.upper or i + 2 >= len(run)
                                            or not run[i + 2].cap or run[i + 2].comma)
 
@@ -1710,6 +1723,12 @@ class _Rules:
         b = self.b
         return (low in b.vocab or low in b.legal_terms or low in b.org_generic or low in b.org_suffixes) \
             and low not in b.all_first_names and low not in b.places
+
+    def plain_word(self, t: _Tok) -> bool:
+        """0.4.5 (N4): an ordinary word of the public dictionary (``en_cross_guard``), no first name of the lists."""
+        from . import en_cross_guard  # local: en_cross_guard imports this module
+
+        return t.low not in self.b.all_first_names and en_cross_guard.dictionary_word(t.low)
 
     def dict_word(self, low: str) -> bool:
         b = self.b
