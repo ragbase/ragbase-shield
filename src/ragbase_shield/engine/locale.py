@@ -273,6 +273,9 @@ class Bundle:
     #: v0.4 (P1): the public tools and vendors of the whitelist ([vendors] section; a subset of
     #: ``whitelist_phrases``). English only; the French bundle has none.
     vendor_phrases: frozenset[str] = frozenset()
+    #: 0.4.5 (close-out of round 2, N2): frequent surnames that are no first name and no English word of the lists
+    #: (``en_surnames.txt``). English only; the French bundle has none.
+    surname_role: frozenset[str] = frozenset()
 
     @property
     def excluded(self) -> frozenset[str]:
@@ -335,13 +338,15 @@ def _load_en() -> Bundle:
     ambiguous = stop | months | greet | titles | common | vocab | places | acr | legal | roles | suffixes \
         | generic | frozenset(forms) | triggers
     strong = frozenset(n for n in all_first if n not in ambiguous and len(n) >= 3)
+    sur = _fold_set(read_sections("en_surnames.txt").get("default", []))
+    surname_role = frozenset(n for n in sur if n not in all_first and n not in ambiguous and len(n) >= 3)
     return Bundle(
         lang="en", first_names=strong, all_first_names=all_first, first_name_sex=sex,
         nicknames={k: frozenset(v) for k, v in nick.items()}, stopwords=stop, months_days=months,
         greetings=greet, titles=titles, common_words=common, vocab=vocab, places=places, acronyms=acr,
         legal_forms=forms, legal_forms_spelled=tuple(spelled), org_suffixes=suffixes, org_generic=generic,
         org_triggers=triggers, whitelist_phrases=whitelist, legal_terms=legal, roles=roles,
-        vendor_phrases=vendors,
+        vendor_phrases=vendors, surname_role=surname_role,
     )
 
 
@@ -425,6 +430,27 @@ _PLACE_END_EN = frozenset({
     "island", "isle", "beach", "sands", "falls", "springs", "heights", "manor", "farm", "gate", "road", "avenue"})
 # v0.4.5: a lower-case preposition of place right before a word ("in", "near", "into", "throughout", "across")
 _PLACE_PREP_BEFORE_RE = re.compile(r"(?<![\w'’])(?:in|near|into|throughout|across)[ \t]+$")
+# 0.4.5 (close-out of round 2, N2): the surname role. Verbs of a person after a surname alone ("Evans signed"),
+# words of contact before it ("Call Rogers", "a letter from Simpson"), participles before "by" ("written by"),
+# number words before a place ("three Rogers locations") and place words after a surname-role word.
+_SURNAME_VERBS = frozenset({
+    "said", "says", "signed", "signs", "agreed", "agrees", "wrote", "writes", "called", "calls", "confirmed",
+    "confirms", "replied", "replies", "asked", "asks", "told", "tells", "emailed", "emails", "rang", "rings", "phoned",
+    "attended", "attends", "accepted", "accepts", "refused", "refuses", "approved", "approves", "explained",
+    "explains", "noted", "added", "argued", "argues", "stated", "testified", "recalled", "thinks", "thought",
+    "knows", "knew", "wants", "wanted", "will", "would", "should", "can", "could", "must", "did", "does", "didn't",
+    "doesn't", "won't", "can't", "has", "had", "sent", "sends", "met", "joined", "declined", "objected", "admitted",
+    "denied", "claimed", "insisted", "suggested", "proposed", "prefers", "preferred", "arrived", "visited",
+    "drafted", "reviewed", "checked", "witnessed", "instructed", "advised"})
+_SURNAME_CUES = frozenset({"call", "ask", "tell", "email", "e-mail", "phone", "ring", "ping", "text", "cc", "bcc",
+                           "thank", "thanks", "met", "meet", "inform", "remind", "chase", "contact", "from"})
+_BY_VERBS = frozenset({"written", "drawn", "taken", "given", "sent", "made", "done", "seen", "sworn", "witnessed"})
+_NUMBER_WORDS = frozenset({"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+                           "several", "many", "both", "all", "some", "few"})
+_SURNAME_PLACE_WORDS = _PLACE_END_EN | frozenset({
+    "township", "parish", "county", "street", "lane", "place", "way", "drive", "close", "house", "hall", "court",
+    "park", "building", "centre", "center", "plaza", "mall", "district", "region", "area", "locations", "location",
+    "store", "stores", "branch", "branches", "site", "sites", "campus", "estate", "green", "hill"})
 _PATRONYMIC_ACCENTED = frozenset({"ní", "ó", "uí"})
 _NAME_CONNECT = frozenset({"&", "and", "of", "the", "for"})
 # v0.4 (T3): the word of a firm name after "&" or "and" ("Halberd & Co.", "Velltry and Company")
@@ -1202,6 +1228,88 @@ class _Rules:
                 return
         self.add(t, t, "PERSON", 2, "first_alone")
 
+    def rule_surname_role(self, run: list[_Tok]) -> None:
+        """0.4.5 (close-out of round 2, N2): a frequent surname of ``b.surname_role`` (no first name, no English
+        word) names a person where English uses a surname alone for a person: before a verb of a person ("Evans
+        signed"), after a verb of contact or "from" ("Call Rogers", "a letter from Simpson", "signed by Evans"), in a
+        pair before such a verb ("Hughes and Watson agreed"), or as the first word of a two-word name before a name
+        word that is no English word ("Thompson Okafor-Lyle"). Never in capitals, never a place ("Dixon, IL",
+        "Robinson Township", "in Holland"), never after a number ("three Rogers locations"), never before a company
+        word ("Hughes & Watson LLP" is the company rules' name)."""
+        sr = self.b.surname_role
+        if not sr:
+            return
+        n = len(run)
+        for i, t in enumerate(run):
+            if t.low not in sr or not t.cap or t.upper or t.poss or t.digit:
+                continue
+            if self._surname_place(run, i):
+                continue
+            nxt = run[i + 1] if i + 1 < n else None
+            if nxt is not None and not nxt.comma and not nxt.newline and (
+                    nxt.amp or nxt.low in _NAME_CONNECT and i + 2 < n and self.form(run[i + 2])
+                    or (nxt.cap and (self.form(nxt) or nxt.low in self.b.org_suffixes))):
+                continue  # a company: "Hughes & Watson LLP", "Jones Lang Holdings Ltd"
+            if nxt is not None and nxt.cap and not nxt.comma and not nxt.newline and not nxt.column \
+                    and self._surname_given(run, i):
+                self.add(t, nxt, "PERSON", 4, "surname_given")
+                continue
+            prev = run[i - 1] if i > 0 else None
+            if nxt is not None and not nxt.cap and not nxt.comma and nxt.low in _SURNAME_VERBS:
+                self.add(t, t, "PERSON", 2, "surname_alone")
+            elif prev is not None and not t.comma and (prev.low in _SURNAME_CUES or (
+                    prev.low == "by" and i > 1 and (run[i - 2].low.endswith("ed") or run[i - 2].low in _BY_VERBS))):
+                self.add(t, t, "PERSON", 2, "surname_alone")
+            elif nxt is not None and nxt.low == "and" and not nxt.cap and i + 3 < n:
+                y = run[i + 2]
+                after = run[i + 3]
+                if y.cap and not y.upper and not y.comma and (y.low in sr or self.first(y)) \
+                        and not after.cap and after.low in _SURNAME_VERBS and not self._surname_place(run, i + 2):
+                    self.add(t, t, "PERSON", 2, "surname_alone")
+                    if y.low in sr:
+                        self.add(y, y, "PERSON", 2, "surname_alone")
+
+    def _surname_place(self, run: list[_Tok], i: int) -> bool:
+        """The surname-role word ``run[i]`` names a place: after a preposition of place or a number, before a
+        comma and a US state ("Dixon, IL") or before a place word ("Robinson Township", "Rogers County")."""
+        t = run[i]
+        if _PLACE_PREP_BEFORE_RE.search(self.text, max(0, t.start - 16), t.start):
+            return True
+        if i > 0 and (run[i - 1].digit or run[i - 1].low in _NUMBER_WORDS) and not t.comma:
+            return True
+        if i + 1 < len(run):
+            nxt = run[i + 1]
+            if nxt.comma and (nxt.text in _US_STATE_CODES or nxt.low in self.b.places):
+                return True
+            if not nxt.comma and nxt.cap and nxt.low in _SURNAME_PLACE_WORDS:
+                return True
+        else:
+            m = re.match(r",[ \t]*([A-Z]{2})\b", self.text[t.raw_end:t.raw_end + 6])
+            if m and m.group(1) in _US_STATE_CODES:
+                return True
+        return False
+
+    def _surname_given(self, run: list[_Tok], i: int) -> bool:
+        """``run[i]`` (a surname-role word) and the next word are a two-word name: the next word is a name word
+        that is no English word, no place and no company word, and no company word follows the pair."""
+        from . import en_cross_guard  # local: en_cross_guard imports this module
+
+        y = run[i + 1]
+        if y.upper or y.initial or y.digit or y.amp or self.title(y):
+            return False
+        low = y.low
+        if low in self.b.org_suffixes or low in self.b.org_generic or self.form(y) or low in self.b.places:
+            return False
+        if dictionary_word(low, "en") or en_cross_guard.dictionary_word(low) or low in _SURNAME_PLACE_WORDS:
+            return False
+        if not self.person_word(y, allow_common=False, allow_place=False):
+            return False
+        if i + 2 < len(run):
+            z = run[i + 2]
+            if z.cap and not z.comma and (self.form(z) or z.low in self.b.org_suffixes or z.low in self.b.org_generic):
+                return False
+        return True
+
     def _after_house_number_line(self, pos: int) -> bool:
         """v0.4.5: the line before the line of ``pos`` starts with a building number and a word ("31 Mill Row"),
         and ``pos`` is the first word of its line. Reads at most 160 characters back."""
@@ -1735,6 +1843,7 @@ class _Rules:
                 self.rule_possessive_orgs(run)
                 self.rule_titles(run)
                 self.rule_first_last(run)
+                self.rule_surname_role(run)  # 0.4.5 close-out of round 2 (N2)
                 self.rule_first_particle(run)
                 self.rule_patronymic(run)
                 self.rule_label_person(run)
