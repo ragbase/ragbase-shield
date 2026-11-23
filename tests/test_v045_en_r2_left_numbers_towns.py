@@ -58,3 +58,11 @@ def test_french_address_is_not_changed_by_the_short_town_word():
     text = "Il habite 12 rue des Glycines, 59300 Valenciennes, près de St. Amand."
     spans = _spans(text, "fr")
     assert ("ADDRESS", "12 rue des Glycines, 59300 Valenciennes") in spans
+
+
+def test_half_a_numbered_route_is_never_masked():
+    assert _spans("The 12 County Road 44 projects were delayed.") == []
+    assert _spans("The 3 State Road 9 upgrades and the 40 US Highway 12 works are late.") == []
+    whole = _spans("She lives at 35 County Road 112, Fort Payne, AL 35967.")
+    assert whole == [("ADDRESS", "35 County Road 112, Fort Payne, AL 35967")]
+    assert _spans("He lives at 12 Orchard Road, Fort Payne, AL 35967.") == [("ADDRESS", "12 Orchard Road, Fort Payne, AL 35967")]

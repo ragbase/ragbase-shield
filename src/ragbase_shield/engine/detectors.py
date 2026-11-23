@@ -3696,6 +3696,16 @@ def _en_public_numbers(text: str, cands: list[Candidate]) -> list[Candidate]:
             if k not in drop and not (c.kind in _EN_PUBLIC_NUMBER_KINDS and text[c.start:c.end] in series)]
 
 
+def _en_route_half(text: str, c: Candidate) -> bool:
+    """A street candidate of the older shared readers that stops before the number of a numbered route ("the 12
+    County Road 44 projects" gave "ADDRESS_1 44"): half a route is never masked. The highway reader of
+    detectors_addr_en reads the whole route when its town and state follow (USPS Publication 28 section 23)."""
+    if c.kind != "ADDRESS" or c.detector not in ("address_en", "address_street", "address_us"):
+        return False
+    m = _US_ADDR_RE.fullmatch(text, c.start, c.end)
+    return m is not None and _us_route_street(text, m)
+
+
 def detect_candidates(text: str, lang: Optional[str] = None,
                       shapes: Iterable[tuple[str, str]] = ()) -> list[Candidate]:
     """Every candidate from every structured detector (valid and invalid), unresolved.
@@ -3720,6 +3730,7 @@ def detect_candidates(text: str, lang: Optional[str] = None,
     if lang == "en":
         out = _prefer_ref_labels(text, out)  # 0.4.5 merge: a client or matter label names a reference
         out = _en_public_numbers(text, out)  # 0.4.5 close-out (M4): securities and standards are public numbers
+        out = [c for c in out if not _en_route_half(text, c)]  # 0.4.5 close-out: never half a numbered route
         out = _repeat_ids(text, out)  # 0.4.5 round 2 (ids): an identifier found once, again where written the same
     return out
 

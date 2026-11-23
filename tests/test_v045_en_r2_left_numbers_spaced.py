@@ -73,3 +73,9 @@ def test_value_joined_to_its_label_by_a_verb_is_masked(text, value):
 ])
 def test_plain_words_and_numbers_after_the_verb_stay_readable(text):
     assert _spans(text) == []
+
+
+def test_letter_reference_with_full_stops_is_one_reference():
+    text = "Our reference: QTR.ab.20417/3\nWe write further to the call."
+    assert _spans(text) == [("CASE_REF", "QTR.ab.20417/3")]
+    assert _spans("Our reference: QTR.ab\nWe write further.") == []
