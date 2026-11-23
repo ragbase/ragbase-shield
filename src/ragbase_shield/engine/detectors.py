@@ -2724,10 +2724,6 @@ _US_TAIL_STATE_END_RE = re.compile(
 )
 
 
-def _find_address_us(text: str) -> Iterator[Candidate]:
-    """US street addresses ("742 Evergreen Terrace, Suite 4, Springfield, IL 62704"), PO boxes and a bare
-    "City, ST 12345" line. A year-like house number needs a tail (city or state) or an address label. A bare
-    ZIP code is never masked."""
 # B4 (0.4.5 close-out, M9): one "word" of thousands of letters, digits, hyphens and apostrophes ("A1-A1-A1-..." with
 # no space: no real text has one) makes every pattern that starts at a capital after a hyphen walk to the end of
 # the word from each hyphen: the time grows with the square of the length (16,000 groups: over 40 s). No name,
@@ -2744,6 +2740,10 @@ def blank_long_runs(text: str) -> str:
     return _LONG_RUN_RE.sub(lambda m: "\x00" * (m.end() - m.start()), text)
 
 
+def _find_address_us(text: str) -> Iterator[Candidate]:
+    """US street addresses ("742 Evergreen Terrace, Suite 4, Springfield, IL 62704"), PO boxes and a bare
+    "City, ST 12345" line. A year-like house number needs a tail (city or state) or an address label. A bare
+    ZIP code is never masked."""
     pr = PRIORITY["ADDRESS"]
     for m in _us_addr_matches(text):
         end = _us_tail(text, m.end())

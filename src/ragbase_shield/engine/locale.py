@@ -2903,8 +2903,8 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
                 spans.append((m.start(), m.end()))
     spans.extend(_statute_alias_spans(text, spans))
     spans.sort()
-    merged: list[list[int]] = []
     scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
+    merged: list[list[int]] = []
     for s, e in spans:
         if merged and s <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], e)
