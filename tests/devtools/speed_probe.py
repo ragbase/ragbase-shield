@@ -14,7 +14,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-CASES = ("ordinary", "oneline", "table", "cites", "junk", "french")
+# Repair of round 2 (B1): three more ordinary English texts with other sentence forms (legal prose with cases and
+# statutes, a chat export, a contract with defined terms). Every case is gated on its own. Texts in the folder
+# "extra_texts" next to this file (not in the repository) are added as cases too: a reviewer can time his own.
+CASES = ("ordinary", "legal", "chat", "contract", "oneline", "table", "cites", "junk", "french")
+EXTRA = Path(__file__).parent / "extra_texts"
 
 GIVEN = ["Aldous", "Briony", "Caspian", "Orsolya", "Eamon", "Fenella", "Ulfric", "Hester", "Ignatius", "Juniper",
          "Kester", "Lowenna", "Mordecai", "Nerys", "Oriel", "Peregrine", "Quilla", "Rufus", "Saffron", "Benedek"]
@@ -41,8 +45,79 @@ def _para(r: random.Random, i: int) -> str:
         f"Yours sincerely,\n{g2} {s2}\nPartner\n")
 
 
+FIRMS = ["Marlpit", "Thornbury", "Oxgang", "Winterbourne", "Calloway", "Stanegate", "Rushmere", "Eastlake"]
+COURTS = ["High Court", "County Court at Leeds", "Employment Tribunal", "Court of Appeal", "Crown Court at Exeter"]
+ACTS = ["Limitation Act 1980", "Companies Act 2006", "Housing Act 1988", "Equality Act 2010",
+        "Landlord and Tenant Act 1954", "Insolvency Act 1986"]
+
+
+def _legal_para(r: random.Random, i: int) -> str:
+    g, s, g2, s2, s3 = r.choice(GIVEN), r.choice(SURN), r.choice(GIVEN), r.choice(SURN), r.choice(SURN)
+    town, pc = r.choice(TOWNS)
+    forms = [
+        f"The Defendant, {r.choice(FIRMS)} Partners LLP, denies that it owed a duty of care under the "
+        f"{r.choice(ACTS)}. The witness statement of {g} {s} is at tab {r.randint(1, 40)} of the bundle. ",
+        f"In {s} v {s2} [{r.randint(1990, 2025)}] EWCA Civ {r.randint(1, 1500)} the Court of Appeal held that time "
+        f"runs from the date of knowledge. Section {r.randint(1, 300)} of the {r.choice(ACTS)} applies. ",
+        f"Dr {s3} examined the Claimant on {r.randint(1, 28)}/{r.randint(1, 12):02d}/20{r.randint(10, 25)} and "
+        f"reported a full recovery. The parties agreed to mediate before {g2} {s2} KC, and the costs were shared. ",
+        f"By a lease dated {r.randint(1, 28)} May 20{r.randint(10, 25)} the Landlord let the premises at "
+        f"{r.randint(1, 300)} {r.choice(STREETS)}, {town} {pc} to the Tenant for a term of ten years. ",
+        f"The hearing is listed in the {r.choice(COURTS)} on {r.randint(1, 28)} June 2027. Our reference is "
+        f"{s[:2].upper()}/{r.randint(10000, 99999)}; please telephone 020 7946 {r.randint(0, 999):04d}. ",
+        f"Damages for breach of contract are assessed at the date of breach, subject to the rules on remoteness "
+        f"and mitigation. The email from {g.lower()}.{s.lower()}@example.com confirms the order. ",
+    ]
+    r.shuffle(forms)
+    return "".join(forms[:4]) + "\n\n"
+
+
+def _chat_line(r: random.Random, i: int) -> str:
+    g, g2, s = r.choice(GIVEN), r.choice(GIVEN), r.choice(SURN)
+    forms = [
+        f"[{r.randint(8, 18):02d}:{r.randint(0, 59):02d}] {g}: can you send the draft to {g2} before noon?",
+        f"{g.lower()}: ok will do, {g2.lower()} is out until 3",
+        f"[{r.randint(8, 18):02d}:{r.randint(0, 59):02d}] {g2}: thanks. the {s} file is on my desk",
+        f"{g}: call me on 07700 900{r.randint(100, 999)} if the client rings",
+        "ok", "thx", f"{g2.lower()}: lol yes. see you at the hearing",
+        f"{g}: invoice {r.randint(1000, 9999)} went out to {s} Holdings Ltd today",
+    ]
+    return r.choice(forms)
+
+
+def _contract_clause(r: random.Random, i: int) -> str:
+    s, s2 = r.choice(SURN), r.choice(SURN)
+    town, pc = r.choice(TOWNS)
+    forms = [
+        f'{i}.1 "Completion Date" means {r.randint(1, 28)} June 2027 or such other date as the Seller and the '
+        f"Buyer agree in writing.\n",
+        f"{i}.2 The Seller shall sell and the Buyer shall buy the Property at {r.randint(1, 99)} "
+        f"{r.choice(STREETS)}, {town} {pc} for the Purchase Price.\n",
+        f'{i}.3 {s} Estates Limited (company number {r.randint(10**7, 10**8 - 1)}) (the "Seller") and {s2} '
+        f'Developments Ltd (the "Buyer") agree as follows.\n',
+        f"{i}.4 The Buyer shall pay the Deposit to the Seller's Solicitors as stakeholder on the date of this "
+        f"Agreement. Time is of the essence.\n",
+        f"{i}.5 Notices to the Guarantor, Mr {r.choice(GIVEN)} {s}, shall be sent to the address in Schedule "
+        f"{r.randint(1, 6)} and are deemed received two Business Days after posting.\n",
+        f"{i}.6 This Agreement is governed by the law of England and Wales and the parties submit to the "
+        f"exclusive jurisdiction of the courts of England and Wales.\n",
+    ]
+    return "".join(forms)
+
+
 def text_for(case: str) -> tuple[str, str]:
     r = random.Random(20261119)
+    if (EXTRA / f"{case}.txt").is_file():
+        return (EXTRA / f"{case}.txt").read_text(encoding="utf-8"), "fr" if case.startswith("fr_") else "en"
+    if case in ("legal", "chat", "contract"):
+        r = random.Random(20261123)
+        make, sep = {"legal": (_legal_para, ""), "chat": (_chat_line, "\n"), "contract": (_contract_clause, "\n")}[case]
+        out, size, i = [], 0, 0
+        while size < 300_000:
+            out.append(make(r, i + 1))
+            size += len(out[-1]) + len(sep)
+            i += 1
+        return sep.join(out), "en"
     if case == "ordinary":
         out, i = [], 0
         while sum(len(x) for x in out) < 300_000:
@@ -98,6 +173,8 @@ def main() -> int:
     args = sys.argv[1:]
     out = Path(args.pop(0))
     runs, cases, engines = 8, list(CASES), []
+    if EXTRA.is_dir():
+        cases += sorted(f.stem for f in EXTRA.glob("*.txt") if f.stem not in cases)
     while args:
         a = args.pop(0)
         if a == "--runs":
