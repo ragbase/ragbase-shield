@@ -2624,6 +2624,11 @@ def _x_after_person(text: str, xs: int, vs: int, persons: frozenset[str]) -> int
             j = i + 1
             while j < n and toks[j][2][:1].isupper():
                 j += 1
+                # 0.4.5 close-out (M1): the name ends with its sentence ("We act for Ms Ines Garroway. Under G.B.
+                # Tull Furniture Co. v. ..."): a word of 4 letters or more with a full stop is no initial and no
+                # short form, so the walk stops there and the case name after it keeps its first party
+                if toks[j - 1][2].endswith(".") and len(toks[j - 1][2]) > 4:
+                    break
             if j < n and (toks[j][2].startswith("(") or toks[j][2] in ("and", "of", "&")):
                 j += 1
             cut = toks[j][0] if j < n else vs
