@@ -279,10 +279,29 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
                 continue  # "Mac Pro", "Nic Cage", "Mac Donald" without a name cue
         if _company_after(text, e, b):
             continue
+        m2 = _SECOND_SURNAME_RE.match(text, e)
+        if m2 is not None and _second_surname(m2.group(1), b):
+            if _company_after(text, m2.end(1), b):
+                continue  # "Ó Ceallaigh Ruane Solicitors": the company rules take the firm
+            e = m2.end(1)  # close-out of round 2 (N10): "Ó Ceallaigh Ruane, solicitors": a firm of two surnames
         if g and _given_like(g.group(1), b) and fold_word(g.group(1)) not in b.titles:
             s = g.start(1)
         out.append((s, e))
     return out
+
+
+# Close-out of round 2 (N10): a second surname right after a Gaelic surname ("Ó Ceallaigh Ruane, solicitors"): one
+# capitalised word in lower case after its capital, no English word, no given name, no place, no company word.
+_SECOND_SURNAME_RE = re.compile(r"[ \t]([A-Z][a-z'’\-]{2,30})(?![\w'’\-])")
+
+
+def _second_surname(word: str, b) -> bool:
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+
+    low = fold_word(word)
+    return not (_english_word(low, b) or en_cross_guard.dictionary_word(low) or low in b.all_first_names
+                or low in b.places or low in b.org_suffixes or low in b.org_generic or low in b.titles
+                or low in b.roles or bool(lc.legal_form(word, b)))
 
 
 # ---------------------------------------------------------------------------

@@ -1979,6 +1979,17 @@ class _Rules:
         return self.out
 
 
+# 0.4.5 (close-out of round 2, N10): the particles of Irish surnames (Ó, Ní, Nic, Uí, Ua, Mac, Mag, Mc) written as a
+# word of their own right before a name; a company name that starts after one starts with it ("Ó Murchú Breathnach
+# Solicitors"). Read on the 6 characters before the company span only.
+_GAELIC_PARTICLE_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?:Ó|Ní|Nic|Uí|Ua|Mac|Mag|Mc)[ \t]$")
+
+
+def _gaelic_particle_start(text: str, s: int) -> int:
+    m = _GAELIC_PARTICLE_BEFORE_RE.search(text, max(0, s - 6), s)
+    return m.start() if m else s
+
+
 def _dedupe(spans: list[tuple[int, int, str, int, str]]) -> list[tuple[int, int, str, int, str]]:
     """Drop a span contained in a longer span of the same kind, and a duplicate of an equal span (the higher
     priority stays). Linear sweep: sorted by start, a span is contained in an earlier kept span of its kind
@@ -2008,6 +2019,8 @@ def detect_names_en(text: str, b: Optional[Bundle] = None) -> list:
     b = b or bundle("en")
     raw = _Rules(text, b).run_all()
     raw = [x for sp in raw for x in (_quote_trim(text, sp, b) if sp[2] == "PERSON" else [sp])]
+    # 0.4.5 (close-out of round 2, N10): an Irish surname particle right before a company name is its first word
+    raw = [(_gaelic_particle_start(text, sp[0]),) + tuple(sp[1:]) if sp[2] == "ORG" else sp for sp in raw]
     spans = [RuleSpan(s, e, kind, prio, rule) for s, e, kind, prio, rule in _dedupe(raw)]
     # v0.4.5 r2: a defined term or a contract word ("at Closing", "Holder's account") is not a name
     title_re = title_before_re("en")
