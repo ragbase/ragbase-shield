@@ -359,3 +359,34 @@ def test_private_bodies_made_of_court_words_are_not_court_names(surface):
 ])
 def test_court_parts_with_a_head_word_stay_court_names(surface):
     assert eml.court_words_only(surface), surface
+
+
+# Repair of round 2 (review "law_french", S2): statutory instrument numbers and public bodies named with ordinary
+# words are law in Precis too.
+@pytest.mark.parametrize("cite", ["SI 2016/1024", "S.I. 1998/1833", "SSI 2020/5", "SR 2006/246", "WSI 2018/12",
+                                  "S.I. No. 123 of 2019", "SR & O 1922/80"])
+def test_statutory_instrument_numbers_are_read(cite):
+    text = "See " + cite + " for the rule."
+    assert [text[s:e] for s, e in eml.si_spans(text)] == [cite]
+
+
+@pytest.mark.parametrize("text", ["Invoice 2016/1024 is due.", "SIM 2016/1024", "The ISI 2016/1024 file."])
+def test_other_numbers_are_no_statutory_instrument(text):
+    assert eml.si_spans(text) == []
+
+
+@pytest.mark.parametrize("surface", [
+    "Workplace Relations Commission", "Director of Public Prosecutions", "Personal Injuries Assessment Board",
+    "Residential Tenancies Board", "Corporate Enforcement Authority", "Enforcement of Judgments Office",
+    "Complex Commercial Litigation Division", "Scottish Ministers", "Data Protection Commission",
+])
+def test_public_bodies_named_with_ordinary_words(surface):
+    assert eml.public_body_words(surface), surface
+
+
+@pytest.mark.parametrize("surface", [
+    "Brackenthwaite Housing Board", "Thistlewood Planning Office", "Hartsell Advisory Service",
+    "Ottilie Commission", "Garroway Looms Board", "Board", "Residential Tenancies Trust", "Tenancy Services Ltd",
+])
+def test_private_bodies_stay_names(surface):
+    assert not eml.public_body_words(surface), surface

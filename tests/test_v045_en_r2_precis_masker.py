@@ -99,3 +99,25 @@ def test_french_court_text_with_english_rule_words_is_unchanged():
     r = m.mask("La Practice Direction 57AD ne s'applique pas devant le tribunal ; M. Erwan Kerdoncuff le sait.")
     assert "Erwan" not in r.text, r.text
     assert "Practice Direction" not in r.text, r.text
+
+
+def test_statutory_instrument_number_and_public_body_stay_readable_with_the_model():
+    # repair of round 2 (review "law_french", S2): the model read them as a company and as a number of the file
+    m = _masker([("Workplace Relations Commission", "company", 0.9), ("SI 2016/1024", "company", 0.9),
+                 ("Ansgar Thistlewood", "person", 0.95)])
+    r = m.mask("Ansgar Thistlewood complained to the Workplace Relations Commission under SI 2016/1024.")
+    assert "Workplace Relations Commission" in r.text and "SI 2016/1024" in r.text, r.text
+    assert "Thistlewood" not in r.text, r.text
+
+
+def test_a_private_body_found_by_the_model_is_still_masked():
+    m = _masker([("Brackenthwaite Housing Board", "company", 0.9)])
+    r = m.mask("The landlord is Brackenthwaite Housing Board, which served the notice.")
+    assert "Brackenthwaite" not in r.text, r.text
+
+
+def test_french_text_keeps_a_model_find_of_a_public_body():
+    m = _masker([("Workplace Relations Commission", "company", 0.9)], locale="fr")
+    r = m.mask("La société a saisi la Workplace Relations Commission le 3 mai 2026 à Dublin.")
+    base = _masker([("Workplace Relations Commission", "company", 0.9)], locale="fr")
+    assert r.text == base.mask("La société a saisi la Workplace Relations Commission le 3 mai 2026 à Dublin.").text

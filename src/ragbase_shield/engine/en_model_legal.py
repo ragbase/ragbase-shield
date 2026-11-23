@@ -252,6 +252,57 @@ def _overlaps_legal(text: str, s: int, e: int, spans: Sequence[tuple[int, int]])
     return _overlaps(spans, s, e) and not _ends_with_org_head(text[s:e])
 
 
+# Repair of round 2 (law_french S2). Statutory instruments as legislation.gov.uk and the Irish Statute Book cite
+# them: "SI 2016/1024", "S.I. 2016/1024", "SSI 2020/5" (Scotland), "WSI 2018/12" (Wales), "SR 2006/246" and "SR & O
+# 1922/80" (Northern Ireland), "S.I. No. 123 of 2019" (Ireland). A model find of ANY kind over such a number is
+# dropped: the number is public law, never an account or a reference of the file.
+_SI_RE = re.compile(
+    r"(?<![\w.])(?:S\.?S\.?I\.?|W\.?S\.?I\.?|S\.?I\.?|S\.?R\.?(?:[  ]?&[  ]?O\.?)?)[  ]?(?:Nos?\.?[  ]?)?"
+    r"(?:(?:1[89]|20)\d{2}/\d{1,5}|\d{1,5}[  ]of[  ](?:1[89]|20)\d{2}|\d{1,5}/(?:1[89]|20)\d{2})(?![\w/])")
+
+
+def si_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of statutory instrument numbers (see :data:`_SI_RE`)."""
+    if "I" not in text and "SR" not in text and "S.R" not in text:
+        return []
+    return [(m.start(), m.end()) for m in _SI_RE.finditer(text)]
+
+
+# A public body named with ordinary words: "Workplace Relations Commission", "Residential Tenancies Board",
+# "Corporate Enforcement Authority", "Enforcement of Judgments Office", "Director of Public Prosecutions", "Scottish
+# Ministers", "Complex Commercial Litigation Division" (the statutory bodies and court divisions of Ireland,
+# Northern Ireland, Scotland and the US states are named this way). Every word is an ordinary English word and the
+# name holds a head word of a public body. A private body has a name word that is no ordinary word ("Brackley
+# Housing Board") or a private head ("... Trust", "... Ltd"): it stays a name.
+_PUBLIC_HEADS = frozenset("""
+commission commissioner commissioners board authority office ombudsman agency service council inspectorate
+regulator executive ministers minister prosecutions prosecutor registry registrar department ministry bureau
+committee division panel directorate secretariat assembly parliament
+""".split())
+
+
+def public_body_words(surface: str) -> bool:
+    """True when ``surface`` (a model find) is a public body named with ordinary words only (see above)."""
+    words = [w.lower().replace("’", "'") for w in _WORD_RE.findall(surface)]
+    words = [w for w in words if w not in _FUNCTION_WORDS]
+    if len(words) < 2 or len(words) > 7 or not any(w in _PUBLIC_HEADS for w in words):
+        return False
+    if _ends_with_org_head(surface):
+        return False
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+    from . import locale as lc
+
+    b = lc.bundle("en")
+    for w in words:
+        if w in _PUBLIC_HEADS or w in _COURT_WORDS or w in _COURT_WORDS_WITH_HEAD:
+            continue
+        if w in b.all_first_names and w not in b.vocab and w not in b.common_words:
+            return False
+        if not (w in b.vocab or w in b.common_words or w in b.legal_terms or en_cross_guard.dictionary_word(w)):
+            return False
+    return True
+
+
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
     """True when a model name find (PERSON or ORG) of English text is law, not a name: a role label, a find over
     a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), or a name made only of
@@ -264,7 +315,7 @@ def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[
     if role_label(surface):
         return True
     # "the Respondents": the model span may leave "the" outside; the label alone is checked above
-    return court_words_only(surface)
+    return court_words_only(surface) or public_body_words(surface)
 
 
 def model_entity_in_legal_text(text: str, s: int, e: int, kind: str, source: str, protected,
@@ -277,7 +328,7 @@ def model_entity_in_legal_text(text: str, s: int, e: int, kind: str, source: str
     if protected.overlaps(s, e) or _overlaps_legal(text, s, e, spans):
         return True
     surface = text[s:e]
-    return role_label(surface) or court_words_only(surface)
+    return role_label(surface) or court_words_only(surface) or public_body_words(surface)
 
 
 def model_source(d) -> str:
@@ -368,7 +419,10 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
     first loses a side made only of court words, ``cut_court_lines``, and a name loses its post-nominal letters,
     ``cut_post_nominals``)."""
     out = []
+    si = si_spans(text)
     for c in cands:
+        if si and _overlaps(si, c.start, c.end):
+            continue  # repair of round 2 (law_french S2): a statutory instrument number is public law
         if c.kind in _NAME_KINDS:
             if "\n" in text[c.start:c.end]:
                 c.start, c.end = cut_court_lines(text, c.start, c.end)

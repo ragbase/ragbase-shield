@@ -2567,7 +2567,7 @@ _V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(]|[a-z]{1,2}[A-Z])")  # ro
 # Repair of round 2 (law_french S1, S6): the Irish legal forms written in lower case ("Aer Rianta cpt": Companies
 # Act 2014), the judicial review form "R (on the application of X) v Y" (OSCOLA 2.1.1) and "(A Child)" stay parts
 # of a party name.
-_PARTY_TOK = (r"(?:[A-Z][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp"
+_PARTY_TOK = (r"(?:[A-ZÀ-ÖØ-Þ][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp"
               r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte"
               r"|\(on[  ]the[  ]application[  ]of[  ][A-Z][A-Za-z&'’.\- ]{0,60}\)"
               r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")
