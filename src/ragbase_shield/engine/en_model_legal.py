@@ -194,6 +194,9 @@ mental education war pensions armed forces compensation intellectual enterprise 
 _COURT_HEADS = frozenset(("court", "courts", "tribunal", "tribunals", "chamber", "chambers", "division",
                           "divisions", "list", "lists", "bench", "pleas"))
 _FUNCTION_WORDS = frozenset(("and", "of", "the", "for"))
+_STRICT_COURT_HEADS = frozenset(("court", "courts", "tribunal", "tribunals", "chamber", "division", "divisions",
+                                 "list", "lists", "bench", "pleas", "claims", "session", "justiciary",
+                                 "judicature"))
 _WORD_RE = re.compile(r"[^\W\d_][\w'’\-]*")
 
 
@@ -204,8 +207,15 @@ def court_words_only(surface: str) -> bool:
     words = [w.lower().replace("’", "'") for w in _WORD_RE.findall(surface)]
     if not words or len(words) > 8 or all(w in _FUNCTION_WORDS for w in words):
         return False
+    # Repair of round 2 (law_french B1). A barristers' set is named "<word> Chambers" in the plural ("Chancery House
+    # Chambers"); a chamber of a tribunal is singular and a judge sits "in chambers" in lower case. So a capitalised
+    # name that ends with "Chambers" is a private body, never a court. And a name of two words or more made of
+    # court words only is a court only with a head word ("Tax Chamber", "Chancery Division", "King's Bench"): a
+    # trading name of two such words and no head ("<court word> <court word>") stays a name.
+    if words[-1] == "chambers" and len(words) > 1 and surface.rstrip()[-8:-7] == "C":
+        return False
     if all(w in _COURT_WORDS for w in words):
-        return True
+        return len(words) == 1 or any(w in _STRICT_COURT_HEADS for w in words)
     if not all(w in _COURT_WORDS or w in _COURT_WORDS_WITH_HEAD for w in words):
         return False
     if any(w in _COURT_HEADS for w in words):

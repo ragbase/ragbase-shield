@@ -338,3 +338,24 @@ def test_a_private_rule_book_keeps_its_owner_masked():
     j = text.index("Club") + len("Club")
     assert spans, spans
     assert not eml.drop_model_find(text, i, j, "ORG", spans)
+
+
+# Repair of round 2 (review "law_french", B1): a barristers' set ("<court word> Chambers") and a trading name made
+# of court words with no head word are private bodies. Invented names.
+@pytest.mark.parametrize("surface", [
+    "Chancery Lands Chambers", "Probate Chambers", "King's Bench Chambers", "Crown Circuit Chambers",
+    "Commercial Chambers", "Property Chambers", "Civil Chambers", "Admiralty Chambers", "Employment Chambers",
+    "Insolvency Chambers", "Supreme Lands", "Crown Property", "Family Tax", "Upper Crown", "Superior Planning",
+])
+def test_private_bodies_made_of_court_words_are_not_court_names(surface):
+    assert not eml.court_words_only(surface), surface
+
+
+@pytest.mark.parametrize("surface", [
+    "Tax Chamber", "Lands Chamber", "Chancery Division", "Family", "Chancery", "Family Division", "Crown Court",
+    "Upper Tribunal", "First-tier Tribunal", "Court of Session", "High Court of Justiciary", "County Court",
+    "Insolvency and Companies List", "Property Chamber", "Immigration and Asylum Chamber", "Common Pleas",
+    "Court of Claims", "Court of Judicature",
+])
+def test_court_parts_with_a_head_word_stay_court_names(surface):
+    assert eml.court_words_only(surface), surface
