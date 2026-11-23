@@ -1,5 +1,5 @@
 """0.4.5 round 2 close-out (persons and organisations), point N11: a named site written with its type word and its
-head noun ("Kilbride Technology Campus", "Halsey Retail Park", "Dunmore Industrial Estate") is masked whole, never in
+head noun ("Kilbride Technology Campus", "Halsey Retail Park", "Thackley Industrial Estate") is masked whole, never in
 part. The company suffix rule stopped at the type word ("Technology", "Retail", "Industrial", "Trading") and left the
 head noun readable ("COMPANY_A Campus"); 0.4.4 masked "<Name> Retail Park" whole. The head nouns are the Ordnance
 Survey Open Names local types of business and industrial sites (Park, Estate, Campus, Centre). A head noun that
@@ -18,7 +18,7 @@ def _mask(text: str, lang: str = "en") -> str:
 
 @pytest.mark.parametrize("text, head", [
     ("The office is on the Kilbride Technology Campus.", "Campus"),
-    ("Dunmore Industrial Estate floods each year.", "Estate"),
+    ("Thackley Industrial Estate floods each year.", "Estate"),
     ("The store at Halsey Retail Park closed.", "Park"),
     ("Corrow Trading Estate is sold.", "Estate"),
     ("Deliveries go to the Quenby Logistics Centre on Monday.", "Centre"),

@@ -523,7 +523,7 @@ class DefinedTerms:
                             continue  # '("Peggy")', '(the "Tolvane Group")': a short name, not a term
                     elif rx is _DEF_MEANS_RE and key not in CONTRACT_TERMS and _means_a_name(text, m.end(), words,
                                                                                              kinds):
-                        continue  # "'Marc' means Marcus Thelwell": the short name of a person or a company
+                        continue  # "'Greg' means Gregory Thelwell": the short name of a person or a company
                     terms.add(key)
         self.terms = frozenset(terms)
         #: the text reads like a contract: a definition, a drafting word ("Agreement", "hereby", "shall"), or two
@@ -556,7 +556,7 @@ _MEANS_HEAD_RE = re.compile(r"[ \t ]{1,4}[\"“'‘]?([A-Z][\w'’\-]{0,40})")
 def _means_a_name(text: str, end: int, words: list[str], kinds: "_WordKinds") -> bool:
     """A "X means ..." clause that gives the short name of a person or a company (close-out of round 2, P1 of
     LOST_VS_BASE.md): the term is not made of plain words of the language (a first name, a nickname, a coined
-    word) and the definition starts with a capitalised name word ("'Marc' means Marcus Thelwell", '"Kestrelmoor"
+    word) and the definition starts with a capitalised name word ("'Greg' means Gregory Thelwell", '"Kestrelmoor"
     means Kestrelmoor Holdings Ltd'). A clause that defines a thing starts with a plain word or in lower case ('"Will"
     means the last will', '"Property" means Plot 4'), so its term stays a defined term."""
     sig = [w for w in words if w not in _SMALL and len(w) >= 3] or words

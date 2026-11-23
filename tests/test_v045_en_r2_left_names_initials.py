@@ -1,5 +1,5 @@
 """0.4.5 round 2 close-out (persons and organisations), point P2 of LOST_VS_BASE.md: the initials of a person of the
-text in brackets after a status, a date or a lower-case word ("Dorothea Pellow | in_review (DP)", "signed_off
+text in brackets after a status, a date or a lower-case word ("Dorothea Pellow | on_hold (DP)", "cleared
 2026-02-05 (DP)") name that person. 0.4.4 masked them; round 1 (review B3 of the people rules) accepted "(XX)" only
 right after the person's own name, so a defined term such as "the Share Purchase Agreement (SPA)" is never read as
 initials, and these forms became readable.
@@ -21,10 +21,10 @@ def _mask(text: str, lang: str = "en") -> str:
 
 
 @pytest.mark.parametrize("text, group", [
-    ("Owner | Status\nDorothea Pellow | in_review (DP)", "DP"),
-    ("Owner,Status\nDorothea Pellow,signed_off 2026-02-05 (DP)", "DP"),
+    ("Owner | Status\nDorothea Pellow | on_hold (DP)", "DP"),
+    ("Owner,Status\nDorothea Pellow,cleared 2026-02-05 (DP)", "DP"),
     ("Prepared by Dorothea Pellow, 4 March 2026 (DP)", "DP"),
-    ("Owner: Dorothea Pellow. Status: in review (DP).", "DP"),
+    ("Owner: Dorothea Pellow. Status: on hold (DP).", "DP"),
     ("Harriet Quellbrook checked the draft. Version 3 approved (HQ) and sent on.", "HQ"),
     ("Task | Owner | Note\nFile the bundle | Imogen Arkwright | done 12/03/2026 (IA)", "IA"),
 ])
@@ -34,8 +34,8 @@ def test_initials_of_a_person_in_brackets_after_a_status_or_date(text, group):
 
 
 @pytest.mark.parametrize("text, group", [
-    ("Owner | Status\nDorothea Okpara | in_review (DO)", "DO"),
-    ("Owner, Status, Note\nCelia Ruskin, signed_off 2026-02-05 (CR), ok", "CR"),
+    ("Owner | Status\nIvor Tolland | on_hold (IT)", "IT"),
+    ("Owner, Status, Note\nPolly Marsden, cleared 2026-02-05 (PM), ok", "PM"),
 ])
 def test_abbreviation_shaped_initials_in_the_row_of_their_person(text, group):
     out = _mask(text)
@@ -60,7 +60,7 @@ def test_abbreviation_in_brackets_without_its_person_on_the_line_stays_readable(
 
 
 def test_initials_of_nobody_stay_readable():
-    out = _mask("Dorothea Pellow | in_review (QZ)")
+    out = _mask("Dorothea Pellow | on_hold (QZ)")
     assert "(QZ)" in out, out
 
 

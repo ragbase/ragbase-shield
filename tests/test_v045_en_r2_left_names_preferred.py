@@ -17,7 +17,7 @@ def _mask(text: str, locale: str = "en") -> str:
 
 
 @pytest.mark.parametrize("text, short", [
-    ("Name, Preferred name, Email\nCharlotte Quennell, Charlie, c.q@harrowmede.example", "Charlie"),
+    ("Name, Preferred name, Email\nCharlotte Quennell, Lottie, c.q@harrowmede.example", "Lottie"),
     ("Employee, Known as, Start date\nTheodore Ashwick, Teddy, 4 May 2026", "Teddy"),
     ("Attendees: Margaret Ellory, Peggy, and the tenant.", "Peggy"),
 ])
@@ -29,7 +29,7 @@ def test_the_preferred_name_after_the_full_name_is_masked(text, short):
 
 @pytest.mark.parametrize("text, kept", [
     ("Thurlowe, Priya\nHead of Legal", "PERSON_A\nHead of Legal"),
-    ("Signed: Okonkwo, Adaeze", "Signed: PERSON_A"),
+    ("Signed: Nwachukwu, Ifeoma", "Signed: PERSON_A"),
 ])
 def test_the_surname_first_order_still_gives_one_name(text, kept):
     assert _mask(text) == kept
@@ -37,7 +37,7 @@ def test_the_surname_first_order_still_gives_one_name(text, kept):
 
 @pytest.mark.parametrize("text, expected", [
     ("Liste des présents : Kervadec, Maëlle ; Morvan, Yann.", "Liste des présents : Kervadec, Maëlle ; Morvan, Yann."),
-    ("Charlotte Kervadec, Charlie, c.k@exemple.fr", "PERSONNE_A, Charlie, EMAIL_1"),
+    ("Charlotte Kervadec, Lottie, c.k@exemple.fr", "PERSONNE_A, Lottie, EMAIL_1"),
 ])
 def test_french_is_unchanged(text, expected):
     assert _mask(text, "fr") == expected

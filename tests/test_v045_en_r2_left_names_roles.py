@@ -26,7 +26,7 @@ def _mask(text: str, lang: str = "en") -> str:
     ("The Liquidators of Corrigan Pumps Ltd wrote to the court.", "The Liquidators of ", "Corrigan"),
     ("The Joint Administrators of Tarrow Retail plc rejected the claim.", "Joint Administrators of ", "Tarrow"),
     ("Notice from the Administrator of Quillfen Foods Ltd.", "the Administrator of ", "Quillfen"),
-    ("The Receivers of Ashgrove Mills Ltd sold the site.", "The Receivers of ", "Ashgrove"),
+    ("The Receivers of Stanningley Mills Ltd sold the site.", "The Receivers of ", "Stanningley"),
     ("Plaintiff-Appellee Harbinger Freight Inc. responds.", "Plaintiff-Appellee ", "Harbinger"),
     ("The Trustee in Bankruptcy of Ormond Vale Ltd objects.", "The Trustee in Bankruptcy of ", "Ormond"),
     ("The Provisional Liquidator of Kellbrook Glass Limited applied.", "Provisional Liquidator of ", "Kellbrook"),
@@ -58,8 +58,8 @@ def test_french_company_after_a_role_is_not_touched():
      ("Marrow", "Fenwick", "Consulting", "Engineers")),
     ("It may be served through its registered agent, Bellmont Registered Agents, Inc., in Dallas.",
      ("Bellmont", "Registered", "Agents")),
-    ("The valuation came from Halvorsen Pike Chartered Surveyors LLP on 4 May 2026.",
-     ("Halvorsen", "Pike", "Surveyors")),
+    ("The valuation came from Trescothick Pike Chartered Surveyors LLP on 4 May 2026.",
+     ("Trescothick", "Pike", "Surveyors")),
     ("Our client instructed Quennock Lyle Architects Ltd for the extension.", ("Quennock", "Lyle", "Architects")),
 ])
 def test_a_profession_in_the_plural_stays_in_the_company_name(text, words):

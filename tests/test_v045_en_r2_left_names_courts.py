@@ -33,11 +33,11 @@ def test_court_lists_chambers_and_bodies_stay_readable(text, kept):
 
 
 def test_real_people_after_a_military_title_and_real_firms_are_kept():
-    out = _mask("General Okonkwo-Basset retired. Major Tavistock-Rhee wrote. Pellowby and Company LLP replied.")
-    assert "Okonkwo-Basset" not in out and "Tavistock-Rhee" not in out, out
+    out = _mask("General Brackenthwaite-Basset retired. Major Tavistock-Rhee wrote. Pellowby and Company LLP replied.")
+    assert "Brackenthwaite-Basset" not in out and "Tavistock-Rhee" not in out, out
     assert "Pellowby" not in out, out
 
 
 def test_french_text_is_not_read_by_this_rule():
-    out = _mask("Le général Okonkwo a écrit à la chambre commerciale du tribunal de commerce.", lang="fr")
+    out = _mask("Le général Kermadec a écrit à la chambre commerciale du tribunal de commerce.", lang="fr")
     assert "chambre commerciale" in out

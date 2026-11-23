@@ -1406,7 +1406,7 @@ class _Rules:
                 continue  # "New York, Priya": part of a longer capitalised phrase
             if self.b.lang == "en" and i > 0 and not run[i].comma and not run[i].newline and not run[i].column \
                     and run[i - 1].cap and not run[i - 1].upper and self.first(run[i - 1], strong=False):
-                # 0.4.5 (close-out of round 2, LOST_VS_BASE 3): "Charlotte Quennell, Charlie, <e-mail>": the
+                # 0.4.5 (close-out of round 2, LOST_VS_BASE 3): "Charlotte Quennell, Lottie, <e-mail>": the
                 # surname closes the full name before it; the given name after the comma is a mention of its own
                 # (a preferred name in a table row or a list), not the "Last, First" order
                 self.add(nxt, nxt, "PERSON", 2, "first_alone")
@@ -1884,7 +1884,7 @@ class _Rules:
             if self.form(run[j]) if j < n else False:
                 continue  # the legal form rule takes it
             head = words[0]
-            # 0.4.5 (close-out of round 2): a given name that opens a company name ("Orion Advisor Technology")
+            # 0.4.5 (close-out of round 2): a given name that opens a company name ("Sienna Advisor Networks")
             named_firm = self.b.lang == "en" and self.first(head, strong=False) and self.generic_tail(words)
             if self.first(head, strong=False) and not named_firm or head.low in self.b.places and len(words) == 1:
                 continue
@@ -1903,7 +1903,7 @@ class _Rules:
 
     def generic_tail(self, words: list[_Tok]) -> bool:
         """0.4.5 (close-out of round 2, point 4 of LOST_VS_BASE.md): two capitalised words or more after a company
-        cue that end with a generic company word ("at Orion Advisor Technology", "supplier Rosalind Quarry
+        cue that end with a generic company word ("at Sienna Advisor Networks", "supplier Rosalind Quarry
         Products") name a company even when the first word is a given name: a person's name never ends with such a
         word. The last word is no first name and no place."""
         last = words[-1]

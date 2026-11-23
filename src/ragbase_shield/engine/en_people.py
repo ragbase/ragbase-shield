@@ -175,7 +175,7 @@ def _given_before_word_surname(text: str, s: int, word: str, b: lc.Bundle) -> bo
         return False
     if low in b.all_first_names:
         return low not in b.stopwords and low not in b.months_days
-    # close-out of round 2 (N1): nor an ordinary word of the public dictionary ("the Express Lane", "Premium Tier"):
+    # close-out of round 2 (N1): nor an ordinary word of the public dictionary ("the Express Lane", "Deluxe Tier"):
     # two ordinary words are no given name and surname
     return not lc.dictionary_word(low, "en") and not _cg.dictionary_word(low)
 
@@ -330,7 +330,7 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
         if forms.get(sur) == "word" and not _given_before_word_surname(text, s, word, b):
             continue
         if forms.get(sur) == "dict" and _ordinary_given(word, b):
-            continue  # close-out of round 2 (N1): "Premium Tier", "Practice Lead": two ordinary words
+            continue  # close-out of round 2 (N1): "Deluxe Tier", "Depot Lead": two ordinary words
         after = text[e:e + 40]
         if _ORG_AFTER_RE.match(after):
             continue  # "Quenby Treloar & Co": a firm name
@@ -452,7 +452,7 @@ def _spells(group: str, before: str) -> bool:
 
 def _bracket_initials(text: str, ls: int, le: int, s: int, e: int, before: str, owners: list["Person"],
                       abbrev: bool) -> bool:
-    """``text[s:e]`` is in brackets after a status, a date or a lower-case word ("in_review (DP)", "signed_off
+    """``text[s:e]`` is in brackets after a status, a date or a lower-case word ("on_hold (DP)", "cleared
     2026-02-05 (DP)", "4 March 2026 (DP)"): the initials of the person who did it, as 0.4.4 read them. Not after a
     capitalised word (the label of a defined term: "the Escrow Letter (RK)") and not when the words before spell the
     group (an acronym the text defines). A common abbreviation ("DO", "CR", "US") counts only when the same line
