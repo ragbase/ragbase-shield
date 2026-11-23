@@ -2721,12 +2721,13 @@ _US_ADDR_RE = re.compile(
 # v0.4.5 round 2 (addr): all the USPS Publication 28 appendix C2 designators that take a number (Lot, Space,
 # Trailer, Hangar, Slip, Pier, Department, Penthouse "PH 2"), a unit number with a dot or a slash ("Suite 5.02",
 # "Flat 2/1"), and the C2 designators that take no number (Basement, Front, Lobby, Lower, Penthouse, Rear, Side,
-# Upper) when a comma or a line end follows them.
+# Upper) when a comma or a line end follows them. Repair of round 2 (leaks S5): "PMB" (private mailbox, USPS DMM
+# 508.1.9) is a unit inside the delivery line ("4471 W Juniper Ave PMB 218, Mesa, AZ 85201").
 _US_UNIT_RE = re.compile(
     r",?[ \t ]*(?:(?:(?i:suite|ste\.?|apt\.?|apartment|unit|floor|fl\.?|bldg\.?|building|room|rm\.?|no\.?|"
     r"lot|spc\.?|space|trlr\.?|trailer|hngr\.?|hangar|slip|pier|dept\.?|department|ph|penthouse)"
     # round 2 repair (S6): the C2 designators Office (OFC), Key and Stop, in Title case or capitals only
-    r"[ \t\u00a0]*#?|(?:Ofc\.?|OFC\.?|Office|OFFICE|Key|KEY|Stop|STOP)[ \t\u00a0]*#?|#[ \t ]*)(?P<id>[\w\-]{1,8}(?:[./]\d{1,3})?)(?![\w])"
+    r"[ \t\u00a0]*#?|(?:Ofc\.?|OFC\.?|Office|OFFICE|Key|KEY|Stop|STOP|PMB)[ \t\u00a0]*#?|#[ \t ]*)(?P<id>[\w\-]{1,8}(?:[./]\d{1,3})?)(?![\w])"
     r"|(?P<bare>Basement|BASEMENT|Bsmt|BSMT|Front|FRONT|Frnt|FRNT|Lobby|LOBBY|Lbby|LBBY|Lower|LOWER|Lowr|LOWR|"
     r"Penthouse|PENTHOUSE|Rear|REAR|Side|SIDE|Upper|UPPER|Uppr|UPPR)(?=[ \t\u00a0]*(?:,|\r?\n))"
     # v0.4.5: a floor written before its word, "9th Floor", "Ground Floor" (USPS Publication 28 C2 "FL")
@@ -3182,6 +3183,7 @@ _EN_TOWN_AFTER_RE = re.compile(
 _EN_DX_RE = re.compile(
     r"(?P<kind>DX|LP)(?<![\w]DX)(?<![\w]LP)(?P<colon>:[ \u00a0]*|[ \u00a0]?|(?<=P)-)(?P<n>\d{1,6})(?![\w])"
 )
+_EN_BFPO_RE = re.compile(r"(?<![\w])BFPO[ \u00a0]?\d{1,4}(?![\w])")
 _EN_DX_WORD_RE = re.compile(r"[ \u00a0]+(" + _EN_CAPW + r")")
 # Round 2 repair (S5): only a Legal Post box may have a comma before its town ("LP-12, Glasgow 3"); "DX 100, Camera"
 # stays a product list
@@ -3700,6 +3702,10 @@ def _find_address_en_parts(text: str) -> Iterator[Candidate]:
         e = _en_town_chain(text, e, m.end())  # v0.4.5 round 2: "..., Portobello, Edinburgh registered in ..."
         if s is not None or e > _us_tail(text, m.end()):  # "Flat 7, 19 Kilnworth Road", "Kestrel House, 40 ..."
             yield Candidate(m.start() if s is None else s, e, "ADDRESS", True, pr, "address_en_head")
+    # repair of round 2 (leaks S5, general S6): a British Forces Post Office number is an address by itself (Royal
+    # Mail PAF: "BFPO 801"; the number stands for the unit and its place)
+    for m in (_EN_BFPO_RE.finditer(text) if "BFPO" in text else ()):
+        yield Candidate(m.start(), m.end(), "ADDRESS", True, pr, "bfpo")
     for m in (_EN_DX_RE.finditer(text) if "DX" in text or "LP" in text else ()):
         if not _en_dx_place_ok(text, m):
             continue
