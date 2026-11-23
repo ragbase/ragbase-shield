@@ -315,8 +315,11 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
         g = _GIVEN_BEFORE_RE.search(text, max(0, s - 40), s)
         cue_before = bool(g) and (fold_word(g.group(1)) in b.titles or (
             fold_word(g.group(1)) in b.all_first_names and fold_word(g.group(1)) not in b.stopwords))
-        if inner_words and inner_words[-1] in ("an", "na", "a'", "a’") and not mutated and plain:
-            continue  # "Mac an Apple": after a plain particle the article comes before a mutated name only
+        if inner_words and inner_words[-1] in ("an", "na", "a'", "a’") and not mutated and plain and not (
+                cue_before and fold_word(g.group(1)) not in b.titles and not _english_word(fold_word(name), b)):
+            # "Mac an Apple": after a plain particle the article comes before a mutated name only; repair of
+            # round 2 (leaks S9): or before a name word after a given name of the lexicon ("Calum Mac an Aba")
+            continue
         if plain and not inner_words and not mutated:
             low = fold_word(name)
             if part == "Mc" or len(name) < 4:
@@ -371,8 +374,9 @@ _LETTER_LABELS = frozenset("""
 # Letters that are also Roman numerals: after a division word a numeral with a dot is a number ("Count V.").
 _ROMAN_LETTERS = frozenset("IVXLCDM")
 _INITIALS_NAME_RE = re.compile(
+    # repair of round 2 (leaks S9): the Welsh and Gaelic particles too ("R. ab Owain", "R. Ó Floinn")
     r"(?<![\w.\-'’])(?P<ini>(?:[A-Z]\.[ \t]?){1,3})(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
-    r"ter|le|la|bin|ibn|al)[ \t]+){0,3})"
+    r"ter|le|la|bin|ibn|al|ab|ap|ferch|verch|Ó|Ní|Nic|Mac|Mag|Uí|Mhic)[ \t]+){0,3})"
     r"(?P<sur>(?:Ma?c|O['’]|D['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
 _MIDDLE_RE = re.compile(
     r"(?<![\w.\-'’])(?P<given>[A-Z][a-z" + _ACC[5:10] + _ACC[15:] + r"]+(?:-[A-Z][a-z]+)?)[ \t]+(?P<ini>[A-Z]\.)[ \t]+"

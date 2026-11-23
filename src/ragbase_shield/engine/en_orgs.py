@@ -724,6 +724,27 @@ def county_led(text: str, s: int, e: int, rule: str) -> bool:
     return m is not None and len(_WORD_RE.findall(text[m.end():e])) >= 2
 
 
+# Repair of round 2 (leaks S8): "Fairmead Court Management Ltd", "Heron Court Ltd": a company read by its legal
+# form whose name starts with the name of a building. "<Word> Court" is a court only when the word is a word of
+# court names ("County Court", "Crown Court", "Supreme Court"); a management company of a block of flats takes the
+# name of the block.
+_BUILDING_LED_RE = re.compile(r"(?P<before>(?:[A-Z][\w'’\-]*[  ]){1,3})(?:Court|Courts|Tribunal)(?![\w])")
+
+
+def building_led(text: str, s: int, e: int, rule: str) -> bool:
+    """The company span ``[s, e)`` of the legal form rule starts with "<name> Court" and no word before "Court"
+    is a word of court names: a company named after a building, not a court."""
+    if rule != "legal_form":
+        return False
+    m = _BUILDING_LED_RE.match(text, s, e)
+    if m is None:
+        return False
+    from . import en_model_legal as eml  # local: keeps the import order of the engine
+
+    words = [w.lower().replace("’", "'") for w in _WORD_RE.findall(m.group("before"))]
+    return bool(words) and not any(w in eml._COURT_WORDS or w in eml._COURT_WORDS_WITH_HEAD for w in words)
+
+
 _PLACE_NOUN_AFTER_RE = re.compile(r"[  ](?:County|COUNTY|Parish|PARISH|Borough|BOROUGH|Township|TOWNSHIP)\b")
 
 

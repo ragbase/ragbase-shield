@@ -1808,7 +1808,8 @@ class Masker:
             if code_like.overlaps(r.start, r.end):
                 continue
             if protected.overlaps(r.start, r.end) and not (
-                    lang == "en" and r.kind == "ORG" and en_orgs.county_led(text, r.start, r.end, r.rule)):
+                    lang == "en" and r.kind == "ORG" and (en_orgs.county_led(text, r.start, r.end, r.rule)
+                                                          or en_orgs.building_led(text, r.start, r.end, r.rule))):
                 continue  # v0.4.5 r2: "Hollenby County Farm Mutual Insurance Company" is a company, not the county
             if r.rule == "domain_form" and self._dir_person_surface(text[r.start:r.end]):
                 continue  # v0.4 (T4): a person of the dossier named like a domain ("Jane Doe" of janedoe.example)
@@ -1903,6 +1904,8 @@ class Masker:
                 d.dropped = True  # v0.4.5: "Surname First" over a line break, or a list read as "Surname, First"
             elif en_terms is not None and self._en_contract_word(text, d, en_terms):
                 d.dropped = True  # v0.4.5 r2: a defined term, a contract word or a US state is not a name
+            elif lang == "en" and d.kind == "PERSON" and self._en_not_a_mention(text, d):
+                d.dropped = True  # repair of round 2 (leaks S11, S12): an ordinary word, an exhibit mark, a title
             elif lang == "en" and self._t5_drop(text, d):
                 d.dropped = True  # v0.4 (T5): a name the dossier refutes, a common word, an undeclared acronym
             elif lang == "en" and eml.model_source(d) == "ner" and eml.model_entity_in_legal_text(
@@ -1921,6 +1924,33 @@ class Masker:
     # ------------------------------------------------------------------
     # v0.4.5 round 2 (English only): contract words and US states are not names (see ``en_orgs``)
     # ------------------------------------------------------------------
+
+    def _en_not_a_mention(self, text: str, d: _Cand) -> bool:
+        """Repair of round 2 (leaks S11, S12), English only. A dictionary match of a known person is not a mention
+        of that person when:
+        - it is one ordinary English word written in lower case in formal prose, and the person's name has two
+          words or more ("The police gave chase" with a Mr Chase in the file): decided change (4) for a part of a
+          name. Chat-like text keeps the lower-case rule, and so does a word right after a title or "@";
+        - it is a group of capitals glued to a digit or a letter ("Exhibits BGT1 to BGT3"): an exhibit mark, a
+          reference of the file (LABELS.md), not the initials of the person;
+        - it is a group of capitals that is a professional title, right after a possessive or a determiner ("our
+          client's CPA", "the CFO")."""
+        surface = text[d.start:d.end]
+        if not surface or (d.need or "").endswith("_en"):
+            return False  # the English forms of ``en_people`` have their own context tests
+        if surface.isupper() and 2 <= len(surface) <= 4 and surface.isalpha():
+            if text[d.end:d.end + 1].isalnum() or (d.start > 0 and text[d.start - 1].isalnum()):
+                return True
+            if surface in _EN_TITLE_INITIALS and _EN_POSSESSIVE_BEFORE_RE.search(text, max(0, d.start - 16), d.start):
+                return True
+            return False
+        full = d.full_text or ""
+        if len(full.split()) < 2 or not cg.lower_common_word(surface) or self._chat_text(text):
+            return False
+        before = text[max(0, d.start - 24):d.start]
+        if before.endswith("@") or self._title_re().search(before) or _EN_LOWER_TITLE_BEFORE_RE.search(before):
+            return False
+        return True
 
     def _en_contract_word(self, text: str, c: _Cand, terms: "en_orgs.DefinedTerms") -> bool:
         """A person or company find of the model or of the dossier's known names that is a defined term of this
@@ -4328,6 +4358,15 @@ def _compatible_firsts(a: list[str], b: list[str]) -> bool:
 
 _SURNAME_NEEDS = ("", "title", "mid", "party", "mixed_line")
 _INITIAL_NEEDS = ("dotted", "ini_ctx", "inits", "acro")
+# Repair of round 2 (leaks S11): professional titles written as capitals (US and UK practice: certified public
+# accountant, the chief officers, King's and Queen's Counsel, justice of the peace, general practitioner, general
+# counsel, finance director, vice president, personal assistant, member of parliament).
+_EN_TITLE_INITIALS = frozenset({"CPA", "CFO", "CEO", "COO", "CTO", "CIO", "CMO", "CLO", "QC", "KC", "JP", "MD", "GP",
+                                "GC", "FD", "VP", "PA", "MP", "HR", "IT"})
+_EN_LOWER_TITLE_BEFORE_RE = re.compile(r"(?i)(?<![\w])(?:mr|mrs|ms|mx|miss|dr|prof|sir|dame|lord|lady|judge|justice)"
+                                       r"\.?[ \t\u00a0]+$")
+_EN_POSSESSIVE_BEFORE_RE = re.compile(r"(?:['’]s|s['’]|(?<![\w])(?:[Tt]he|[Aa]n?|[Oo]ur|[Yy]our|[Tt]heir|[Hh]is|"
+                                      r"[Hh]er|[Ii]ts|[Mm]y))[ \t\u00a0]+$")
 
 
 def _owner(c: _Cand) -> object:
