@@ -2914,6 +2914,9 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
         out.add(s, e)
     return out
 
+    from .detectors_addr_en import ie_county_spans  # here: that module imports the detectors
+
+    spans.extend(ie_county_spans(text))  # 0.4.5 close-out (M7): "Co. Clare", "County Kerry" are places
 
 # ---------------------------------------------------------------------------
 # 6. Per-language regexes for the masker (title and salutation before a known name)

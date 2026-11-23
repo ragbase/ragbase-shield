@@ -35,7 +35,7 @@ from . import detectors as det
 from .detectors import PRIORITY, Candidate
 
 __all__ = ["DETECTORS_ADDR_EN", "find_en_rural_route", "find_en_military", "find_en_grid", "find_en_pr_area",
-           "find_en_highway"]
+           "find_en_highway", "find_en_irish"]
 
 _SP = r"[  ]"
 _CAPW = det._EN_CAPW
@@ -226,7 +226,136 @@ def find_en_highway(text: str) -> Iterator[Candidate]:
         yield Candidate(m.start() if s is None else s, end, "ADDRESS", True, PRIORITY["ADDRESS"], "en_highway")
 
 
-DETECTORS_ADDR_EN = (find_en_rural_route, find_en_military, find_en_grid, find_en_pr_area, find_en_highway)
+# 0.4.5 close-out of round 2 (M7): Irish addresses with no street. An Post writes a rural address as townland,
+# locality or post town, county, Eircode ("Knockbrack Upper, Glenties, Co. Donegal, F94 XK2P"): about a third of
+# Irish addresses have no house number and no street name, so the street reader finds nothing. Two anchors of the
+# public format: "Co." or "County" before one of the 32 counties of the island, and the Eircode (a routing key of
+# 3 characters, then 4 characters, An Post Eircode specification).
+IE_COUNTIES = frozenset({
+    "antrim", "armagh", "carlow", "cavan", "clare", "cork", "derry", "londonderry", "donegal", "down", "dublin",
+    "fermanagh", "galway", "kerry", "kildare", "kilkenny", "laois", "leitrim", "limerick", "longford", "louth",
+    "mayo", "meath", "monaghan", "offaly", "roscommon", "sligo", "tipperary", "tyrone", "waterford", "westmeath",
+    "wexford", "wicklow",
+})
+IE_COUNTY_RE = re.compile(
+    r"(?:Co\.|County|CO\.|COUNTY)(?<![\w.](?:Co\.|CO\.))(?<![\w.]County)(?<![\w.]COUNTY)" + _SP
+    + r"{1,2}(?P<c>[A-Z][A-Za-z]{3,10})(?![\w\-])"
+)
+_IE_SEP_BEFORE_RE = re.compile(r"(?:,[ \t\u00a0]{0,3}(?:\r?\n[ \t\u00a0]{0,8})?|\r?\n[ \t\u00a0]{0,8})\Z")
+_IE_GAP_RE = re.compile(r",?[ \t\u00a0]{0,3}(?:\r?\n[ \t\u00a0]{0,8})?")
+_IE_HARD_RE = re.compile(r"\t|[ \u00a0]{2,}|[|:;(\[\]<>\"\u201c\u201d]")
+_IE_TAIL_RUN_RE = re.compile(r"(?:(?<=[ \u00a0])|\A)" + _CAPW + r"(?:" + _SP + _CAPW + r"){0,3}\Z")
+_IE_EIRCODE_CUE_RE = re.compile(r"(?i:eir[ \u00a0]?code)" + _SP + r"{0,2}[:\-]?" + _SP + r"{0,2}\Z")
+
+
+_IE_COUNTY_LIST_RE = re.compile(r"(?:Co\.|County|CO\.|COUNTY)" + _SP + r"{1,2}[A-Z][A-Za-z]{3,10},?" + _SP
+                                + r"(?:and|&)" + _SP + r"?\Z")  # "Co. Down and Co. Tyrone"
+
+
+def ie_county_spans(text: str) -> Iterator[tuple[int, int]]:
+    """(start, end) of each "Co. <county>" or "County <county>" of the island of Ireland: a place, never a
+    person or a company ("Co. Clare", "County Kerry")."""
+    if "Co" not in text and "CO" not in text:
+        return
+    for m in IE_COUNTY_RE.finditer(text):
+        if m.group("c").lower() not in IE_COUNTIES:
+            continue
+        before = text[max(0, m.start() - 30):m.start()]
+        if before.rstrip(" \u00a0").lower().endswith(("&", "and")) and not _IE_COUNTY_LIST_RE.search(before):
+            continue  # "Hartnett & Co. Galway office": "& Co." is the company word, not the county word
+        yield m.start(), m.end()
+
+
+def _ie_locality(p: str, strong: bool) -> bool:
+    """``p`` may be a locality of an Irish address: the locality test of the address chain (never a first name, a
+    month, a role, a firm or a law word). ``strong`` (an Eircode ends the address): one word alone may also be a
+    first name ("Clara", a town of County Offaly); two words with a first name stay a person."""
+    from . import locale as _lc  # here: locale imports the detectors
+
+    b = _lc.bundle("en")
+    if any(w in b.roles or w in b.titles or w in b.stopwords for w in det._en_folded_words(p)):
+        return False  # "Ms X, Solicitor, Co. Galway", "the Vendor, Co. Meath": a role or a title is no townland
+    words = det._en_folded_words(p)
+    if not strong and len(words) == 1 and (words[0] in b.vocab or words[0] in b.common_words):
+        return False  # "Witness: X, Farmer, Co. Offaly": one ordinary word is a trade or a status, not a townland
+    if det._en_chain_town_ok(p):
+        return True
+    return strong and " " not in p and "\u00a0" not in p and len(p) > 3 and det._en_locality_part(p) \
+        and det._en_chain_town_ok("Co. " + p)
+
+
+def _ie_parts_back(text: str, pos: int, strong: bool = False) -> tuple[int, int]:
+    """(start, number of localities) of the localities that end right before ``pos`` (comma or line break between
+    them). Up to 3 are read; each must pass :func:`_ie_locality`. The first one may end a longer part when a
+    lower-case word stands before it ("the lands at Knockbrack Upper,")."""
+    start, n = pos, 0
+    cur = pos
+    lo = max(0, pos - 160)
+    for _ in range(3):
+        sep = _IE_SEP_BEFORE_RE.search(text, max(lo, cur - 14), cur)
+        if sep is None:
+            break
+        pe = sep.start()
+        ps = max(text.rfind(",", lo, pe), text.rfind("\n", lo, pe)) + 1
+        if ps == 0 and lo > 0:
+            ps = lo
+        hard = None
+        for hard in _IE_HARD_RE.finditer(text, ps, pe):
+            pass
+        if hard is not None:
+            ps = hard.end()
+        while ps < pe and text[ps] in " \u00a0\t":
+            ps += 1
+        p = text[ps:pe]
+        if not p:
+            break
+        if not p.startswith(("Co.", "County")) and len(p) <= 60 and _ie_locality(p, strong):
+            start, n, cur = ps, n + 1, ps
+            if hard is not None:
+                break
+            continue
+        run = _IE_TAIL_RUN_RE.search(p)
+        if run is not None and run.start() > 0 and _ie_locality(run.group(), strong):
+            before = p[:run.start()].split()
+            if before and before[-1].isalpha() and before[-1].islower():
+                start, n = ps + run.start(), n + 1
+        break
+    return start, n
+
+
+def find_en_irish(text: str) -> Iterator[Candidate]:
+    pr = PRIORITY["ADDRESS"]
+    eircodes = list(det._EIRCODE_RE.finditer(text))
+    by_start = {m.start(): m for m in eircodes}
+    used: set[int] = set()
+    for cs, ce in ie_county_spans(text):
+        end = ce
+        gap = _IE_GAP_RE.match(text, ce)
+        code = by_start.get(gap.end()) if gap is not None and gap.end() > ce else None
+        if code is not None:
+            end = code.end()
+            used.add(code.start())
+        start, n = _ie_parts_back(text, cs, strong=code is not None)
+        if n == 0:
+            if code is not None:
+                yield Candidate(cs, end, "ADDRESS", True, pr, "en_irish")  # "Co. Mayo F35 PX28"
+            continue
+        if all(" ".join(w.lower() for w in part.split()) in IE_COUNTIES
+               for part in re.split(r",\s*|\n\s*", text[start:cs].strip(" ,\n\t\u00a0")) if part) and code is None:
+            continue  # "Cork, Limerick, Co. Clare": a list of counties
+        yield Candidate(start, end, "ADDRESS", True, pr, "en_irish")
+    for m in eircodes:
+        if m.start() in used:
+            continue
+        start, n = _ie_parts_back(text, m.start(), strong=True)
+        if n:
+            yield Candidate(start, m.end(), "ADDRESS", True, pr, "en_irish")  # "Ballina, F26 XK2P"
+        elif _IE_EIRCODE_CUE_RE.search(text, max(0, m.start() - 14), m.start()):
+            yield Candidate(m.start(), m.end(), "ADDRESS", True, pr, "en_irish")  # "Eircode: F26 XK2P"
+
+
+DETECTORS_ADDR_EN = (find_en_rural_route, find_en_military, find_en_grid, find_en_pr_area, find_en_highway,
+                     find_en_irish)
 for _f in DETECTORS_ADDR_EN:
     _f.langs = ("en",)  # type: ignore[attr-defined]
     _f.canary = False  # type: ignore[attr-defined]

@@ -140,7 +140,9 @@ def test_pipe_table_columns_with_underscore_headers_and_trailing_values():
 def test_street_name_holding_a_street_type_word_keeps_its_suffix_and_unit():
     text = "Mail to Fernhollow Development Group, 7120 Grove Street West, Suite 470, St. Petersburg, FL 33701 by Friday."
     got = addresses(text)
-    assert ("7120 Grove Street West, Suite 470", "address_street") in got
+    # 0.4.5 (close-out of round 2, M8): the town "St. Petersburg" with its state and ZIP now joins the span (before,
+    # the short word "St." stopped it); the street still keeps its suffix "West" and its unit
+    assert ("7120 Grove Street West, Suite 470, St. Petersburg, FL 33701", "address_street") in got
     assert not any(v == "7120 Grove Street" for v, _d in got)
 
 

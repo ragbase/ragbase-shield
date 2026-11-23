@@ -2610,7 +2610,11 @@ _US_UNIT_RE = re.compile(
     r"|(?:\d{1,3}(?:st|nd|rd|th)|Ground|First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|Top|"
     r"Upper|Lower|Lobby|Basement|Mezzanine)[ \u00a0]+(?i:floor|fl\.?)(?![\w]))"
 )
-_US_CITY_RE = re.compile(r"(?P<city>[A-Z][\w'’\-]*(?:[  ][A-Z][\w'’\-]*){0,3})")
+# 0.4.5 (close-out of round 2, M8): a US town whose first word is written short, "St. Augustine", "Mt. Pleasant",
+# "Ft. Collins", "Pt. Reyes Station" (USPS Publication 28 keeps the town name of the City State file; Saint, Mount,
+# Fort and Point are the four words that towns shorten with a full stop). The short word is part of the town.
+_US_CITY_SHORT = r"(?:(?:St|Mt|Ft|Pt)\.[  ])?"
+_US_CITY_RE = re.compile(r"(?P<city>" + _US_CITY_SHORT + r"[A-Z][\w'’\-]*(?:[  ][A-Z][\w'’\-]*){0,3})")
 _US_STATE_RE = re.compile(r"(?P<state>" + "|".join(sorted(_US_STATE_NAMES, key=len, reverse=True)) + r"|[A-Z]{2})(?![\w])")
 _US_ZIP_RE = re.compile(r"(?P<zip>\d{5}(?:-\d{4})?)(?![\w\-])")
 _US_TAIL_SEP_RE = re.compile(r",?[ \t ]*(?:\r?\n[ \t ]*)?")
@@ -2619,7 +2623,7 @@ _PO_BOX_RE = re.compile(r"(?i)(?<![\w])(?:P\.?[  ]?O\.?|Post[  ]Office)[  ]?B
 # the same box at the end of an address part (merge of round 2, see _en_parts_back)
 _PO_BOX_END_RE = re.compile(r"(?i)(?<![\w])(?:P\.?[  ]?O\.?|Post[  ]Office)[  ]?Box[  ]+(?:\d{1,7})$")
 _CITY_STATE_ZIP_RE = re.compile(
-    r"(?<![\w,])(?P<city>[A-Z][\w'’\-]*(?:[  ][A-Z][\w'’\-]*){0,3}),[  ]*(?P<st>[A-Z]{2})[  ]+"
+    r"(?<![\w,])(?P<city>" + _US_CITY_SHORT + r"[A-Z][\w'’\-]*(?:[  ][A-Z][\w'’\-]*){0,3}),[  ]*(?P<st>[A-Z]{2})[  ]+"
     r"(?P<zip>\d{5}(?:-\d{4})?)(?![\w\-])"
 )
 _ADDR_LABEL_RE = re.compile(
@@ -3449,8 +3453,9 @@ _EN_LAW_TERM_WORDS = frozenset({
 _EN_LAW_TERMS = frozenset({"michaelmas", "hilary", "easter", "trinity"})
 
 
-def _en_chain_town_ok(town: str, after: str = "") -> bool:
-    """``town`` may be a locality of the chain. ``after``: the text right after it."""
+def _en_chain_town_ok(town: str, after: str = "", after_town: bool = False) -> bool:
+    """``town`` may be a locality of the chain. ``after``: the text right after it. ``after_town``: a town of the
+    same address stands before it (see :func:`_en_county`)."""
     if not _en_locality_part(town):
         return False
     words = _en_folded_words(re.sub(r"^(?:Co\.|County)[ \u00a0]+", "", town))
@@ -3463,23 +3468,26 @@ def _en_chain_town_ok(town: str, after: str = "") -> bool:
         return False  # "..., Smith J held": a judge (J, LJ, MR) or an initial is no town
     if town.startswith(("Co.", "County")):
         return True  # "Co. Kerry": the county word names a place, also when the name is a first name
-    if _en_county(town, after) == 1:
+    if _en_county(town, after, after_town) == 1:
         return True  # "Kent": a county name of the public lists
     from . import locale as _lc  # here: locale imports this module
     b = _lc.bundle("en")
     return not any(_lc.is_first_name(w, b) for w in town.split())
 
 
-def _en_county(town: str, after: str) -> int:
+def _en_county(town: str, after: str, after_town: bool = False) -> int:
     """1 when ``town`` is "Co. X", "County X" or a county name of the public lists (see EN_COUNTIES in
     detectors_addr_en), 0 otherwise. A county name that is also a first name or a common word ("Clare", "Down")
-    counts only at the end of a clause."""
+    counts only at the end of a clause; with ``after_town`` (0.4.5 close-out, M8: the street and its town are read
+    already, so this is the county place of the Royal Mail order) also before a comma ("..., Ennis, Clare, and the
+    lands"), never before a word ("..., Leeds, Clare and I went")."""
     if town.startswith(("Co.", "County")):
         return 1
     low = " ".join(_en_folded_words(town))
     if low not in _EN_COUNTIES:
         return 0
-    if low in _EN_COUNTIES_AMBIGUOUS and not _EN_CLAUSE_END_RE.match(after):
+    if low in _EN_COUNTIES_AMBIGUOUS and not _EN_CLAUSE_END_RE.match(after) \
+            and not (after_town and after[:1] == ","):
         return 0
     return 1
 
@@ -3504,7 +3512,7 @@ def _en_town_chain(text: str, pos: int, street_end: Optional[int] = None) -> int
         if not m or not _EN_CHAIN_END_RE.match(text, m.end()):
             break
         town, after = m.group("town"), text[m.end():m.end() + 12]
-        if not _en_chain_town_ok(town, after) or (k and not _en_county(town, after)):
+        if not _en_chain_town_ok(town, after, k > 0) or (k and not _en_county(town, after, True)):
             break
         if re.match(r"\.[ \u00a0]?\d", text[m.end():m.end() + 3]):
             break  # "..., Parcel No. 12": a dot then a number ends an abbreviation, not a town
