@@ -200,7 +200,16 @@ def find_en_refs(text: str) -> Iterator["Candidate"]:
         found = _value_at(text, g.end())
         if num or word == "tracking" and marked:
             # close-out of round 2 (M5): after a number marker the value may be written with spaces
-            found = _spaced_value_at(text, g.end(), word == "tracking") or found
+            # (not after a label in capitals: "CASE NO. PENDING 2026-118" is a heading, "PENDING" is no series)
+            found = _spaced_value_at(text, g.end(), word == "tracking", lab.group("w").isupper()) or found
+        if found is None and num and not lab.group("is"):
+            # close-out of round 2 (M5): the label and its value in one sentence, joined by a verb ("The claim
+            # number, if already assigned, appears to be XK-CLM-25-07731"): only a value with a reference shape
+            cl = _CLAUSE_GAP_RE.match(text, lab.end())
+            found = _value_at(text, cl.end()) if cl is not None else None
+            if found is not None and not (_strong_value(text[found[0]:found[1]])
+                                          and re.search(r"[A-Z]{2}", text[found[0]:found[1]])):
+                found = None
         if found is None:
             continue
         s, e = found
@@ -256,7 +265,16 @@ _TRACKING_GROUPS_RE = re.compile(
 )
 
 
-def _spaced_value_at(text: str, pos: int, tracking: bool) -> "tuple[int, int] | None":
+# A short clause in lower case between two commas, then a verb that gives the value ("..., if already assigned,
+# appears to be ", " is believed to be ", " will be "). Bounded repeats only.
+_CLAUSE_GAP_RE = re.compile(
+    r"(?:,[ \u00a0][a-z][a-z \u00a0'\-]{1,40},)?[ \u00a0]"
+    r"(?:(?:appears|seems|is[ \u00a0]believed|is[ \u00a0]understood|is[ \u00a0]thought|is[ \u00a0]said)"
+    r"[ \u00a0]to[ \u00a0]be|will[ \u00a0]be|should[ \u00a0]be|reads|is|was)[ \u00a0]"
+)
+
+
+def _spaced_value_at(text: str, pos: int, tracking: bool, capitals: bool = False) -> "tuple[int, int] | None":
     """A value with spaces that starts at ``pos`` (see above), or None."""
     if tracking:
         t = _TRACKING_GROUPS_RE.match(text, pos)
@@ -264,7 +282,7 @@ def _spaced_value_at(text: str, pos: int, tracking: bool) -> "tuple[int, int] | 
             v = t.group("v")
             if 10 <= sum(c.isalnum() for c in v) <= 34 and sum(c.isdigit() for c in v) >= 8:
                 return t.start("v"), t.end("v")
-    m = _PREFIX_SPACE_RE.match(text, pos)
+    m = None if capitals else _PREFIX_SPACE_RE.match(text, pos)
     if m is None or m.group("p") in _PREFIX_STOP:
         return None
     tail = _value_at(text, m.end())

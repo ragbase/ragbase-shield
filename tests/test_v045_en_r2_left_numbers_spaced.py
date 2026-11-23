@@ -53,3 +53,23 @@ def test_public_instruments_amounts_and_dates_stay_readable(text):
 def test_french_text_is_not_read_by_this_rule():
     text = "Le rapport no. ARN 2026/4471 a été déposé."
     assert not any(k == "CASE_REF" and v == "ARN 2026/4471" for k, v in _spans(text, "fr"))
+
+
+@pytest.mark.parametrize("text, value", [
+    ("The claim number, if already assigned, appears to be XK-CLM-25-07731.", "XK-CLM-25-07731"),
+    ("The policy number, as we understand it, is believed to be HPL-7741-0098-Q.", "HPL-7741-0098-Q"),
+    ("The file number, in our records, reads QTR-55102/7.", "QTR-55102/7"),
+])
+def test_value_joined_to_its_label_by_a_verb_is_masked(text, value):
+    assert _spans(text) == [("CASE_REF", value)]
+
+
+@pytest.mark.parametrize("text", [
+    "The loan number, if any, is 2026.",
+    "The order number, as amended, is 12 and the claim number is unknown.",
+    "The case number, which the court gave, appears to be straightforward.",
+    "The claim number, if already assigned, appears to be Schedule 2 of the Act.",
+    "We refer to GH-PMP-24-00912 in our earlier letter about the pump.",
+])
+def test_plain_words_and_numbers_after_the_verb_stay_readable(text):
+    assert _spans(text) == []

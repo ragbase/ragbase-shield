@@ -266,6 +266,11 @@ def ie_county_spans(text: str) -> Iterator[tuple[int, int]]:
         yield m.start(), m.end()
 
 
+_IE_FIRM_WORDS = frozenset({"brothers", "bros", "sons", "group", "holdings", "services", "stores", "motors", "foods",
+                            "supplies", "engineering", "construction", "transport", "haulage", "properties",
+                            "developments", "enterprises", "international", "ireland"})
+
+
 def _ie_locality(p: str, strong: bool) -> bool:
     """``p`` may be a locality of an Irish address: the locality test of the address chain (never a first name, a
     month, a role, a firm or a law word). ``strong`` (an Eircode ends the address): one word alone may also be a
@@ -273,8 +278,11 @@ def _ie_locality(p: str, strong: bool) -> bool:
     from . import locale as _lc  # here: locale imports the detectors
 
     b = _lc.bundle("en")
-    if any(w in b.roles or w in b.titles or w in b.stopwords for w in det._en_folded_words(p)):
-        return False  # "Ms X, Solicitor, Co. Galway", "the Vendor, Co. Meath": a role or a title is no townland
+    if any(w in b.roles or w in b.titles or w in b.stopwords or w in _IE_FIRM_WORDS
+           for w in det._en_folded_words(p)) or any(c.isdigit() for c in p):
+        # "Ms X, Solicitor, Co. Galway", "the Vendor, Co. Meath", "Hartnett Brothers, Co. Cork", "Route N17, Co.
+        # Galway": a role, a title, a firm word or a number is no townland
+        return False
     words = det._en_folded_words(p)
     if not strong and len(words) == 1 and (words[0] in b.vocab or words[0] in b.common_words):
         return False  # "Witness: X, Farmer, Co. Offaly": one ordinary word is a trade or a status, not a townland
@@ -323,6 +331,17 @@ def _ie_parts_back(text: str, pos: int, strong: bool = False) -> tuple[int, int]
     return start, n
 
 
+_IE_BLOCK_END_RE = re.compile(r"[ \t\u00a0]*(?:[.,;]?[ \t\u00a0]*(?:\r?\n|\Z)|,)")
+
+
+def _ie_block(text: str, start: int, end: int) -> bool:
+    """The span stands as a line of an address block: it starts a line or follows a label, and the line (or the
+    clause) ends after it."""
+    ls = text.rfind("\n", 0, start) + 1
+    before = text[ls:start].rstrip(" \t\u00a0")
+    return (not before or before.endswith(":")) and _IE_BLOCK_END_RE.match(text, end) is not None
+
+
 def find_en_irish(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ADDRESS"]
     eircodes = list(det._EIRCODE_RE.finditer(text))
@@ -343,12 +362,16 @@ def find_en_irish(text: str) -> Iterator[Candidate]:
         if all(" ".join(w.lower() for w in part.split()) in IE_COUNTIES
                for part in re.split(r",\s*|\n\s*", text[start:cs].strip(" ,\n\t\u00a0")) if part) and code is None:
             continue  # "Cork, Limerick, Co. Clare": a list of counties
+        if n == 1 and code is None and not det._en_addr_cue(text, start) and not _ie_block(text, start, end):
+            continue  # "<Name>, Co. Cork supplied the feed": one name and a county in prose may be a firm or a town
         yield Candidate(start, end, "ADDRESS", True, pr, "en_irish")
     for m in eircodes:
         if m.start() in used:
             continue
-        start, n = _ie_parts_back(text, m.start(), strong=True)
-        if n:
+        start, n = _ie_parts_back(text, m.start())
+        if n >= 2 or n == 1 and " ".join(w.lower() for w in text[start:m.start()].strip(" ,\n\t\u00a0").split()) \
+                in IE_COUNTIES:
+            # two localities, or a county town alone ("Galway, H91 XK2P"): "Gasket, A12 X9K2" is a parts list
             yield Candidate(start, m.end(), "ADDRESS", True, pr, "en_irish")  # "Ballina, F26 XK2P"
         elif _IE_EIRCODE_CUE_RE.search(text, max(0, m.start() - 14), m.start()):
             yield Candidate(m.start(), m.end(), "ADDRESS", True, pr, "en_irish")  # "Eircode: F26 XK2P"

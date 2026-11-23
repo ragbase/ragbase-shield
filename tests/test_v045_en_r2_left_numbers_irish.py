@@ -72,6 +72,23 @@ def test_role_or_trade_before_the_county_is_no_townland():
         assert _addresses(text) == [], text
 
 
+@pytest.mark.parametrize("text", [
+    "The parts were Gasket, A12 X9K2 and Valve, F35 PX28.",
+    "Route N17, Co. Galway was closed. See Table 2, Co. Mayo figures.",
+    "Hartnett Brothers, Co. Cork supplied the feed.",
+    "Unlike Leitrim, Co. Sligo has a coast. Meanwhile, Co. Louth grew.",
+    "Per the Schedule, Co. Wexford lands pass to the son.",
+])
+def test_parts_lists_roads_firms_and_prose_are_no_address(text):
+    assert _addresses(text) == []
+
+
+def test_county_town_and_eircode_is_an_address():
+    assert _addresses("Send it to Galway, H91 XK2P by post.") == ["Galway, H91 XK2P"]
+    assert _addresses("Her home is Rathmoreen, Co. Kerry.") == []  # one name and a county in prose: left as it was
+    assert _addresses("Address: Rathmoreen, Co. Kerry\nTel: none") == ["Rathmoreen, Co. Kerry"]
+
+
 def test_company_word_co_is_not_a_county_word():
     out = _res("Yours faithfully,\nReddin & Co. Galway office").text
     assert "Reddin" not in out and "ADDRESS" not in out
