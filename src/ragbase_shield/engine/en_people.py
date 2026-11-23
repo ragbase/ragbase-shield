@@ -109,9 +109,10 @@ _ORG_AFTER_RE = re.compile(r"[ \t]*(?:&|\+|and[ \t]+[A-Z])")
 
 
 def _surname_kind(words: tuple, b: lc.Bundle) -> str:
-    """"strong": a surname that is no English word ("Treloar"); "word": a surname that is also an English word
-    ("Smith", "Holt", "Brown"; since the close-out of round 2 also a word of the public dictionary: "Tier"); "":
-    never used for this rule (too short, a function, calendar, legal, role or company word)."""
+    """"strong": a surname that is no English word ("Treloar"); "word": a surname that is also an English word of
+    the lists ("Smith", "Holt", "Brown"); "dict" (close-out of round 2, N1): a word of the public dictionary only
+    ("Tier", "Lead", or a rare word that is also a real surname); "": never used for this rule (too short, a
+    function, calendar, legal, role or company word)."""
     toks = [fold_word(w) for w in words]
     sig = [t for t in toks if t not in lc._PARTICLES_EN]
     if not sig or sum(len(re.sub(r"[^a-z]", "", t)) for t in sig) < 4:
@@ -122,7 +123,7 @@ def _surname_kind(words: tuple, b: lc.Bundle) -> str:
     if any(t in b.vocab or t in b.common_words or t in b.places for t in sig):
         return "word"
     if any(_cg.dictionary_word(t) for t in sig):
-        return "word"  # close-out of round 2 (N1): an ordinary word of the public dictionary ("Tier", "Lead")
+        return "dict"  # close-out of round 2 (N1): an ordinary word of the public dictionary only ("Tier", "Lead")
     return "strong"
 
 
@@ -217,6 +218,14 @@ def _text_prose_words(text: str, lower_seen: dict) -> frozenset:
         # B4 (0.4.5, robust): read all the prose words of the text in one pass, outside the informal zones
         words = lower_seen[_PROSE_WORDS_KEY] = _prose_words(text, zones)
     return words
+
+
+def _ordinary_given(word: str, b: lc.Bundle) -> bool:
+    """Close-out of round 2 (N1): ``word`` is an ordinary English word (Shield lists or public dictionary) that is
+    no first name of the lists."""
+    form = word[:1] + word[1:].lower() if word.isupper() else word
+    low = fold_word(form)
+    return low not in b.all_first_names and (lc.dictionary_word(low, "en") or _cg.dictionary_word(low))
 
 
 def _ordinary_in_prose(text: str, word: str, b: lc.Bundle, lower_seen: dict) -> bool:
@@ -320,6 +329,8 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
             continue  # close-out of round 2 (N1): "the base rate ... Base Mehta": an ordinary word, not a given name
         if forms.get(sur) == "word" and not _given_before_word_surname(text, s, word, b):
             continue
+        if forms.get(sur) == "dict" and _ordinary_given(word, b):
+            continue  # close-out of round 2 (N1): "Premium Tier", "Practice Lead": two ordinary words
         after = text[e:e + 40]
         if _ORG_AFTER_RE.match(after):
             continue  # "Quenby Treloar & Co": a firm name

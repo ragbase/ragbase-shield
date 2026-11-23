@@ -54,3 +54,11 @@ def test_unknown_name_word_before_a_strong_surname_stays_a_given_name():
 def test_french_text_is_not_read_by_this_rule():
     out = _run(["Mme Anjali Mehta est la demanderesse.", "La base de calcul de Mme Mehta est fixée."], lang="fr")[1]
     assert "base de calcul" in out and "Mehta" not in out, out
+
+
+def test_unknown_given_name_at_a_cell_start_before_a_surname_that_is_a_rare_word():
+    # "Spurrier" is a real surname and a word of the public dictionary: the given name before it stays a name
+    out = _run(["Ms Spurrier is the in-house lawyer.", "Name | Role\nQuorinne Spurrier | Legal Counsel"])[1]
+    assert "Quorinne" not in out, out
+    out = _run(["Ms Spurrier is the in-house lawyer.", "The Premium Spurrier plan is extra."])[1]
+    assert "Premium" in out, out
