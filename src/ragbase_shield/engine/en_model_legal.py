@@ -261,6 +261,11 @@ _SI_RE = re.compile(
     r"(?:(?:1[89]|20)\d{2}/\d{1,5}|\d{1,5}[  ]of[  ](?:1[89]|20)\d{2}|\d{1,5}/(?:1[89]|20)\d{2})(?![\w/])")
 
 
+# One to three capitalised words right before "Chambers" (no article or preposition as the first word).
+_SET_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?!(?:The|In|At|To|Of|From|By|For|And|Or|His|Her|Our|Their|My|Your|Its)"
+                            r"[  ])(?P<name>(?:[A-Z][\w'’\-]*[  ]){1,3})$")
+
+
 def si_spans(text: str) -> list[tuple[int, int]]:
     """Spans of statutory instrument numbers (see :data:`_SI_RE`)."""
     if "I" not in text and "SR" not in text and "S.R" not in text:
@@ -285,7 +290,9 @@ def public_body_words(surface: str) -> bool:
     """True when ``surface`` (a model find) is a public body named with ordinary words only (see above)."""
     words = [w.lower().replace("’", "'") for w in _WORD_RE.findall(surface)]
     words = [w for w in words if w not in _FUNCTION_WORDS]
-    if len(words) < 2 or len(words) > 7 or not any(w in _PUBLIC_HEADS for w in words):
+    # the head word opens or closes the name ("Department of ...", "... Commission"); a name that ends with
+    # another word ("Crown Office Chambers", a barristers' set) is a private body
+    if len(words) < 2 or len(words) > 7 or not (words[0] in _PUBLIC_HEADS or words[-1] in _PUBLIC_HEADS):
         return False
     if _ends_with_org_head(surface):
         return False
@@ -423,6 +430,12 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
     for c in cands:
         if si and _overlaps(si, c.start, c.end):
             continue  # repair of round 2 (law_french S2): a statutory instrument number is public law
+        if c.kind == "ORG" and text[c.start:c.end] == "Chambers":
+            # repair of round 2 (law_french B1): the model read only the head of a barristers' set ("Property
+            # Chambers"): the name starts with the capitalised words before it, so the set is masked whole
+            m = _SET_BEFORE_RE.search(text, max(0, c.start - 60), c.start)
+            if m is not None:
+                c.start = m.start("name")
         if c.kind in _NAME_KINDS:
             if "\n" in text[c.start:c.end]:
                 c.start, c.end = cut_court_lines(text, c.start, c.end)

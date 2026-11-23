@@ -121,3 +121,19 @@ def test_french_text_keeps_a_model_find_of_a_public_body():
     r = m.mask("La société a saisi la Workplace Relations Commission le 3 mai 2026 à Dublin.")
     base = _masker([("Workplace Relations Commission", "company", 0.9)], locale="fr")
     assert r.text == base.mask("La société a saisi la Workplace Relations Commission le 3 mai 2026 à Dublin.").text
+
+
+def test_a_set_of_chambers_is_masked_whole_when_the_model_reads_only_its_head():
+    # repair of round 2 (review "law_french", B1): 0.4.4 gave "Property COMPANY_B", a half mask
+    m = _masker([("Chambers", "company", 0.9)])
+    r = m.mask("Property Chambers did not reply to our letter. He left Employment Chambers last year.")
+    assert "Property" not in r.text and "Employment" not in r.text and "Chambers" not in r.text, r.text
+    m = _masker([("Crown Office Chambers", "company", 0.9)])
+    r = m.mask("Counsel from Crown Office Chambers appeared before the Technology and Construction Court.")
+    assert "Crown Office" not in r.text and "Technology and Construction Court" in r.text, r.text
+
+
+def test_a_judge_in_chambers_is_not_a_set():
+    m = _masker([("Chambers", "company", 0.9)])
+    text = "The judge heard the application in chambers. In Chambers the order was varied."
+    assert m.mask(text).text == text

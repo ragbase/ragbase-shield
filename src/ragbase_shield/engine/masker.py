@@ -404,7 +404,15 @@ _ACRO_CODE_RE = re.compile(r"(?<![A-Za-z0-9])(?P<a>[A-Z]{2,6})(?=-(?:[A-Z0-9]+-)
 _CHAT_WORDS = frozenset({"ty", "thx", "tx", "pls", "plz", "lol", "lmk", "idk", "tbh", "imo", "imho", "omg", "brb",
                          "btw", "fyi", "np", "nvm", "rn", "smh", "ttyl", "wfh", "ooo", "eod", "eta", "asap", "afaik",
                          "iirc", "irl", "jk", "ok", "kk", "ya", "yep", "yup", "nah", "hmm", "ugh", "wow", "yay",
-                         "tho", "cuz", "gonna", "wanna", "gotta", "dm", "pm", "cc", "re", "fw", "fwd"})
+                         "tho", "cuz", "gonna", "wanna", "gotta", "dm", "pm", "cc", "re", "fw", "fwd",
+                         # 0.4.5 repair of round 2 (leaks B4): more abbreviations and interjections of chat writing
+                         "lmao", "lmfao", "rofl", "lolol", "haha", "hahaha", "hehe", "omfg", "wtf", "tbf", "idc",
+                         "ikr", "tks", "tysm", "ofc", "obv", "obvs", "tmrw", "tmr", "atm", "fwiw", "nope", "yeah",
+                         "yea", "okay", "oops", "meh", "duh", "huh", "aww", "argh", "yikes", "whoa", "hmmm", "mmm",
+                         "coz", "kinda", "sorta", "dunno", "lemme", "gimme", "sup", "bro", "dude", "thanx", "thnx",
+                         "soz"})
+# A word with one letter three times in a row ("sooo", "yesss", "hahaha" is in the list): chat stress, never a name.
+_EN_STRETCHED_RE = re.compile(r"([a-z])\1\1")
 _EN_NOUN_BEFORE_RE = re.compile(
     r"(?i)(?:^|[^\w'’])(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|each|every|any|some|no|"
     r"another|which|what|whose)[ \t ]+$")
@@ -2155,8 +2163,11 @@ class Masker:
         if self._chat_hint is not False:
             # merge of round 2: "no English word" also asks the public dictionary of group robust (the test the
             # last canary uses for a lower-case word), so "anyone else solid?" makes no person "else solid"
+            # repair of round 2 (leaks B4): a chat abbreviation after a first name is no surname ("that's tom lol"
+            # made a person "tom lol", and "lol" was then masked in the whole folder)
             for s, e in enr2.casual_extra_names(text, enp._casual_zones, enr2.chat_first_names(),
-                                                lambda w: enr2._english_word(w, b) or cg.dictionary_word(w)):
+                                                lambda w: enr2._english_word(w, b) or cg.dictionary_word(w)
+                                                or w in _CHAT_WORDS or _EN_STRETCHED_RE.search(w) is not None):
                 out.append(cand(s, e, None, "casual_en"))
         if surnames:
             def is_person(s: int, e: int) -> bool:

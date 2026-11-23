@@ -387,6 +387,7 @@ def test_public_bodies_named_with_ordinary_words(surface):
 @pytest.mark.parametrize("surface", [
     "Brackenthwaite Housing Board", "Thistlewood Planning Office", "Hartsell Advisory Service",
     "Ottilie Commission", "Garroway Looms Board", "Board", "Residential Tenancies Trust", "Tenancy Services Ltd",
+    "Crown Office Chambers", "Property Office Row", "Tax Office Chambers",
 ])
 def test_private_bodies_stay_names(surface):
     assert not eml.public_body_words(surface), surface
