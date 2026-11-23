@@ -391,6 +391,59 @@ def _own_name_before(before: str, owners: list["Person"]) -> bool:
     return False
 
 
+# Close-out of round 2 (P2 of LOST_VS_BASE.md): "(XX)" after a status, a date or a lower-case word. The word (or
+# the last character) before the opening bracket; the bracket must open right before the group.
+_BRACKET_OPEN_RE = re.compile(r"\([ \t]*$")
+_WORD_BEFORE_BRACKET_RE = re.compile(r"([^\W_][\w'’\-]*)?([^\w\s(]*)[ \t]*\([ \t]*$")
+_ACRONYM_WORDS_RE = re.compile(r"[^\W\d_][\w'’\-]*")
+_ACRONYM_SKIP = frozenset({"of", "and", "the", "for", "to", "in", "on", "at", "by", "&", "a", "an"})
+
+
+def _spells(group: str, before: str) -> bool:
+    """The words right before the bracket give ``group`` by their first letters ("share purchase agreement
+    (SPA)", "Data Protection Officer (DPO)"): an acronym that the text defines, not initials. Small words of a
+    title ("of", "and", "the") may be left out, as English acronyms do."""
+    words = _ACRONYM_WORDS_RE.findall(before[-200:])
+    want = group.lower()
+    j = len(want) - 1  # the next letter to find, read from the end of the group
+    i = len(words) - 1
+    while i >= 0 and j >= 0:
+        w = words[i].lower()
+        if w[0] == want[j]:
+            j -= 1
+        elif w not in _ACRONYM_SKIP:
+            return False
+        i -= 1
+    return j < 0
+
+
+def _bracket_initials(text: str, ls: int, le: int, s: int, e: int, before: str, owners: list["Person"],
+                      abbrev: bool) -> bool:
+    """``text[s:e]`` is in brackets after a status, a date or a lower-case word ("in_review (DP)", "signed_off
+    2026-02-05 (DP)", "4 March 2026 (DP)"): the initials of the person who did it, as 0.4.4 read them. Not after a
+    capitalised word (the label of a defined term: "the Escrow Letter (RK)") and not when the words before spell the
+    group (an acronym the text defines). A common abbreviation ("DO", "CR", "US") counts only when the same line
+    holds the full name or the surname of a person whose initials it is (a row of a table or a log)."""
+    if not _BRACKET_OPEN_RE.search(before):
+        return False
+    m = _WORD_BEFORE_BRACKET_RE.search(before)
+    if m is None:
+        return False
+    word = m.group(1) or ""
+    if word[:1].isupper() and not any(c.isdigit() for c in word):
+        return False  # "the Share Purchase Agreement (SPA)", "The Escrow Letter (RK)": a defined term's label
+    if _spells(text[s:e], before[:m.start(2)]):
+        return False
+    if not abbrev:
+        return True
+    line = text[ls:le]
+    for p in owners:
+        for f in (p.value, " ".join(p.surname or ())):
+            if f and len(f) >= 3 and re.search(r"(?<![\w'’\-])" + re.escape(f) + r"(?![\w'’\-])", line):
+                return True
+    return False
+
+
 def _initials_context(text: str, lines: _Lines, s: int, e: int, owners: list["Person"], abbrev: bool) -> bool:
     """``text[s:e]`` (a group of capitals) stands in an initials context: after a record label, declared in
     brackets right after the name of its own person, or (not for a common abbreviation) in a time or billing line:
@@ -402,6 +455,8 @@ def _initials_context(text: str, lines: _Lines, s: int, e: int, owners: list["Pe
         return True
     before, after = text[w0:s], text[e:min(le, e + _WINDOW)]
     if re.match(r"[ \t]*\)", after) and _own_name_before(before, owners):
+        return True
+    if re.match(r"[ \t]*\)", after) and _bracket_initials(text, ls, le, s, e, before, owners, abbrev):
         return True
     date_before = bool(_DATE_BEFORE_RE.search(before))
     if abbrev:
