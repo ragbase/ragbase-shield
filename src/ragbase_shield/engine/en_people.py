@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable, Iterable, Optional
 
+from . import en_cross_guard as _cg
 from . import locale as lc
 from . import names as nm
 from .en_people_r2 import LEGAL_DOC_NOUNS as _LEGAL_DOC_NOUNS, RANK_WORDS as _RANK_WORDS
@@ -109,8 +110,8 @@ _ORG_AFTER_RE = re.compile(r"[ \t]*(?:&|\+|and[ \t]+[A-Z])")
 
 def _surname_kind(words: tuple, b: lc.Bundle) -> str:
     """"strong": a surname that is no English word ("Treloar"); "word": a surname that is also an English word
-    ("Smith", "Holt", "Brown"); "": never used for this rule (too short, a function, calendar, legal, role or
-    company word)."""
+    ("Smith", "Holt", "Brown"; since the close-out of round 2 also a word of the public dictionary: "Tier"); "":
+    never used for this rule (too short, a function, calendar, legal, role or company word)."""
     toks = [fold_word(w) for w in words]
     sig = [t for t in toks if t not in lc._PARTICLES_EN]
     if not sig or sum(len(re.sub(r"[^a-z]", "", t)) for t in sig) < 4:
@@ -120,6 +121,8 @@ def _surname_kind(words: tuple, b: lc.Bundle) -> str:
         return ""
     if any(t in b.vocab or t in b.common_words or t in b.places for t in sig):
         return "word"
+    if any(_cg.dictionary_word(t) for t in sig):
+        return "word"  # close-out of round 2 (N1): an ordinary word of the public dictionary ("Tier", "Lead")
     return "strong"
 
 
@@ -171,7 +174,9 @@ def _given_before_word_surname(text: str, s: int, word: str, b: lc.Bundle) -> bo
         return False
     if low in b.all_first_names:
         return low not in b.stopwords and low not in b.months_days
-    return not lc.dictionary_word(low, "en")
+    # close-out of round 2 (N1): nor an ordinary word of the public dictionary ("the Express Lane", "Premium Tier"):
+    # two ordinary words are no given name and surname
+    return not lc.dictionary_word(low, "en") and not _cg.dictionary_word(low)
 
 
 # Prepositions that follow the object of a verb ("Loop Mehta into the call", "Base Mehta on the figures", "Trails
@@ -196,18 +201,33 @@ def _verb_at_sentence_start(text: str, word: str, e: int, b: lc.Bundle, lower_se
         return True
     got = lower_seen.get(low)
     if got is None:
-        # a word of prose only: never a part of an e-mail address, a handle, a file name or a web address; r2
-        # (people): nor a word of an informal message, where people write names in lower case ("then zbyszek rang")
+        got = lower_seen[low] = word.lower() in _text_prose_words(text, lower_seen)
+    return got
+
+
+def _text_prose_words(text: str, lower_seen: dict) -> frozenset:
+    """The prose words of ``text`` (see :func:`_prose_words`), read once per text and kept in ``lower_seen``: a
+    word of prose only, never a part of an e-mail address, a handle, a file name or a web address; r2 (people): nor
+    a word of an informal message, where people write names in lower case ("then zbyszek rang")."""
+    words = lower_seen.get(_PROSE_WORDS_KEY)
+    if words is None:
         zones = lower_seen.get("\0zones")
         if zones is None:
             zones = lower_seen["\0zones"] = _casual_zones(text)
-        words = lower_seen.get(_PROSE_WORDS_KEY)
-        if words is None:
-            # B4 (0.4.5, robust): read all the prose words of the text in one pass, outside the informal zones
-            words = lower_seen[_PROSE_WORDS_KEY] = _prose_words(text, zones)
-        got = word.lower() in words
-        lower_seen[low] = got
-    return got
+        # B4 (0.4.5, robust): read all the prose words of the text in one pass, outside the informal zones
+        words = lower_seen[_PROSE_WORDS_KEY] = _prose_words(text, zones)
+    return words
+
+
+def _ordinary_in_prose(text: str, word: str, b: lc.Bundle, lower_seen: dict) -> bool:
+    """Close-out of round 2 (N1): ``word`` (capitalised, before a known surname) is an ordinary word of the public
+    dictionary, no first name of the lists, and the same text writes it in lower case as a word of prose. English
+    capitalises a given name everywhere, so such a word is the ordinary word ("the base rate ... Base Mehta")."""
+    form = word[:1] + word[1:].lower() if word.isupper() else word
+    low = fold_word(form)
+    if low in b.all_first_names or not _cg.dictionary_word(low):
+        return False
+    return word.lower() in _text_prose_words(text, lower_seen)
 
 
 _PROSE_WORDS_KEY = "\0prose words"
@@ -296,6 +316,8 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
         if (lc._starts_sentence(text, s) or _COLON_BEFORE_RE.search(text, max(0, s - 6), s)) \
                 and _verb_at_sentence_start(text, word, e, b, lower_seen):
             continue  # "Loop Mehta into the call", "Trails Mehta by 3 points": a verb that starts the sentence
+        if _ordinary_in_prose(text, word, b, lower_seen):
+            continue  # close-out of round 2 (N1): "the base rate ... Base Mehta": an ordinary word, not a given name
         if forms.get(sur) == "word" and not _given_before_word_surname(text, s, word, b):
             continue
         after = text[e:e + 40]
