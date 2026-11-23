@@ -4048,6 +4048,18 @@ class Masker:
             prepared = prepare_scan(text)
         return self._scan(text, ents, lex, prepared)
 
+    def _en_scan_misread(self, text: str, c: _Cand) -> bool:
+        """A canary match of a person over two words or more where a common English word stands in lower case next
+        to a capitalised word ("Okonjo may", "Garside will"): not the name written in another order."""
+        if c.kind != "PERSON":
+            return False
+        words = text[c.start:c.end].split()
+        if len(words) < 2 or not any(w[:1].isupper() for w in words):
+            return False
+        return any(not w[:1].isupper() and w[:1].isalpha() and w not in nm.PARTICLES
+                   and self._common_word(fold_word(w.strip(".,;:")))
+                   for w in words)
+
     def _scan(self, text: str, ents: list[Entity], lex: Optional[_Lexicon], prep: ScanPrep) -> list[Span]:
         out: list[Span] = []
         seen: set[tuple[int, int]] = set()
@@ -4064,7 +4076,18 @@ class Masker:
                 cands = [c for c in cands if not (
                     (c.kind == "ORG" and en_orgs.place_after_short_form(text, c.start, c.end))
                     or (c.kind == "PERSON" and en_orgs.state_not_person(text[c.start:c.end], lc.plain_vocab_word)))]
+                # repair of round 2 (leaks S13): the last check reads names as the mask path does. A match of two
+                # words or more with a common English word in lower case next to a capitalised word ("Okonjo may
+                # complete" for "May Okonjo") is no name: the name order "surname, given name" has two capitals
+                cands = [c for c in cands if not self._en_scan_misread(text, c)]
             cands.extend(self._handles(text, [(tok, e, None) for tok, e in lex.handle_tokens]))
+            if self._lang == "en":
+                # repair of round 2 (leaks S13): the initials of a known person in an initials context ("<name>
+                # (ZW)"), as the mask path reads them (``en_people.initials_mentions``); 0.4.4 found them too
+                persons = enp.people([(e.value, e, True) for e in ents if e.kind == "PERSON" and e.source != "ner"])
+                if persons:
+                    for s0, e0, _p in enp.initials_mentions(text, persons, base_context=_initials_context):
+                        cands.append(_Cand(s0, e0, "PERSON", "dictionary", 2, need="inits_en"))
             for c in cands:
                 if (c.start, c.end) in seen:
                     continue
