@@ -613,7 +613,9 @@ def rank_names(text: str) -> list[tuple[int, int, int]]:
 # 5. Initials of staff
 # ---------------------------------------------------------------------------
 
-_GROUP = r"[A-Z]{2,4}"
+# 2 to 4 capitals, or (repair of round 2, leaks S2) the initials of a "Mc", "Mac" or "O'" surname in mixed case
+# ("FMcA", "DMacK", "JO'B": one or two capitals, the particle, one capital).
+_GROUP = r"(?:[A-Z]{2,4}|[A-Z]{1,2}(?:Ma?c|O['’])[A-Z])"
 _END_GROUP = r"(?![A-Za-z0-9])"
 _SEP = r"[ \t]*(?::-?|[–—]|[ \t]-)[ \t]*"
 # Slot labels whose value can only be a person (SRA and Law Society guidance on attendance notes and file records:
@@ -631,13 +633,20 @@ _PERSON_SLOTS = (
     r"supervis(?:ing|or|ed[ \t]+by)(?:[ \t]+(?:partner|solicitor|attorney|lawyer|fee[ \t\-]?earner))?|"
     r"(?:billing|originating|relationship|client|matter|case|file)[ \t]+(?:partner|attorney|lawyer|handler|lead|owner)|"
     r"handler|time[ \t]?keepers?(?:[ \t]+(?:id|name|initials|code))?|tkpr|author|initials|typist|minute[ \t]+taker|"
-    r"chair(?:ed[ \t]+by)?")
+    r"chair(?:ed[ \t]+by)?|"
+    # repair of round 2 (leaks S2, general S2): the staff roles of a law firm as a label (SRA and CILEx titles; US
+    # "attorney", "atty") and more record verbs of a file
+    r"(?:(?:conducting|instructing|assistant|trainee|senior|junior|duty)[ \t]+)?(?:partner|solicitor|associate|"
+    r"paralegal|trainee|counsel|secretary|clerk|assistant|lawyer|attorney|atty|caseworker|case[ \t]+worker)|"
+    r"(?:(?:file|matter|case)[ \t]+)?(?:opened|run|entered|instructed|intake|handled|supervised)[ \t]+by|"
+    r"checked|originator")
 # Slot labels whose value may also be a department, a body or a placeholder ("From: HMRC", "cc: HR", "Owner: TBC").
 _MIXED_SLOTS = (
     r"from|by|distribution|circulation|copy[ \t]+to|copies[ \t]+to|cc|bcc|owner|assigned[ \t]+to|"
     r"action(?:[ \t]+(?:by|owner))?|who|sent[ \t]+by|(?:hourly[ \t]+|billing[ \t]+|charge[ \t]+|charging[ \t]+)?rates?")
 _SLOT_RE = re.compile(
-    r"(?im)^[ \t>*\-•]*(?:\d{1,2}[.)][ \t]*)?(?:(?P<person>" + _PERSON_SLOTS + r")|(?P<mixed>" + _MIXED_SLOTS
+    # repair of round 2 (leaks S2, S3): a slot may also start a sentence of the line or follow "/" or ";"
+    r"(?im)(?:^[ \t>*\-•]*(?:\d{1,2}[.)][ \t]*)?|(?<=[.;/][ ]))(?:(?P<person>" + _PERSON_SLOTS + r")|(?P<mixed>" + _MIXED_SLOTS
     + r"))(?:" + _SEP + r"|(?<=by)[ \t]+(?=(?-i:" + _GROUP + r")" + _END_GROUP + r"))")
 # Dates of file notes and time entries: dd/mm/yyyy, dd.mm.yy, d Month yyyy, d-Mon-yyyy, ISO 8601 yyyy-mm-dd, and the
 # LEDES 1998B LINE_ITEM_DATE yyyymmdd.
@@ -647,7 +656,9 @@ _SLOT_ITEM_RE = re.compile(
     r"[ \t]*(" + _GROUP + r")" + _END_GROUP + r"(?:[ \t]*\(([^()\n]{0,60})\))?"
     r"(?:[ \t]+" + _DATE + r")?"
     r"(?:[ \t]*(?:[$£€][ \t]?|(?:USD|GBP|EUR)[ \t]?)\d[\d,]*(?:\.\d{1,2})?(?:[ \t]*(?:/|per)[ \t]*(?:h|hr|hour))?)?"
-    r"(?P<end>[ \t]*(?:[,;&/]|and(?=[ \t]))|\t|[ ]{2,}|[ \t]*$|[ \t]+(?=(?:on|at|dated|re)[ \t]))")
+    # repair of round 2 (leaks S2): a full stop may close the value ("Fee earner: ZW.", "ZW (partner).")
+    r"(?P<end>[ \t]*(?:[,;&/]|and(?=[ \t]))|\t|[ ]{2,}|[ \t]*$|\.(?=[ \t]*$|[ \t]+[A-Z])"
+    r"|[ \t]+(?=(?:on|at|dated|re)[ \t]))")
 # The words of a role in brackets after initials: staff roles of a law firm (SRA and CILEx titles, US firm titles).
 _ROLE_IN_BRACKETS_RE = re.compile(
     r"(?i)\b(?:partner|associate|solicitor|trainee|paralegal|secretary|assistant|counsel|barrister|attorney|clerk|"
