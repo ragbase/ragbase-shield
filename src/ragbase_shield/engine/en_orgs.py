@@ -356,6 +356,8 @@ def rule_sector_heads(rules, run) -> None:
                 break
             if (w.low in b.roles or w.low in b.legal_terms) and not w.upper:
                 break
+            if b.lang == "en" and rules.role_caption(w):
+                break  # close-out of round 2 (N3): "Defendants/Counter-Plaintiffs <X> Haulage LLC": the role stays
             words += 1
             k -= 1
         s = k + 1

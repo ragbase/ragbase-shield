@@ -451,6 +451,9 @@ _SURNAME_PLACE_WORDS = _PLACE_END_EN | frozenset({
     "township", "parish", "county", "street", "lane", "place", "way", "drive", "close", "house", "hall", "court",
     "park", "building", "centre", "center", "plaza", "mall", "district", "region", "area", "locations", "location",
     "store", "stores", "branch", "branches", "site", "sites", "campus", "estate", "green", "hill"})
+# 0.4.5 (N3): the procedures of "<office> in <procedure> of <company>" ("Trustee in Bankruptcy of")
+_INSOLVENCY_PROCEDURES = frozenset({"bankruptcy", "liquidation", "administration", "receivership", "insolvency",
+                                    "examinership", "sequestration"})
 _PATRONYMIC_ACCENTED = frozenset({"ní", "ó", "uí"})
 _NAME_CONNECT = frozenset({"&", "and", "of", "the", "for"})
 # v0.4 (T3): the word of a firm name after "&" or "and" ("Halberd & Co.", "Velltry and Company")
@@ -836,6 +839,29 @@ def _spelled_index(lang: str) -> dict[str, tuple[tuple[str, ...], ...]]:
     return {k: tuple(v) for k, v in idx.items()}
 
 
+# 0.4.5 (close-out of round 2, N3): insolvency office-holders (Insolvency (England and Wales) Rules 2016, Insolvency
+# Act 1986, US Bankruptcy Code) and other offices that act for a company or an estate, never a word of its name.
+_OFFICE_HOLDERS = frozenset({
+    "liquidator", "administrator", "receiver", "trustee", "nominee", "supervisor", "examiner", "conservator",
+    "custodian", "executor", "executrix", "administratrix", "office-holder", "officeholder", "assignee",
+    "intervenor", "intervener", "appellee", "appellant", "cross-appellant", "cross-appellee"})
+
+
+def _party_or_office_word(low: str, b: "Bundle") -> bool:
+    parts = [p for p in re.split(r"[-/]", low) if p]
+    if not parts:
+        return False
+    if len(parts) > 1 and parts[0] in ("counter", "cross", "third") and len(parts) == 2:
+        parts = parts[1:]  # "counter-plaintiffs", "cross-appellant", "third-party" + role
+    for p in parts:
+        if p in ("counter", "cross"):
+            continue
+        sing = p[:-1] if p.endswith("s") and len(p) > 4 else p
+        if not (p in b.roles or p in _OFFICE_HOLDERS or sing in b.roles or sing in _OFFICE_HOLDERS):
+            return False
+    return True
+
+
 class _Rules:
     """One pass of the English rules over a text (holds the bundle and the output list)."""
 
@@ -867,6 +893,25 @@ class _Rules:
         if t.digit or t.initial:
             return False
         return t.amp or self._memo(t, "ow", lambda: is_name_word(t.text, self.b, kind="ORG"))
+
+    def party_or_office(self, t: _Tok) -> bool:
+        """0.4.5 (close-out of round 2, N3): a party role or an insolvency office-holder written before a company
+        name, also in the plural and as a compound ("Defendants/Counter-Plaintiffs", "Plaintiff-Appellee", "Joint
+        Liquidators", "the Receivers of"): the walk back over a company name stops there, so the role stays
+        readable and only the company is masked. Office-holders of the Insolvency (England and Wales) Rules 2016 and
+        of the US Bankruptcy Code. Not in capitals (a heading or a name in capitals keeps the old reading)."""
+        if t.upper or t.digit or t.initial or t.amp:
+            return False
+        return self._memo(t, "po", lambda: _party_or_office_word(t.low, self.b))
+
+    def role_caption(self, t: _Tok) -> bool:
+        """A party role written as a caption before a company, with no "of": a compound ("Defendants/Counter-
+        Plaintiffs", "Plaintiff-Appellee") or the plural of a party role ("Defendants"). A single office word
+        ("Trustee") may start a company name ("Trustee Savings Ltd"), so it stops the walk only before "of"."""
+        if not self.party_or_office(t):
+            return False
+        low = t.low
+        return "/" in low or "-" in low or (low.endswith("s") and low[:-1] in self.b.roles)
 
     def distinctive(self, t: _Tok) -> bool:
         return not (t.digit or t.amp or t.initial) and self._memo(t, "di", lambda: is_distinctive(t.text, self.b))
@@ -1494,11 +1539,16 @@ class _Rules:
                 if t.low == "for" and k == 1 and self.b.lang == "en" and run[0].cap and not run[0].upper \
                         and len(run[0].low) > 4 and run[0].low.endswith("ed"):
                     break  # v0.4 (T5, FM4): "Drafted for Quorvel Inc.": a line-opening participle sits outside the name
+                if t.low == "of" and self.b.lang == "en" and k >= 1 and (self.party_or_office(run[k - 1]) or (
+                        k >= 3 and run[k - 1].low in _INSOLVENCY_PROCEDURES and run[k - 2].low == "in"
+                        and self.party_or_office(run[k - 3]))):
+                    break  # 0.4.5 (N3): "the Liquidators of X Ltd", "the Trustee in Bankruptcy of X Ltd"
                 if k - 1 >= 0 and self.org_word(run[k - 1]) and k < i - 1:
                     k -= 1
                     continue
                 break
-            if t.low in _CIVILITY or not self.org_word(t) or t.low in self.b.roles and not t.upper:
+            if t.low in _CIVILITY or not self.org_word(t) or self.b.lang == "en" and self.role_caption(t) \
+                    or t.low in self.b.roles and not t.upper:
                 break
             words += 1
             k -= 1
@@ -1551,7 +1601,8 @@ class _Rules:
                     k -= 1
                     continue
                 break
-            if not t.cap or not self.org_word(t) or t.low in _CIVILITY or (t.low in self.b.roles and not t.upper):
+            if not t.cap or not self.org_word(t) or t.low in _CIVILITY or (t.low in self.b.roles and not t.upper) \
+                    or self.b.lang == "en" and self.role_caption(t):
                 break
             words += 1
             k -= 1
@@ -1686,7 +1737,7 @@ class _Rules:
                 if not w.cap or not self.org_word(w) or w.low in _CIVILITY \
                         or (w.low in self.b.stopwords and w.low not in self.b.org_generic):
                     break
-                if w.low in self.b.roles and not w.upper:
+                if w.low in self.b.roles and not w.upper or self.b.lang == "en" and self.role_caption(w):
                     break
                 words += 1
                 k -= 1
