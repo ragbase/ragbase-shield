@@ -456,10 +456,17 @@ _SPEAKER_RE = re.compile(r"(?m)^[   \t>*\-•]*(?=[A-Z])")
 # a line of a dialogue or a chat log: a name of one or two words, then a colon and a message of three words or more
 _DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?[ \t]*:[ \t]*\S+[ \t]+\S+[ \t]+\S+")
 _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[   ]+(?=[A-Z])")
+# a speaker after the date or the time stamp of a chat export ("11/02/2026 Kaverion Thistlewood (10:32 AM): ...",
+# "2nd March 2026 Kaverion Thistlewood: '...'", "2026-03-02T10:32:00 Kaverion: '...'")
+_SPEAKER_STAMP_RE = re.compile(
+    r"(?:\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[T \xa0\u202f]\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?Z?)?|"
+    r"\d{1,2}(?:st|nd|rd|th)?[ \xa0\u202f][A-Z][a-z]{2,8}[ \xa0\u202f]\d{4}|\d{1,2}:\d{2}(?::\d{2})?(?:[ \xa0\u202f]?[AaPp][Mm])?)"
+    r"[ \xa0\u202f,\-–]+(?=[A-Z])")
 _SPEECH_AFTER_RE = re.compile(
-    r"(?:[   ]*\([^)\n]{1,30}\))?(?P<at>[   ]*@[   ]*\d{1,2}:\d{2}(?::\d{2})?(?:[   ]?[AaPp][Mm])?)?[   ]*(?:(?P<colon>:)[   ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[   ])(?P<verb>wrote|writes|said|says|"
+    r"(?P<br>[   ]*\([^)\n]{1,30}\))?(?P<at>[   ]*@[   ]*\d{1,2}:\d{2}(?::\d{2})?(?:[   ]?[AaPp][Mm])?)?[   ]*(?:(?P<colon>:)[   ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[   ])(?P<verb>wrote|writes|said|says|"
     r"replied|replies|asked|asks|added|adds|exclaimed|whispered|shouted|joked|laughed|smiled|sighed|"
     r"nodded|told|tells|emailed|texted|messaged)\b(?P<vcolon>[   ]?:)?)")
+_TIME_RE = re.compile(r"\d{1,2}:\d{2}")
 _SELF_RE = re.compile(
     r"(?i)(?<![\w])(?:my[   ]+(?:full[   ]+)?name[   ]+is|name['’]s|i[   ]+am|i['’]m|call[   ]+me|"
     r"this[   ]+is|signed(?:[   ]*,)?|undersigned(?:[   ]*,)?)[   ]+(?=[A-Z])")
@@ -522,7 +529,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 yield s, e, "short_by"
     # 5. speakers and writers
     dialogue = None  # read once: the text has two dialogue lines or more
-    for rx in (_SPEAKER_RE, _SPEAKER_MID_RE):
+    for rx in (_SPEAKER_RE, _SPEAKER_MID_RE, _SPEAKER_STAMP_RE):
         for m in rx.finditer(text):
             if not _SPEECH_NEAR_RE.match(text, m.end()):
                 continue  # speed: no colon and no verb of speech in the next words
@@ -535,7 +542,10 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             if sp.group("colon"):
                 rest = text[sp.end():sp.end() + 80].split("\n", 1)[0]
                 quoted = rest[:1] in "'\"“‘"
-                if not quoted and (rx is _SPEAKER_MID_RE or len(rest.split()) < 3
+                timed = bool(sp.group("at")) or _TIME_RE.search(sp.group("br") or "") is not None
+                if rx is _SPEAKER_STAMP_RE and not (quoted or timed):
+                    continue  # after a date, a speaker needs a quote or a time in brackets
+                if not quoted and not timed and (rx is _SPEAKER_MID_RE or len(rest.split()) < 3
                                    or not re.search(r"[   ][a-z]", rest)):
                     continue  # "Sex: F", "Zip: 99999": a form field, not a speaker
                 if not quoted and r[2] < 2 and not sp.group("at"):
@@ -546,7 +556,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                         dialogue = len(_DIALOGUE_LINE_RE.findall(text)) >= 2
                     if fold_word(word).lower() not in _b().all_first_names and not dialogue:
                         continue  # one unknown word before a colon names a speaker in a dialogue of two lines or more
-            elif rx is _SPEAKER_MID_RE:
+            elif rx is _SPEAKER_MID_RE or rx is _SPEAKER_STAMP_RE:
                 continue
             elif r[2] < 2 and not sp.group("vcolon") and fold_word(text[r[0]:r[1]]).lower() not in _b().all_first_names:
                 continue  # "Northvale said": one unknown word before a verb may be a company ("X wrote:" is a writer)

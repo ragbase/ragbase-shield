@@ -334,6 +334,26 @@ def test_names_of_short_texts_are_masked(text, name):
         assert w not in out, (w, out)
 
 
+@pytest.mark.parametrize("text,name", [
+    ("Notes from the call. Kaverion @ 10:32: the files are ready for review.", "Kaverion"),
+    ("11/02/2026 Kaverion Thistlewood (10:32 AM): I sent the draft to the team.", "Kaverion Thistlewood"),
+    ("2nd March 2026 Kaverion Thistlewood: \"I sent the draft.\"", "Kaverion Thistlewood"),
+    ("2026-03-02T10:32:00 Ottrella Pennyfeather: \"Thanks for the update.\"", "Ottrella Pennyfeather"),
+])
+def test_speakers_of_chat_exports_after_a_date_or_a_time(text, name):
+    assert ("short_speaker", name) in [(r, text[s:e]) for s, e, r in ens.short_text_names(text)]
+
+
+@pytest.mark.parametrize("text", [
+    "11/02/2026 Standup (10:00 AM): we discussed the plan for the week.",
+    "11/02/2026 Budget Review: we discussed the plan for the week.",
+    "At 10:32 Meeting: agenda items were shared with the board.",
+    "12/03/2026 Kaverion Holdings: revenue rose by ten per cent.",
+])
+def test_headings_after_a_date_are_no_speakers(text):
+    assert not ens.short_text_names(text), ens.short_text_names(text)
+
+
 def test_email_name_is_one_code():
     out = masked("Contact zarvenka.quillfeather@example.test or Zarvenka Quillfeather directly.")
     assert re.search(r"or PERSON_[A-Z]+ directly", out), out
