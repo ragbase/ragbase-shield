@@ -989,6 +989,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
         return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
     # two words or more
+    if L.dict_vocab and kind == "ORG" and (any(f in _EN_JOB_TITLE_WORDS for f in folded) or _FUNDING_ROUND_RE.match(seg)):
+        return False  # 0.4.6 (English set): "Regional VP of Sales" (a job title), "Series B" (a funding round)
     if not distinctive:
         if kind == "PERSON":
             # "Jean Petit": a first name plus a common-word surname is a person when both are capitalised
@@ -1030,6 +1032,8 @@ _GREETING_BEFORE_RE = re.compile(r"(?i)(?:^|[\s,.!(])(?:hey|hi|hiya|hello|thanks
                                  r"morning|evening|sorry|bye|congrats|welcome)[ \t,]*$")
 
 
+_EN_JOB_TITLE_WORDS = frozenset({"vp", "svp", "evp", "avp"})
+_FUNDING_ROUND_RE = re.compile(r"Series[ \u00a0][A-H](?:[ \u00a0]?\d)?\b")
 _PARTY_LIST_RE = re.compile(r",[ \u00a0][^,\n]+[ \u00a0]and[ \u00a0]the[ \u00a0][A-Z]")
 
 
@@ -1145,7 +1149,7 @@ quality safety maintenance planning relations desk team teams unit division depa
 onboarding billing collections claims fulfilment fulfillment merchandising sourcing distribution ventures
 estates estate agriculture land property litigation employment commercial corporate tax disputes banking insolvency
 restructuring regulatory construction projects energy infrastructure trusts probate conveyancing client clients
-immigration pensions
+immigration pensions management revenue growth
 """.split())
 
 
@@ -1238,8 +1242,9 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
         return False
     if _department_name(folded, L):
         # 0.4.6: a team of ordinary words needs the rules, the dossier or an e-mail domain (a vote, a repeat or a
-        # bare cue of the model is no evidence that it is a company)
-        return bool(set(signals) & {"rule", "known", "domain"})
+        # bare cue of the model is no evidence that it is a company); for the English set the dossier is no
+        # evidence either: an earlier find of the same team made it known
+        return bool(set(signals) & ({"rule", "domain"} if L.dict_vocab else {"rule", "known", "domain"}))
     if L.dict_vocab and text and (_determiner_before(text, s) or folded[0] in _EN_DETERMINERS
                                   or any(f in _EN_PUBLIC_INSTITUTION_WORDS for f in folded)):
         # 0.4.6 (English set): "the Freehold Field", "The Partnership Agreement" (defined terms), "University

@@ -873,3 +873,13 @@ def test_no_town_after_a_postcode_no_rank_in_a_name_and_no_list_of_parties_for_t
     a = _find(text, "Cascabel, Granite Hollow and the Estate of Harrowgate")
     assert mg.merge_ner(text, [(*a, "ORG", "urchade:organization", 0.9)], lang="en", en_set=True,
                         votes=_two((*a,)), model_kinds=mg.EN_SET_KINDS) == []
+
+
+def test_job_titles_funding_rounds_and_known_teams_are_no_companies_of_the_english_set():
+    text = "Ask the Regional VP of Sales. The Series B closed. Revenue Management agreed; Revenue Management again."
+    spans = [(*_find(text, v, n), "ORG", "urchade:organization", 0.9)
+             for v, n in (("Regional VP of Sales", 0), ("Series B", 0), ("Revenue Management", 0),
+                          ("Revenue Management", 1))]
+    kept = mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans), model_kinds=mg.EN_SET_KINDS,
+                        known_values=[("ORG", "Revenue Management")])
+    assert kept == []  # a known team is still a team for the English set
