@@ -92,6 +92,11 @@ class Member:
     batch: int = 8
     label_solo: tuple = ()   # prompt label -> solo score, over the kind's value
     label_vote: tuple = ()   # prompt label -> vote score, over the kind's value
+    model: str = ""          # the ner.MODELS key of the weights ("" = ``key``): one model may serve two prompts
+
+    @property
+    def model_key(self) -> str:
+        return self.model or self.key
 
     def label_kinds(self) -> dict[str, str]:
         return dict(self.labels)
@@ -163,6 +168,15 @@ MEMBERS: tuple[Member, ...] = (
 #: PII model of knowledgator reads the prompt of its large sibling.
 CANDIDATES: dict[str, Member] = {m.key: m for m in MEMBERS}
 CANDIDATES["knowledgator_base"] = Member(**{**CANDIDATES["knowledgator"].__dict__, "key": "knowledgator_base"})
+# urchade with the exact example prompt of its card (the bare rival's prompt), for a comparison of prompts
+CANDIDATES["urchade_card"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": "urchade_card", "model": "urchade",
+                                       "labels": (("work", ""), ("booking number", "ID_CODE"),
+                                                  ("personally identifiable information", ""),
+                                                  ("driver licence", "ID_CODE"), ("person", "PERSON"), ("book", ""),
+                                                  ("full address", "ADDRESS"), ("company", "ORG"), ("actor", "PERSON"),
+                                                  ("character", "PERSON"), ("email", "EMAIL"),
+                                                  ("passport number", "ID_CODE"), ("Social Security Number", "ID_CODE"),
+                                                  ("phone number", "PHONE"))})
 
 
 @dataclass(frozen=True)
@@ -249,7 +263,7 @@ def installed() -> bool:
         return False
     if not nr._importable("gliner"):
         return False
-    return all(_snapshot(m.key) is not None for m in MEMBERS)
+    return all(_snapshot(m.model_key) is not None for m in MEMBERS)
 
 
 # ---------------------------------------------------------------------------
@@ -550,7 +564,7 @@ def load_ensemble() -> Optional[Ensemble]:
     (logged once, without text): English text then gets the multilingual model, as before."""
     if not installed():
         return None
-    key = tuple((m.key, str(_snapshot(m.key))) for m in MEMBERS) + (id(MEMBERS), id(COMBINE))
+    key = tuple((m.key, str(_snapshot(m.model_key))) for m in MEMBERS) + (id(MEMBERS), id(COMBINE))
     with _LOCK:
         if key in _LOADED:
             return _LOADED[key]
@@ -559,7 +573,7 @@ def load_ensemble() -> Optional[Ensemble]:
         try:
             loaded = []
             for m in MEMBERS:
-                snap = _snapshot(m.key)
+                snap = _snapshot(m.model_key)
                 root = _member_cache_root(snap)
                 nr._offline_env(root)
                 nr._set_threads()
@@ -591,7 +605,7 @@ def status_lines(lang: str = "fr") -> list[tuple[str, str, str]]:
     label = "Modèles anglais (Précis)" if fr else "English models (Précis)"
     if english_setting() == "off":
         return [("INFO", label, "désactivés (RAGBASE_SHIELD_NER_EN=off)" if fr else "off (RAGBASE_SHIELD_NER_EN=off)")]
-    missing = [m.key for m in MEMBERS if _snapshot(m.key) is None]
+    missing = [m.key for m in MEMBERS if _snapshot(m.model_key) is None]
     if not missing and nr._importable("gliner"):
         return [("OK", label, "+".join(m.key for m in MEMBERS))]
     what = ", ".join(missing) if missing else "gliner"
