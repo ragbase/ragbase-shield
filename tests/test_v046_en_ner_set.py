@@ -560,3 +560,14 @@ def test_a_workspace_record_reference_is_no_identity_number_of_the_english_set()
     kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS,
                                                       en_set=True)}
     assert kept == {"GL6436566", "KB-2026-999999"}
+
+
+def test_eu_act_numbers_and_ecli_found_by_the_set_stay_readable(fake_set):
+    fake_set([("2006/126/EC", "ID_CODE", "urchade:driver licence", 0.9, ("urchade",)),
+              ("ECLI:EU:C:2026:812", "ID_CODE", "urchade:booking number", 0.9, ("urchade",)),
+              ("Harvane Logistics Oy", "ORG", "urchade:company", 0.9, ("knowledgator_base", "urchade"))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask("Under Directive 2006/126/EC (ECLI:EU:C:2026:812 applied) the licence of Harvane Logistics Oy "
+               "was renewed by the authority.")
+    assert "Directive 2006/126/EC" in r.text, r.text  # (the ECLI is the rules' business: their detector masks it)
+    assert "Harvane" not in r.text, r.text

@@ -266,6 +266,24 @@ _SET_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?!(?:The|In|At|To|Of|From|By|For|A
                             r"[  ])(?P<name>(?:[A-Z][\w'’\-]*[  ]){1,3})$")
 
 
+# 0.4.6 (round 3, lane "ner"): the numbers of EU acts and the European Case Law Identifier as EUR-Lex writes them
+# ("Directive 2006/126/EC", "Regulation (EU) 2016/679", "Regulation ( EU ) No 883/2004", "Decision 2011/278/EU",
+# "ECLI:EU:C:2026:812"): public law. A model find of any kind over one is dropped (a licence or an identity number
+# of the model in "Directive 2006/126/EC on driving licences").
+_EU_ACT_RE = re.compile(
+    r"(?<![\w/])(?:(?:Directive|Regulation|Decision|Recommendation)s?[  ]*(?:\([  ]*(?:EU|EC|EEC|Euratom|CFSP)[  ]*\)"
+    r"[  ]*)?(?:No\.?[  ]*)?\d{1,4}/\d{1,4}(?:/(?:EU|EC|EEC|CE|Euratom|CFSP))?"
+    r"|\d{2,4}/\d{1,4}/(?:EU|EC|EEC|CE|Euratom|CFSP)"
+    r"|ECLI:[A-Z]{2}:[A-Z]{1,6}:\d{4}:\d{1,6}(?:\.\d{1,6})?)(?![\w/])")
+
+
+def eu_act_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of EU act numbers and ECLI identifiers (see :data:`_EU_ACT_RE`)."""
+    if "/" not in text and "ECLI" not in text:
+        return []
+    return [(m.start(), m.end()) for m in _EU_ACT_RE.finditer(text)]
+
+
 def si_spans(text: str) -> list[tuple[int, int]]:
     """Spans of statutory instrument numbers (see :data:`_SI_RE`)."""
     if "I" not in text and "SR" not in text and "S.R" not in text:
@@ -463,7 +481,7 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
     first loses a side made only of court words, ``cut_court_lines``, and a name loses its post-nominal letters,
     ``cut_post_nominals``)."""
     out = []
-    si = si_spans(text)
+    si = si_spans(text) + eu_act_spans(text)  # 0.4.6: EU act numbers and ECLI identifiers too
     for c in cands:
         if si and _overlaps(si, c.start, c.end):
             continue  # repair of round 2 (law_french S2): a statutory instrument number is public law
