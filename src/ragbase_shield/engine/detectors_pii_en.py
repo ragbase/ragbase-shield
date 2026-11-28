@@ -304,6 +304,13 @@ _CUE_RE = re.compile(
     r"[  \-](?:at|on))"
     r"|(?P<zip>zip(?:[  \-]?code)?|postal[  \-]code|post[  \-]?code|pin[  \-]?code)"
     r")(?![\w])")
+# the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one)
+_CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter", "resident", "government", "state",
+              "personal", "student", "employee", "staff", "member", "patient", "military", "id", "aadha", "pan",
+              "nric", "cnic", "nic", "dni", "nie", "curp", "rfc", "tax", "tin", "tfn", "ein", "utr", "nif", "gstin",
+              "itin", "social", "ssn", "sin", "nin", "medicare", "health", "credit", "debit", "bank", "payment",
+              "visa", "master", "amex", "card", "ending", "ends", "phone", "tel", "mobile", "cell", "fax", "whats",
+              "hotline", "helpline", "contact", "call", "reach", "zip", "postal", "post", "pin")
 _GAP_RE = re.compile(
     r"(?i)(?:[ \t ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?\.?|num\.?|is|was|of|reads?|reading|ending|in|with|on|"
     r"file|as|at|provided|given|below|card|details?|records?|reference|ref\.?|area|region)\b)){0,4}[ \t ]*")
@@ -348,7 +355,7 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         v = m.group("v")
         if v.isdigit() or _code_ok(v, text, m.start()):
             yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
-    for m in _CUE_RE.finditer(text):
+    for m in det._scan_at_stems(_CUE_RE, text, _CUE_STEMS):
         g = _GAP_RE.match(text, m.end())
         p = g.end() if g else m.end()
         if p - m.end() > 30:
@@ -596,15 +603,50 @@ def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, rout
     return True
 
 
+_CAP_WORD_RE = re.compile(r"[A-Z][a-zéèêëàâôûüçîï]{1,11}")
+_STREET_TYPE_SET = frozenset(_STREET_TYPES)
+_TYPE_FIRST_SET = frozenset({"Rue", "Chemin", "Rang", "Allée", "Impasse", "Côte", "Montée", "Ruelle", "Sentier",
+                             "Calle", "Avenida", "Strada", "Viale", "Corso", "Via"})
+
+
+def _anchors(text: str) -> tuple[list[int], list[int]]:
+    """The positions of the street words and of the street words written first (one C scan of capitalised words)."""
+    types, firsts = [], []
+    for m in _CAP_WORD_RE.finditer(text):
+        w = m.group()
+        if w in _STREET_TYPE_SET:
+            types.append(m.start())
+        elif w in _TYPE_FIRST_SET:
+            firsts.append(m.start())
+    return types, firsts
+
+
+def _near(rx: "re.Pattern[str]", text: str, anchors: list[int], before: int, after: int):
+    """The matches of ``rx`` that hold one of ``anchors``, read in a window around each (speed: a street pattern is
+    tried only near a street word); left to right, never overlapping."""
+    last = 0
+    n = len(text)
+    for p in anchors:
+        if p < last:
+            continue
+        m = rx.search(text, max(last, p - before), min(n, p + after))
+        while m is not None and m.end() <= p:
+            m = rx.search(text, m.end(), min(n, p + after))
+        if m is not None and m.start() <= p < m.end():
+            last = m.end()
+            yield m
+
+
 def find_address_lines(text: str) -> Iterator[Candidate]:
     """Rule 5: street lines with their town and post code (see the module notes)."""
     pr = _PRI
+    types, firsts = _anchors(text)
     if any(c.isdigit() for c in text):
         for m in _NUM_FIRST_RE.finditer(text):
             if not _street_ok(text, m.start(), m.start("street"), m.end("street"), m.group("num"), m.end()):
                 continue
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street")
-        for m in _STREET_FIRST_RE.finditer(text):
+        for m in _near(_STREET_FIRST_RE, text, types, 90, 40):
             if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end("street")):
                 continue
             end = _tail(text, m.end())
@@ -623,7 +665,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
             e = _tail(text, m.end())
             if e > m.end():
                 yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_numbered_road")
-        for m in _STREET_NUM_AFTER_RE.finditer(text):
+        for m in _near(_STREET_NUM_AFTER_RE, text, types, 100, 40):
             if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False):
                 continue
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_num_after")
@@ -633,12 +675,12 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
                     and not _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
                 continue  # "Unit 14 is let on a lease", "Infusion Suite 6C": a unit word alone is no address
             yield Candidate(m.start("num"), e, "ADDRESS", True, pr, "pii_building_num")
-    for m in _PLACE_WORD_STREET_RE.finditer(text):
+    for m in _near(_PLACE_WORD_STREET_RE, text, types, 100, 30):
         words = re.findall(r"[A-Za-zÀ-ɏ'’\-]+", m.group("street"))[:-1]
         if not any(not _dictionary_word(w.lower().strip("'’-")) and w.lower() not in _english_words() for w in words):
             continue  # "on Main Street", "at the Market Road": a street of English words could be anywhere
         yield Candidate(m.start("street"), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_place")
-    for m in _TYPE_FIRST_RE.finditer(text):
+    for m in _near(_TYPE_FIRST_RE, text, firsts, 12, 120):
         if m.group("pre") or m.group("num") or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_type_first")
     for m in _FIELD_RE.finditer(text):

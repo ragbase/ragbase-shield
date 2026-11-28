@@ -343,6 +343,22 @@ _FIELD_RE = re.compile(
     r"(?i)(?:(?<=^)|(?<=[\n\r|•;,(\[\t])|(?<=[\n\r|•;,(\[\t][  ])|(?<=[  ][–—\-][  ])|"
     r"(?<=[.!?][  ]))[  ]*(?P<lab>" + _LABELS + r")[  ]*(?:\([^)\n]{1,20}\)[  ]*)?[:=][  ]*"
     r"(?=[A-Z])")
+_COLON_RE = re.compile(r"[:=]")
+
+
+def _field_matches(text: str):
+    """The matches of ``_FIELD_RE``, tried only at the 60 characters before each colon (speed)."""
+    last = -1
+    for c in _COLON_RE.finditer(text):
+        lo = max(last, c.start() - 60, 0)
+        m = _FIELD_RE.search(text, lo, min(len(text), c.end() + 3))
+        while m is not None and m.end() <= c.start():
+            m = _FIELD_RE.search(text, m.end(), min(len(text), c.end() + 3))
+        if m is not None and m.start() <= c.start() < m.end():
+            last = m.end()
+            yield m
+
+
 _FIELD_END_RE = re.compile(
     r"[  ]*(?:$|[\n\r|•;,(<\[]|[  ]?[–—][  ]|[.!?](?:[  ]|$)|[  ]-[  ]|"
     r"(?<=[  ])(?:[A-Z][a-z]+[  ]?){1,3}:)")
@@ -357,6 +373,22 @@ _BY_RE = re.compile(
     r"championed|inspired|commissioned|sponsored|funded|backed|hand[  ]?written|penned|composed|"
     r"performed|sung|played|directed|produced|starring)[  ]+by[  ]+(?:(?:myself|me|ourselves)"
     r"[  ]*,[  ]*)?(?=[A-Z])")
+_BY_AT_RE = re.compile(r"(?i)(?<=[  ])by[  ]+(?=[A-Z(mo])")
+
+
+def _by_matches(text: str):
+    """The matches of ``_BY_RE``, tried only where " by " stands before a capital (speed: one C scan)."""
+    for b in _BY_AT_RE.finditer(text):
+        m = _BY_RE.search(text, max(0, b.start() - 40), b.end() + 30)
+        while m is not None and m.end() <= b.start():
+            m = _BY_RE.search(text, m.end(), b.end() + 30)
+        if m is not None and m.start() <= b.start() < m.end():
+            yield m
+
+
+_SPEECH_NEAR_RE = re.compile(r"[^\n:]{0,70}?(?::|\b(?:wrote|writes|said|says|replied|replies|asked|asks|added|adds|"
+                             r"exclaimed|whispered|shouted|joked|laughed|smiled|sighed|nodded|told|tells|emailed|"
+                             r"texted|messaged)\b)")
 _SPEAKER_RE = re.compile(r"(?m)^[  \t>*\-•]*(?=[A-Z])")
 # a line of a dialogue or a chat log: a name of one or two words, then a colon and a message of three words or more
 _DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?[ \t]*:[ \t]*\S+[ \t]+\S+[ \t]+\S+")
@@ -406,7 +438,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             continue
         yield s, e, "short_signoff"
     # 3. field labels
-    for m in _FIELD_RE.finditer(text):
+    for m in _field_matches(text):
         lab = m.group("lab").lower()
         r = _run(text, m.end(), 5, loose=True)
         if not r:
@@ -419,15 +451,18 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             continue  # "To: Finance", "Lead: Kestrel": one unknown word after a header word may be a team
         yield s, e, "short_field"
     # 4. authorship with "by"
-    for m in _BY_RE.finditer(text):
+    for m in _by_matches(text):
         r = _run(text, m.end(), 3)
         if r and _ORG_AFTER_RE.match(text, r[1]) is None:
             s, e, n = r
             if n >= 2 or fold_word(text[s:e]).lower() in _b().all_first_names or _TITLE_RE.match(text, m.end()):
                 yield s, e, "short_by"
     # 5. speakers and writers
+    dialogue = None  # read once: the text has two dialogue lines or more
     for rx in (_SPEAKER_RE, _SPEAKER_MID_RE):
         for m in rx.finditer(text):
+            if not _SPEECH_NEAR_RE.match(text, m.end()):
+                continue  # speed: no colon and no verb of speech in the next words
             r = _run(text, m.end(), 3, title=True)
             if not r or _ORG_AFTER_RE.match(text, r[1]) is not None:
                 continue
@@ -444,7 +479,9 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     word = text[r[0]:r[1]]
                     if (_plain(word) or _coined(word)) and fold_word(word).lower() not in _b().all_first_names:
                         continue  # "Escalation: we ...": a heading word
-                    if fold_word(word).lower() not in _b().all_first_names and len(_DIALOGUE_LINE_RE.findall(text)) < 2:
+                    if dialogue is None:
+                        dialogue = len(_DIALOGUE_LINE_RE.findall(text)) >= 2
+                    if fold_word(word).lower() not in _b().all_first_names and not dialogue:
                         continue  # one unknown word before a colon names a speaker in a dialogue of two lines or more
             elif rx is _SPEAKER_MID_RE:
                 continue
