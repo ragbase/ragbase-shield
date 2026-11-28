@@ -49,7 +49,8 @@ from .normalize import fold, fold_word, tokens
 
 __all__ = ["MergedSpan", "WatchSpan", "merge_ner", "guard_ner_spans", "watch_ner", "is_name_word", "trim_span",
            "lists_for", "ner_stoplist", "vocab", "spelled_forms", "places", "NAME_KINDS", "VALUE_KINDS",
-           "MODEL_KINDS", "ALL_MODEL_KINDS", "EN_SET_KINDS", "SIGNALS", "SIGNAL_VOTE", "EN_SIGNALS"]
+           "MODEL_KINDS", "ALL_MODEL_KINDS", "EN_SET_KINDS", "SIGNALS", "SIGNAL_VOTE", "EN_SIGNALS",
+           "lists_for_set"]
 
 NAME_KINDS = ("PERSON", "ORG")
 VALUE_KINDS = ("EMAIL", "PHONE", "ADDRESS", "BIRTHDATE", "USERNAME", "EMPLOYEE_ID", "ACCOUNT_NUMBER", "ID_CODE")
@@ -220,6 +221,7 @@ class Lists:
     ner_stop_phrases: tuple
     spelled_phrases: tuple
     spelled_short: frozenset
+    dict_vocab: bool = False   # 0.4.6: the English model set (``lists_for_set``): the public dictionary counts too
 
     def excluded(self, w: str) -> bool:
         """A folded word that is never a name word."""
@@ -231,9 +233,21 @@ class Lists:
         still sit inside a longer name: "Groupe X", "Service X")."""
         return self.excluded(w) or w in self.ner_stop_words
 
+    def org_vocabulary(self, w: str) -> bool:
+        """0.4.6: ``vocabulary`` for the company decisions of the English set: the public English dictionary counts
+        too (``dict_vocab``). The person decisions keep ``vocabulary`` (many given names are dictionary words)."""
+        return self.vocabulary(w) or (self.dict_vocab and _en_dict_cached(w))
+
     def vocabulary(self, w: str) -> bool:
         """A folded word that is an ordinary word of the language."""
         return w in self.vocab or w in self.common
+
+
+@lru_cache(maxsize=65536)
+def _en_dict_cached(w: str) -> bool:
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+
+    return en_cross_guard.dictionary_word(w)
 
 
 def _folded_set(name: str) -> frozenset[str]:
@@ -293,6 +307,16 @@ def lists_for(lang: str = "fr") -> Lists:
         ner_stop_words=ner_stoplist(lang)[0], ner_stop_phrases=ner_stoplist(lang)[1],
         spelled_phrases=spelled, spelled_short=spelled_forms(lang)[1],
     )
+
+
+@lru_cache(maxsize=None)
+def lists_for_set(lang: str = "en") -> Lists:
+    """0.4.6: the word lists for the finds of the English model set (``merge_ner(en_set=True)``): the lists of
+    the language, and for English the public dictionary as vocabulary (``Lists.dict_vocab``)."""
+    from dataclasses import replace
+
+    base = lists_for(lang)
+    return replace(base, dict_vocab=True) if lang == "en" else base
 
 
 # ---------------------------------------------------------------------------
@@ -416,6 +440,8 @@ def _legal_form_here(word: str, L: Lists) -> bool:
     if f not in L.legal_forms and f not in L.spelled_short:
         return False
     base = word.rstrip(".")
+    if L.lang != "fr" and base.islower() and f in L.stop:
+        return False  # 0.4.6: "as", "se" in lower case are English words, not the forms AS, SE
     letters = [c for c in base if c.isalpha()]
     return bool(letters) and (all(c.isupper() for c in letters) or base in nm._LEGAL_MIXED
                               or base.replace(".", "") in nm._LEGAL_MIXED or L.lang != "fr")
@@ -744,7 +770,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     line = text[ls:le]
     if _all_caps_line(line) and all(L.vocabulary(f) or L.alone_excluded(f) for f in folded):
         return False
-    distinctive = [f for f in folded if not (L.vocabulary(f) or L.alone_excluded(f) or f in L.org_generic or f in L.places)]
+    voc = L.org_vocabulary if kind == "ORG" else L.vocabulary  # 0.4.6: the English set's company decisions
+    distinctive = [f for f in folded if not (voc(f) or L.alone_excluded(f) or f in L.org_generic or f in L.places)]
     if len(words) == 1:
         w, f = words[0], folded[0]
         if _is_acronym(w):
@@ -772,7 +799,13 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
                 return True  # 0.4.6: two models of the English set read this word as a person (no common word)
             return cue and score >= one_word_person_min
         # ORG
-        if f in L.org_generic or L.vocabulary(f):
+        if f in L.org_generic or L.org_vocabulary(f):
+            if L.dict_vocab and f != "chambers":
+                # 0.4.6: an ordinary English word as a company ("Sales", "Operations": a team of the text) needs a
+                # company word before it or a legal form after it; a bare preposition ("from Sales") is no cue.
+                # "Chambers" alone is the head of a barristers' set that the legal filter of the model finds
+                # extends over the name before it (en_model_legal.filter_model_cands, round 2 repair B1)
+                return _strong_cue(text, s, e, kind, L) or _cue_after(text, e, kind, L)
             return _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
         if w.isupper() and len(w) > 5:
             return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
@@ -807,17 +840,31 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
 def _en_dictionary_word(f: str, L: Lists) -> bool:
     """0.4.6: an ordinary English word (the public dictionary of the English canary, ``en_cross_guard``); False for
     another language."""
-    if L.lang != "en":
-        return False
-    from . import en_cross_guard  # local: en_cross_guard imports locale
-
-    return en_cross_guard.dictionary_word(f)
+    return L.dict_vocab and _en_dict_cached(f)
 
 
 #: A company name made of vocabulary words only ("General Harvest", "Simple Path Foods") is accepted from the
 #: model when a second signal confirms it; the model alone confirms it only at this score in two chunks.
 STRONG_REPEAT_MIN = 0.85
 _VOCAB_ORG_SIGNALS = frozenset({"cue", "rule", "known", "domain", "vote"})
+
+
+# 0.4.6 (English set): the last word of a department or team name ("Sales Operations", "Global Partnerships",
+# "Group Desk"): a unit of the writer's organisation, named with ordinary words, is no company of the file
+_EN_DEPARTMENT_WORDS = frozenset("""
+operations ops sales marketing finance accounts accounting payroll procurement purchasing compliance legal
+engineering support partnerships partnership licensing compensation underwriting payments treasury audit risk
+security facilities logistics communications comms research development product products design strategy
+recruitment recruiting talent people resources administration admin service services success analytics data
+quality safety maintenance planning relations desk team teams unit division department dept enablement
+onboarding billing collections claims fulfilment fulfillment merchandising sourcing distribution ventures
+""".split())
+
+
+def _department_name(folded: list[str], L: Lists) -> bool:
+    """0.4.6: an ORG find of the English set made of ordinary words that ends with a department word."""
+    return bool(L.dict_vocab and folded and folded[-1] in _EN_DEPARTMENT_WORDS
+                and all(L.org_vocabulary(f) or f in L.connect or f in L.org_generic for f in folded))
 
 
 def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple, score: float,
@@ -836,6 +883,10 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
             return False
     if not any(w[0].isupper() and f not in L.connect and f not in _PARTICLES for w, f in zip(words, folded)):
         return False
+    if _department_name(folded, L):
+        # 0.4.6: a team of ordinary words needs the rules, the dossier or an e-mail domain (a vote, a repeat or a
+        # bare cue of the model is no evidence that it is a company)
+        return bool(set(signals) & {"rule", "known", "domain"})
     if set(signals) & _VOCAB_ORG_SIGNALS:
         return True
     return strong_repeat and score >= STRONG_REPEAT_MIN
@@ -1071,7 +1122,7 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
               lenient_first_names: bool = False, known_values: Iterable[tuple[str, str]] = (),
               model_kinds: Optional[Iterable[str]] = None, repeat_min: float = 0.60,
               votes: Optional[dict] = None, min_votes: int = 2,
-              vote_one_word_min: float = 2.0) -> list[MergedSpan]:
+              vote_one_word_min: float = 2.0, en_set: bool = False) -> list[MergedSpan]:
     """Merge the NER output into candidates for the masker (rules 1 to 8 of the module docstring).
 
     ``ner_spans``: ``run_ner`` output. ``rule_spans`` / ``structured``: the masker's rule and regex candidates
@@ -1083,10 +1134,12 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
     already holds from the rules or the user (the "known" signal). ``repeat_min``: score two sightings of one value
     in two different chunks must both reach for the "repeat" signal. ``votes`` (0.4.6, the English model set):
     ``{(start, end): members}`` of the spans as given; ``min_votes`` members or more give the "vote" signal.
+    ``en_set`` (0.4.6): the finds come from the English model set: the public English dictionary counts as
+    vocabulary (``lists_for_set``) and a one-word company that is an ordinary word needs a strong cue.
     """
     if not text:
         return []
-    L = lists_for(lang)
+    L = lists_for_set(lang) if en_set else lists_for(lang)
     allowed = frozenset(model_kinds) if model_kinds is not None else MODEL_KINDS
     want = set(kinds) if kinds is not None else set(allowed)
     rules = _as_triples(rule_spans)

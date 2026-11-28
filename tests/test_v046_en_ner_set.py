@@ -425,13 +425,27 @@ def test_a_voted_one_word_name_passes_and_an_ordinary_word_does_not():
     spans = [(s, e, "PERSON", "knowledgator:name", 0.8)]
     votes = {(s, e): frozenset({"knowledgator", "urchade"})}
     assert mg.merge_ner(text, spans, lang="en", votes=votes) == []  # the default keeps the old guard
-    kept = mg.merge_ner(text, spans, lang="en", votes=votes, vote_one_word_min=0.6)
+    kept = mg.merge_ner(text, spans, lang="en", votes=votes, vote_one_word_min=0.6, en_set=True)
     assert [text[m.start:m.end] for m in kept] == ["Quillara"]
-    assert mg.merge_ner(text, spans, lang="en", votes={(s, e): frozenset({"urchade"})}, vote_one_word_min=0.6) == []
+    assert mg.merge_ner(text, spans, lang="en", votes={(s, e): frozenset({"urchade"})}, vote_one_word_min=0.6,
+                        en_set=True) == []
     word = "The Harvest wrote back."
     s, e = _find(word, "Harvest")
     assert mg.merge_ner(word, [(s, e, "PERSON", "knowledgator:name", 0.9)], lang="en",
-                        votes={(s, e): frozenset({"knowledgator", "urchade"})}, vote_one_word_min=0.6) == []
+                        votes={(s, e): frozenset({"knowledgator", "urchade"})}, vote_one_word_min=0.6,
+                        en_set=True) == []
+
+
+def test_a_team_name_of_ordinary_words_is_no_company_of_the_english_set():
+    text = "The numbers came from Sales before Friday. Marrowfield Sales Ltd also wrote; Kestrevale paid the client."
+    a = _find(text, "Sales")
+    b = _find(text, "Kestrevale")
+    spans = [(a[0], a[1], "ORG", "urchade:organization", 0.9), (b[0], b[1], "ORG", "urchade:organization", 0.9)]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True)}
+    assert kept == {"Kestrevale"}  # "Sales" is an ordinary English word with no company cue
+    # the multilingual model keeps its old guard (a bare preposition is a cue there)
+    old = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en")}
+    assert "Sales" in old
 
 
 def test_court_formations_and_court_acronyms_found_by_the_set_stay_readable(fake_set):
@@ -443,3 +457,25 @@ def test_court_formations_and_court_acronyms_found_by_the_set_stay_readable(fake
                "then referred to the Grand Chamber. The EAT had found no error.")
     assert "Grand Chamber" in r.text and r.text.count("EAT") == 2, r.text
     assert "Halvorne" not in r.text, r.text
+
+
+def test_a_lower_case_function_word_after_a_name_is_no_legal_form():
+    text = "I sent the question to the VP, Global Partnerships as a skip level. Fjordvik Shipping AS replied."
+    a = _find(text, "Global Partnerships")
+    b = _find(text, "Fjordvik Shipping")
+    spans = [(a[0], a[1], "ORG", "urchade:organization", 0.8), (b[0], b[1], "ORG", "urchade:organization", 0.8)]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True)}
+    assert kept == {"Fjordvik Shipping"}
+
+
+def test_a_department_of_ordinary_words_is_no_company_of_the_english_set_even_when_repeated():
+    text = ("The enquiry reached Sales Operations by email. Please copy Sales Operations again. "
+            "Bright Path Foods confirmed. Bright Path Foods paid.")
+    spans = []
+    for needle in ("Sales Operations", "Bright Path Foods"):
+        for nth in (0, 1):
+            s, e = _find(text, needle, nth)
+            spans.append((s, e, "ORG", "urchade:organization", 0.95))
+    votes = {(s, e): frozenset({"knowledgator", "urchade"}) for s, e, *_x in spans}
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=votes)}
+    assert kept == {"Bright Path Foods"}
