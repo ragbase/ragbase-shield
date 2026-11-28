@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from .detectors import Candidate
 
 __all__ = ["DETECTORS_REFS_EN", "find_en_refs", "find_en_dockets", "find_en_court_numbers",
-           "find_en_application_numbers"]
+           "find_en_application_numbers", "find_en_eu_addresses"]
 
 # ---------------------------------------------------------------------------
 # 1. Labelled references
@@ -417,14 +417,30 @@ def find_en_application_numbers(text: str) -> Iterator["Candidate"]:
             pos = sep.end()
 
 
-for _f in (find_en_refs, find_en_dockets, find_en_court_numbers, find_en_application_numbers):
+# ---------------------------------------------------------------------------
+# 4b. Round 3 (legal lane): street addresses of the EU texts (``en_legal_prose.eu_address_spans``)
+# ---------------------------------------------------------------------------
+
+def find_en_eu_addresses(text: str) -> Iterator["Candidate"]:
+    """The street addresses of registered offices and residences in EU legal texts, as one ADDRESS candidate each
+    (a regex-level candidate, so the longest address wins over its parts)."""
+    if "," not in text:
+        return
+    from . import en_legal_prose  # local: that module imports the English rules, which import the detectors
+
+    pr = det.PRIORITY["ADDRESS"]
+    for s, e in en_legal_prose.eu_address_spans(text):
+        yield det.Candidate(s, e, "ADDRESS", True, pr, "en_eu_address")
+
+
+for _f in (find_en_refs, find_en_dockets, find_en_court_numbers, find_en_application_numbers, find_en_eu_addresses):
     _f.langs = ("en",)  # type: ignore[attr-defined]
     # Not in the canary (``detect_candidates(text, lang=None)``, used by guard_output on any language): the canary
     # finds values by kind, so a new kind on a span of a French dossier value would hide that value.
     _f.canary = False  # type: ignore[attr-defined]
 
 DETECTORS_REFS_EN: tuple[Callable[[str], Iterable["Candidate"]], ...] = (
-    find_en_refs, find_en_dockets, find_en_court_numbers, find_en_application_numbers,
+    find_en_refs, find_en_dockets, find_en_court_numbers, find_en_application_numbers, find_en_eu_addresses,
 )
 
 # ---------------------------------------------------------------------------

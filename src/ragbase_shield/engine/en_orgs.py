@@ -671,6 +671,8 @@ def drop_contract_terms(text: str, spans: list, title_before, vocab_word=None, b
                 form_ends[fe] = sp.start
     out = []
     for sp in spans:
+        if sp.kind == "ORG":
+            sp = operative_verb_trimmed(text, sp)  # round 3 (legal): "4. Orders <company> AB to bear its costs"
         if sp.kind == "PERSON" and sp.end in form_ends and form_ends[sp.end] < sp.start:
             continue
         if sp.kind in ("ORG", "PERSON") and sp.rule not in _STRONG_RULES and legal_prose_body(text, sp, b):
@@ -714,6 +716,29 @@ _LAW_ADJECTIVES = frozenset({"relevant", "domestic", "international", "national"
                              "humanitarian", "community", "union", "federal", "regional", "local", "municipal",
                              "military", "penal"})
 _LAW_HEADS = frozenset({"law", "laws", "legal", "practice"})
+_HEADING_ADJECTIVES = frozenset({"relevant", "applicable", "legal", "factual", "procedural", "contested", "main",
+                                 "geographic", "geographical", "product", "affected"})
+
+
+# Round 3 (legal lane): the verbs that open the operative part of a judgment of the EU courts and of the European
+# Court of Human Rights ("1. Dismisses the action; 2. Orders <company> to bear its own costs"; "Holds that ..."):
+# never the first word of a company name.
+_OPERATIVE_VERBS = frozenset({"orders", "declares", "dismisses", "annuls", "rules", "refers", "holds", "finds",
+                              "grants", "rejects", "upholds", "quashes", "remits", "sets", "condemns", "directs",
+                              "decides", "requests", "considers", "joins", "strikes"})
+_OPERATIVE_HEAD_RE = re.compile(r"([A-Z][a-z]+)[ \u00a0]+(?=[A-Z])")
+
+
+def operative_verb_trimmed(text: str, sp):
+    """The company span ``sp`` without a leading operative verb ("Orders Norrvik Fiberteknik AB"): the span starts
+    at the next word. Other spans come back unchanged."""
+    m = _OPERATIVE_HEAD_RE.match(text, sp.start, sp.end)
+    if m is None or m.group(1).lower() not in _OPERATIVE_VERBS:
+        return sp
+    return type(sp)(m.end(), sp.end, sp.kind, sp.priority, sp.rule)
+
+
+_COUNTRY_AFTER_TEMPLATE = r"(?<![\w]){w}[ \u00a0]*\([ \u00a0]*[A-Z][\w ]{{2,30}}?[ \u00a0]*\)"
 
 
 def legal_prose_body(text: str, sp, b=None) -> bool:
@@ -733,7 +758,17 @@ def legal_prose_body(text: str, sp, b=None) -> bool:
         return True
     if any(w in _STATE_WORDS for w in words):
         return True
-    return words[-1] in _LAW_HEADS and words[0] in _LAW_ADJECTIVES
+    if words[-1] in _LAW_HEADS and words[0] in _LAW_ADJECTIVES:
+        return True
+    if sp.rule == "suffix" and surface.isupper() and words[0] in _HEADING_ADJECTIVES:
+        return True  # "3. RELEVANT MARKETS": a heading of a decision
+    if sp.rule == "trigger" and len(words) == 1 and b is not None:
+        # "arrived at Heraklion" where the text also writes "Heraklion (Greece)": a town with its country
+        m = re.search(_COUNTRY_AFTER_TEMPLATE.format(w=re.escape(surface)), text)
+        if m is not None:
+            inner = fold_word(m.group(0)[len(surface):].strip(" \u00a0()"))
+            return inner in b.places
+    return False
 
 
 def public_unit_before(text: str, start: int, end: int) -> bool:

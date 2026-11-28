@@ -25,6 +25,8 @@ invented.
    UN treaty titles). The words before the head word are places, adjectives of places or ordinary words.
 4. Round 3 (legal lane): national courts named with a capital outside A to Z or an ordinal ("İstanbul State
    Security Court", "12th Assize Court of İstanbul", "Łódź Regional Court").
+5. Round 3 (legal lane): EU acts by number, ECLI and CELEX numbers, also written with spaces around their brackets,
+   colons and slashes ("Regulation ( EC ) No 261/2004", "ECLI:EU:C:2026:812").
 """
 from __future__ import annotations
 
@@ -372,6 +374,32 @@ def _treaty_spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
+# Round 3 (legal lane): 5. The references of EU law also when a text writes them with spaces around the brackets
+# and the slashes (an export that splits every token: "Regulation ( EC ) No 261/2004", "Directive 2003 / 109 / EC",
+# "ECLI : EU : C : 2019 : 123"): acts by number (Publications Office, Interinstitutional Style Guide, section 2.2),
+# the European Case Law Identifier (Council conclusions 2011/C 127/01) and the CELEX number of EUR-Lex.
+_EU_ACT_RE = re.compile(
+    r"(?<![\w])(?:(?:Council|Commission|Parliament|Implementing|Delegated|Framework)[ \u00a0]+){0,2}"
+    r"(?:Regulations?|Directives?|Decisions?)[ \u00a0]*(?:\([ \u00a0]*(?:EU|EC|EEC|Euratom|CFSP|JHA|ECSC)[ \u00a0]*\)[ \u00a0]*)?"
+    r"(?:No\.?[ \u00a0]*)?\d{1,4}[ \u00a0]*/[ \u00a0]*\d{1,4}(?:[ \u00a0]*/[ \u00a0]*(?:EU|EC|EEC|CFSP|JHA|Euratom))?(?![\w/])"
+)
+_ECLI_RE = re.compile(r"(?<![\w])ECLI[ \u00a0]*:[ \u00a0]*[A-Z]{2}[ \u00a0]*:[ \u00a0]*[A-Z0-9]{1,7}[ \u00a0]*:[ \u00a0]*\d{4}"
+                      r"[ \u00a0]*:[ \u00a0]*[A-Z0-9.]{1,25}(?<![.])")
+_CELEX_RE = re.compile(r"(?<![\w])(?:CELEX(?:[ \u00a0]+(?:number|no\.?))?[ \u00a0]*:?[ \u00a0]*)?[0-9CE][12]\d{3}[A-Z]{1,2}\d{4}"
+                       r"(?:\(\d{1,2}\))?(?![\w])")
+
+
+def _eu_ref_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Regulation" in text or "Directive" in text or "Decision" in text:
+        out.extend((m.start(), m.end()) for m in _EU_ACT_RE.finditer(text))
+    if "ECLI" in text:
+        out.extend((m.start(), m.end()) for m in _ECLI_RE.finditer(text))
+    if "CELEX" in text:
+        out.extend((m.start(), m.end()) for m in _CELEX_RE.finditer(text))
+    return out
+
+
 # Round 3 (legal lane): 4. Courts named with a word that starts with a capital outside A to Z or with an ordinal
 # ("İstanbul State Security Court", "12th Assize Court of İstanbul", "Łódź Regional Court", "Court of Cassation of
 # Örebro"; the names of national courts in the judgments of the European Court of Human Rights). The court rule of
@@ -427,7 +455,7 @@ def legal_ref_spans_en(text: str, jurisdictions: frozenset, given: frozenset = f
                        fold: Callable[[str], str] = str.lower) -> list[tuple[int, int]]:
     """The spans of rules 1 to 4 of this module. ``given``: strong given names of the lexicon (folded with
     ``fold``)."""
-    out: list[tuple[int, int]] = _treaty_spans(text) + _court_spans(text)
+    out: list[tuple[int, int]] = _treaty_spans(text) + _court_spans(text) + _eu_ref_spans(text)
     if "ounty" in text or "OUNTY" in text or "arish" in text or "ARISH" in text:
         c = _Ctx(text, jurisdictions, given, fold)
         for m in _COUNTY_KW_RE.finditer(text):

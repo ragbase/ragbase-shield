@@ -1,0 +1,91 @@
+"""Round 3 (legal lane), English EU legal texts: companies of the member states by their legal form, the short names
+given in brackets, street addresses after a registered-office or residence cue, and what stays readable (EU acts,
+ECLI and CELEX numbers also with spaces around their marks, the operative verbs, towns with their country, headings,
+institutions and Member States).
+
+Rules: ``engine/en_legal_prose.py`` (10), ``engine/protect_refs_en.py`` (5), ``engine/en_orgs.py``
+(``operative_verb_trimmed``, ``legal_prose_body``). The texts imitate both the plain layout and the layout of an
+export that splits every token (a space before commas, brackets and full stops). Invented names, firms and streets
+only; the EU institutions, acts and courts are real public law.
+"""
+from __future__ import annotations
+
+from ragbase_shield.engine import Masker, MemoryStore
+
+
+def _mask(*texts: str):
+    m = Masker(MemoryStore(locale="en"), locale="en", use_ner=False)
+    res = None
+    for t in texts:
+        res = m.mask(t)
+    last = texts[-1]
+    return res.text, [(s.kind, last[s.start:s.end]) for s in res.spans]
+
+
+def _values(spans, kind):
+    return [v for k, v in spans if k == kind]
+
+
+def test_companies_of_member_states_by_legal_form_and_their_short_names():
+    text = ("2 The request has been made in proceedings between Jasvik Elektro sp. z o.o. ( ' Jasvik ' ) and "
+            "Lumivaara Finanza S.à r.l. ( ' LF ' ) . Brodmora Preluk d.d. , Kinderkas Scheldenoord vzw , Lagar do "
+            "Vale Formosinho , Lda , Bečvanská ocel a.s. and Spiti kai Fosaki OE replied . Later , Jasvik and LF "
+            "paid .\n")
+    out, spans = _mask(text)
+    orgs = set(_values(spans, "ORG"))
+    for v in ("Jasvik Elektro sp. z o.o.", "Jasvik", "Lumivaara Finanza S.à r.l.", "LF", "Brodmora Preluk d.d.",
+              "Kinderkas Scheldenoord vzw", "Lagar do Vale Formosinho , Lda", "Bečvanská ocel a.s.",
+              "Spiti kai Fosaki OE"):
+        assert v in orgs, v
+    # a legal form of one member state narrows the company down: it is masked with the name (as the forms of one
+    # jurisdiction of the English rules); the forms of several states and the common forms stay readable
+    assert "sp. z o.o." not in out and "S.à r.l." not in out and "d.d." not in out and ", Lda" not in out
+    assert out.count("Jasvik") == 0
+    out2, spans2 = _mask("The note is payable to Brackwater Lending LLC and to Quarzwerk Lindenau GmbH .\n")
+    assert "LLC" in out2 and "GmbH" in out2
+
+
+def test_street_addresses_after_a_registered_office_or_a_residence():
+    text = ("Kuitavaara Oyj , with its registered office at Kuitukatu 44 , 53999 Lappeenranta , Finland , produces "
+            "pulp . Hervalia NV , whose registered office is at Ankerplaatsstraat 610 , 2099 Antwerp , Belgium . "
+            "Mr Ostrik , residing at ul . Spacerowa 270 , 56-499 Olesnica , Poland , appealed . Ovalis SA is "
+            "established in Jaén ( Spain ) .\n")
+    out, spans = _mask(text)
+    addresses = _values(spans, "ADDRESS")
+    assert "Kuitukatu 44 , 53999 Lappeenranta , Finland" in addresses
+    assert "Ankerplaatsstraat 610 , 2099 Antwerp , Belgium" in addresses
+    assert "ul . Spacerowa 270 , 56-499 Olesnica , Poland" in addresses
+    assert "established in Jaén ( Spain )" in out  # a town with no number is a place, it stays readable
+    assert "produces pulp" in out and "appealed" in out
+
+
+def test_eu_references_stay_readable_also_with_spaces():
+    text = ("( Air transport , Regulation ( EC ) No 261/2004 , Article 5(3) , Compensation )\n"
+            "According to recital 14 of Regulation No 261/2004 , the obligations apply .\n"
+            "Case C-158/25 , Jasvik Elektro sp. z o.o. , ECLI:EU:C:2026:812\nCELEX number : 62025CJ0158\n"
+            "Directive 2003/109/EC and Commission Implementing Regulation ( EU ) 2019/1793 apply .\n")
+    out, spans = _mask(text)
+    for kept in ("Regulation ( EC ) No 261/2004", "Regulation No 261/2004", "ECLI:EU:C:2026:812", "62025CJ0158",
+                 "Directive 2003/109/EC", "Regulation ( EU ) 2019/1793", "Case C-158/25"):
+        assert kept in out, kept
+    assert not _values(spans, "CASE_REF")
+
+
+def test_operative_part_town_with_country_and_headings():
+    text = ("The flight from Düsseldorf ( Germany ) to Heraklion ( Greece ) arrived at Heraklion at 14.55 .\n"
+            "3 . RELEVANT MARKETS\n"
+            "On those grounds , the Court hereby :\n1 . Dismisses the action ;\n"
+            "2 . Orders Norvika Fiberteknik AB to bear its own costs .\n")
+    out, spans = _mask(text)
+    assert "arrived at Heraklion" in out and "RELEVANT MARKETS" in out
+    assert "Orders COMPANY_" in out and "Norvika" not in out
+    assert "Dismisses the action" in out
+
+
+def test_institutions_and_member_states_stay_readable():
+    text = ("The European Commission , the Council of the European Union and the Kingdom of Belgium submitted "
+            "observations , and the European Union Intellectual Property Office ( EUIPO ) replied . The shares of "
+            "the company SA were sold .\n")
+    out, spans = _mask(text)
+    assert not _values(spans, "ORG")
+    assert out == text

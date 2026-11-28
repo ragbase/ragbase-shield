@@ -185,6 +185,52 @@ co-operative society
 registered society
 friendly society
 
+# Round 3 (legal lane): the legal forms of the EU member states that the judgments of the EU courts and the
+# decisions of the Commission name (ISO 20275 Entity Legal Forms code list, GLEIF; the national company laws):
+# Finland (Oyj), Belgium (vzw, asbl, bvba, sprl), Hungary (Kft., Zrt., Nyrt.), Bulgaria (EOOD, EAD, OOD), Portugal
+# (Lda), Germany (e.V., KGaA, OHG), Czechia and Slovakia (a.s., s.r.o.), Croatia and Slovenia (d.d., d.o.o.),
+# Italy and Romania (S.r.l.), Luxembourg (S.à r.l.), Poland (sp. z o.o., sp.j.), Spain (S.L.U.), France (S.A.S.,
+# S.N.C.), Lithuania (UAB), Latvia (SIA), Estonia (OÜ), Iceland (ehf.), Greece (IKE, OE). Two- and three-letter
+# forms without dots are also capital words: weak.
+oyj	strong
+vzw	strong
+asbl	strong
+bvba	strong
+sprl	strong
+kft	strong
+kft.	strong
+zrt	strong
+zrt.	strong
+nyrt	strong
+nyrt.	strong
+eood	strong
+ead	weak
+ood	weak
+lda	strong
+lda.	strong
+e.v.	strong
+kgaa	strong
+ohg	weak
+a.s.	strong
+s.r.o.	strong
+d.d.	strong
+d.o.o.	strong
+s.r.l.	strong
+s.à r.l.	strong
+sàrl	strong
+sp. z o.o.	strong
+sp. z o. o.	strong
+sp.j.	strong
+s.l.u.	strong
+s.a.s.	strong
+s.n.c.	strong
+uab	weak
+sia	weak
+oü	strong
+ehf.	strong
+ike	weak
+oe	weak
+
 # [suffix]
 group
 holdings

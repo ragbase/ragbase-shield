@@ -44,12 +44,16 @@ import re
 from functools import lru_cache
 from typing import Optional
 
+from . import en_orgs
 from . import locale as lc
 from .normalize import fold_word
 
 __all__ = ["rule_spans", "person_spans"]
 
 _SP = "[ \u00a0\uf020]"  # \uf020: a space of some PDF exports
+# The capitals and the small letters of the Latin alphabets of the EU languages (Latin-1 and Latin Extended-A).
+_UC = ("A-ZÀ-ÖØ-ÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ")
+_LC = ("a-zß-öø-ÿāăąćĉċčďđēĕėęěĝğġģĥħĩīĭįıĳĵķĸĺļľŀłńņňŉŋōŏőœŕŗřśŝşšţťŧũūŭůűųŵŷźżž")
 # A name word: a capital (any alphabet of Latin script with its accents), then letters, apostrophes and hyphens.
 _WORD = r"[^\W\d_][\w'’\-‐‑]*"
 _COURTESY = r"(?:Mr|Mrs|Ms|Mx|Miss|Messrs|Mme|Mlle|Dr|Prof)"
@@ -1003,6 +1007,8 @@ def _body_ok(name: str, strong: bool = False) -> bool:
     low0 = _low(words[0])
     if low0 in b.stopwords or low0 in b.months_days or low0 in _COURTESY_LOW:
         return False
+    if len(words) == 1 and lc.legal_form(words[0], b):
+        return False  # "the company SA": a legal form alone is no name
     if not strong and len(words) == 1 and not words[0].isupper() and (_english_word(words[0])
                                                                       or _TREATY_ADJ_LIKE.fullmatch(words[0])) \
             and not re.search(r"[\-/]", words[0]):
@@ -1069,6 +1075,17 @@ def _org_kinds(text: str, words: list) -> list:
     if "NGO" in text:
         out.extend(_Kind(m.start(), m.end(), "NGO") for m in re.finditer(r"(?<![\w])NGO(?![\w])", text))
     return out
+
+
+_ACR_EXPANSION_RE = re.compile(
+    r"(?<![\w\-/])(?P<acr>[A-Z]{2,}(?:[\-/][A-Z][\w]*)*)" + _SP + r"*\((?:the" + _SP + r"+)?(?P<exp>[A-Z][^()\n]{1,80}?)\)"
+)
+# The head words of a private body at the end of an expansion, and the words of an armed group or of workers.
+_PRIVATE_HEADS = frozenset({"party", "parties", "organisation", "organization", "front", "movement", "association",
+                            "league", "federation", "confederation", "society", "group", "brigades", "brigade",
+                            "alliance", "coalition", "foundation", "network", "collective"})
+_ARMED_WORDS = frozenset({"liberation", "revolutionary", "republican", "workers", "worker", "people", "peoples",
+                          "peasants", "trade", "kurdistan", "communist", "marxist", "leninist", "maoist", "islamic"})
 
 
 def _orgs(text: str, out: list, words: list) -> None:
@@ -1139,11 +1156,26 @@ def _orgs(text: str, out: list, words: list) -> None:
             if g in _NOT_CAP_INITIALS or g.lower() in _bundle().acronyms or _ROMAN_RE.fullmatch(g):
                 continue
             x = _EXPANSION_RE.match(text, m.end())
-            if x is not None and not _body_ok(x.group("exp")):
-                continue  # "members of the NBI (National Board of ...)": a public body
+            if x is None or not _body_ok(x.group("exp")) or len(x.group("exp").split()) < 2:
+                continue  # "a member of the RICS", "members of the NBI (National Board of ...)": a body, unnamed
             found.append((m.start("name"), m.end("name")))
-            if x is not None:
-                found.append((x.start("exp"), _trim_name(text, x.start("exp"), x.end("exp"))))
+            found.append((x.start("exp"), _trim_name(text, x.start("exp"), x.end("exp"))))
+    # an acronym with its expansion in brackets that names a private body ("the PKX (the Kestrel Workers'
+    # Party)"); an army or a union only with a word of an armed group or of workers ("Liberation Army")
+    if "(" in text:
+        for m in _ACR_EXPANSION_RE.finditer(text):
+            exp = _trim_name(text, m.start("exp"), m.end("exp"))
+            words = text[m.start("exp"):exp].split()
+            if len(words) < 2 or not _body_ok(text[m.start("exp"):exp]):
+                if not (words and words[-1].lower() in ("army", "union", "unions") and any(
+                        w.lower().strip("'’s") in _ARMED_WORDS for w in words)):
+                    continue
+            head = words[-1].lower().strip("'’") if words else ""
+            if head not in _PRIVATE_HEADS and not (head in ("army", "union", "unions") and any(
+                    w.lower().strip("'’s") in _ARMED_WORDS for w in words)):
+                continue
+            found.append((m.start("acr"), m.end("acr")))
+            found.append((m.start("exp"), exp))
     if not found:
         return
     # the acronym declared after a full name ("the Union of Kestrel Workers (UKW)")
@@ -1168,8 +1200,287 @@ def _orgs(text: str, out: list, words: list) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 10. Companies of the EU member states by their legal form, the short names they are given, and their addresses
+# ---------------------------------------------------------------------------
+
+# The legal forms of the member states as the judgments and decisions of the EU write them (ISO 20275 Entity Legal
+# Forms, GLEIF), also with a space before the full stops of an export that splits tokens ("S.à r.l .").
+_EU_FORMS = (r"sp\.[ \u00a0]?z[ \u00a0]?o\.[ \u00a0]?o\.|S\.[ \u00a0]?[àa][ \u00a0]?r\.[ \u00a0]?l\.|d\.[ \u00a0]?d\.|d\.[ \u00a0]?o\.[ \u00a0]?o\.|"
+             r"a\.[ \u00a0]?s\.|s\.[ \u00a0]?r\.[ \u00a0]?o\.|e\.[ \u00a0]?V\.|vzw|asbl|bvba|sprl|Oyj|Oy|AB|A/S|ApS|ASA|NV|N\.V\.|BV|B\.V\.|"
+             r"SA|S\.A\.|SAS|S\.A\.S\.|SARL|SpA|S\.p\.A\.|Srl|S\.r\.l\.|SRL|SL|S\.L\.|S\.L\.U\.|SLU|Lda\.?|Kft\.?|Zrt\.?|"
+             r"Nyrt\.?|EOOD|EAD|OOD|AG|GmbH|KG|OHG|KGaA|SE|IKE|OE|UAB|SIA|OÜ|ehf\.?|SCSp")
+# (The common English forms, Ltd, plc, LLC, LLP, Inc, are read by the English company rules.)
+_EU_COMPANY_RE = re.compile(
+    r"(?<![\w\-'’])(?P<name>(?:Ma?c|O['’])?[" + _UC + r"][\w'’\-&]*(?:" + _SP + r"(?:(?:de|do|da|das|dos|di|del|della|van|"
+    r"von|der|den|du|des|la|le|y|i|og|e|kai|et|und|and|&)" + _SP + r")?(?:(?:Ma?c|O['’])?[" + _UC + r"0-9][\w'’\-&]*|[" + _LC
+    + r"][\w'’\-]{2,})){0,5}?)"
+    r"(?P<sep>" + _SP + r"*," + _SP + r"*|" + _SP + r")(?P<form>" + _EU_FORMS + r")(?![\w])"
+)
+# The forms of one member state only: as the forms of one jurisdiction of the English rules (``en_orgs``
+# COVERED_FORMS), they narrow the company down, so they are masked with the name; the forms of several states
+# (GmbH, AG, SA, NV, BV, SpA, Srl, SAS, SE) and the common English forms stay readable. Keys: the form without
+# spaces and full stops, in small letters.
+_EU_COVERED = frozenset({"spzoo", "sàrl", "sarl_lu", "dd", "doo", "as_cz", "sro", "ev", "vzw", "asbl", "bvba", "sprl",
+                         "oyj", "oy", "ab", "a/s", "aps", "asa", "kft", "zrt", "nyrt", "eood", "ead", "ood", "lda",
+                         "ike", "oe", "uab", "sia", "oü", "ehf", "kgaa", "ohg", "sl", "slu", "scsp"})
+_ALIAS_RE = re.compile(
+    _SP + r"*\(" + _SP + r"*[‘'“\"]" + _SP + r"*(?P<alias>(?:Ma?c|O['’])?[A-Z][\w'’\-&.]*(?:" + _SP + r"[A-Z][\w'’\-&.]*){0,3})"
+    + _SP + r"*[’'”\"]" + _SP + r"*(?:\)|or" + _SP + r")"
+)
+
+
+def _alias_of(alias: str, name: str) -> bool:
+    """``alias`` is a short name of ``name``: one or more of its words ("Jasnor" of "Jasnor Elektro"), or the
+    initials of its capitalised words ("LF" of "Lumivaara Finance", "PLB" of "Port Lotniczy Brzozowiec")."""
+    words = [w for w in re.findall(r"[^\W\d_][\w'’\-]*", name) if w[:1].isupper()]
+    if not words:
+        return False
+    a = alias.replace(" ", "")
+    if alias in name and alias[:1].isupper():
+        return True
+    initials = "".join(w[0] for w in words)
+    return len(a) >= 2 and a.isupper() and (a == initials or initials.startswith(a) or a == initials[:-1] + "")
+
+
+_ADDRESS_CUE_RE = re.compile(
+    r"(?i:registered" + _SP + r"+office" + _SP + r"+(?:is" + _SP + r"+)?(?:at|in)|head" + _SP + r"+office" + _SP + r"+(?:is" + _SP
+    + r"+)?at|residing" + _SP + r"+at|resident" + _SP + r"+at|domiciled" + _SP + r"+at|established" + _SP + r"+at|"
+    r"(?:an|its|his|her|their)" + _SP + r"+address" + _SP + r"+(?:for" + _SP + r"+service" + _SP + r"+)?(?:is" + _SP + r"+)?at|"
+    r"based" + _SP + r"+at|located" + _SP + r"+at|living" + _SP + r"+at|who" + _SP + r"+lives" + _SP + r"+at)" + _SP + r"+"
+)
+# One comma-separated part of an address; a full stop only after an abbreviation of one to three letters ("ul.").
+_ADDR_PART_RE = re.compile(r"[^,;()\n.]+(?:(?<=[ \u00a0][A-Za-z])\.[^,;()\n.]*|(?<=[ \u00a0][A-Za-z]{2})\.[^,;()\n.]*|"
+                           r"(?<=[ \u00a0][A-Za-z]{3})\.[^,;()\n.]*|(?<=^[A-Za-z])\.[^,;()\n.]*|(?<=^[A-Za-z]{2})\.[^,;()\n.]*)*")
+
+
+_STREET_ABBR_RE = re.compile(r"(?:ul|al|pl|os|str|bd|bul|nr)" + _SP + r"?\." + _SP + r"?(?=[A-Z])")
+
+
+def _eu_addresses(text: str, out: list) -> None:
+    """A street address after a cue of a registered office or a residence ("with its registered office at
+    Kuitukatu 4, 53500 Lappeenranta, Finland"): the parts up to the country or to a word in small letters; a
+    building name, a street and its number, a postcode and its town, a region, the country in brackets. Only an
+    address with a digit (a number or a postcode) is taken."""
+    b = _bundle()
+    for m in _ADDRESS_CUE_RE.finditer(text):
+        pos = m.end()
+        lead = _STREET_ABBR_RE.match(text, pos)  # "ul. Spacerowa 27": the street word of Polish addresses
+        if lead is not None:
+            pos = lead.end()
+        end = None
+        parts = 0
+        digit = False
+        while parts < 6:
+            p = _ADDR_PART_RE.match(text, pos)
+            if p is None:
+                break
+            seg = p.group(0).strip(" \u00a0")
+            if not seg or not (seg[:1].isupper() or seg[:1].isdigit() or seg.split()[0].lower() in ("ul", "ul.",
+                                                                                                    "via", "rue",
+                                                                                                    "calle", "strada",
+                                                                                                    "quai", "avenida")):
+                break
+            words = seg.split()
+            if len(words) > 7:
+                break
+            low0 = words[0].lower().rstrip(".")
+            if low0 in b.stopwords and low0 not in ("de", "la", "le", "via") and not words[0][:1].isdigit():
+                break
+            if any(ch.isdigit() for ch in seg):
+                digit = True
+            seg_end = p.start() + len(p.group(0).rstrip(" \u00a0"))
+            end = seg_end
+            parts += 1
+            nxt = text[p.end():p.end() + 1]
+            low = " ".join(w.lower() for w in words)
+            if low in b.places and parts > 1 and not any(ch.isdigit() for ch in seg):
+                # a town or a country after the street: the country ends the address
+                pass
+            if nxt == "(":
+                c = re.compile(r"\(" + _SP + r"*([A-Z][\w ]{2,30}?)" + _SP + r"*\)").match(text, p.end())
+                if c is not None and c.group(1).strip().lower() in b.places:
+                    end = c.end()
+                break
+            if nxt != ",":
+                break
+            pos = p.end() + 1
+        if end is not None and digit:
+            out.append((m.end(), end, "ADDRESS", "eu_address"))
+
+
+# The countries of the EU and the EEA, of the Council of Europe and the United Kingdom, as the EU texts name them in
+# an address ("..., 53500 Lappeenranta, Finland", "... 69007 Lyon (France)").
+_COUNTRIES = ("Austria|Belgium|Bulgaria|Croatia|Cyprus|Czechia|Czech" + _SP + "Republic|Denmark|Estonia|Finland|France|"
+              "Germany|Greece|Hungary|Ireland|Italy|Latvia|Lithuania|Luxembourg|Malta|Netherlands|the" + _SP
+              + "Netherlands|Poland|Portugal|Romania|Slovakia|Slovenia|Spain|Sweden|Iceland|Liechtenstein|Norway|"
+              "Switzerland|United" + _SP + "Kingdom|Albania|Andorra|Monaco|San" + _SP + "Marino|Serbia|Montenegro|Moldova|"
+              "Ukraine|Turkey|Türkiye|Georgia|Armenia|Azerbaijan|North" + _SP + "Macedonia|Bosnia" + _SP + "and" + _SP
+              + "Herzegovina")
+_COUNTRY_END_RE = re.compile(r"(?:," + _SP + r"*|" + _SP + r"*\(" + _SP + r"*|(?<=\d)" + _SP + r")(?P<c>" + _COUNTRIES
+                             + r")(?P<close>" + _SP + r"*\))?(?![\w])")
+# A postcode of the member states (4 to 6 digits, "L-1628", "56-400", "753 01", "XBX 1020", "3089 KN", "Dublin 2").
+_POSTCODE_RE = re.compile(r"(?<![\w\-])(?:[A-Z]{1,2}-\d{4,5}|\d{2}-\d{3}|\d{3}" + _SP + r"\d{2}|\d{4}" + _SP
+                          + r"[A-Z]{2}|[A-Z]{3}" + _SP + r"?\d{4}|\d{4,6}|Dublin" + _SP + r"\d{1,2})(?![\w\-])")
+_STREET_SMALL = frozenset({"rue", "avenue", "av", "boulevard", "bd", "chemin", "quai", "place", "allée", "impasse",
+                           "route", "via", "viale", "piazza", "corso", "largo", "calle", "avenida", "paseo", "plaza",
+                           "rua", "travessa", "strada", "bulevardul", "ul", "ulica", "al", "aleja", "triq", "odos",
+                           "utca", "útja", "út", "tér", "straße", "strasse", "gasse", "weg", "platz", "laan", "straat",
+                           "gade", "vej", "gatan", "vägen", "katu", "tie", "iela", "gatve", "tänav", "de", "des", "du",
+                           "la", "le", "les", "di", "del", "della", "dei", "da", "do", "dos", "das", "van", "der", "den",
+                           "ix", "il", "l", "ta", "tal", "u", "i", "e", "y"})
+
+
+def _addr_part_ok(seg: str) -> bool:
+    """A comma-separated part of an address: at most seven words, written with capitals, digits and the small
+    street words of the member states; no English word in small letters."""
+    words = re.findall(r"[^\W\d_][\w'’\-]*\.?|\d[\w\-/]*", seg)
+    if not words or len(words) > 7:
+        return False
+    for w in words:
+        core = w.rstrip(".")
+        if w[:1].isupper() or w[:1].isdigit():
+            continue
+        if core.lower() in _STREET_SMALL or "-" in core and core.split("-")[0].lower() in _STREET_SMALL:
+            continue
+        if _english_word(core):
+            return False
+    return True
+
+
+_HOUSE_NUMBER_END_RE = re.compile(r"(?:at|in|on|to|from|is)" + _SP + r"+(\d{1,5}[A-Za-z]?(?:[\-/]\d{1,4})?)" + _SP + r"*$")
+
+
+def eu_address_spans(text: str) -> list[tuple[int, int]]:
+    """Street addresses of the EU texts: after a registered-office or residence cue, or before the country that ends
+    them ("Kuitukatu 4, 53500 Lappeenranta, Finland", "41, rue des Glaïeuls, L-1628 Luxembourg"). Only an address
+    with a postcode and another number (or a building word) is taken; a town with its country alone is a place."""
+    out: list[tuple[int, int]] = []
+    found: list[tuple[int, int]] = []
+    _eu_addresses(text, found)
+    out.extend((s, e) for s, e, _k, _r in found)
+    for m in _COUNTRY_END_RE.finditer(text):
+        end = m.end("close") if m.group("close") else m.end("c")
+        parts: list[tuple[int, int]] = []
+        pos = m.start()
+        while len(parts) < 6:
+            k = text.rfind(",", 0, pos)
+            line = text.rfind("\n", 0, pos)
+            start = max(k, line) + 1
+            if start >= pos:
+                break
+            seg = text[start:pos]
+            seg_s = start + len(seg) - len(seg.lstrip(" \u00a0"))
+            if "(" in seg or ")" in seg or not _addr_part_ok(seg):
+                # "has lived since 1999 at 37, avenue Pasteur": the house number at the end of the clause before
+                tail = _HOUSE_NUMBER_END_RE.search(seg)
+                if tail is not None and "(" not in seg[tail.start():]:
+                    parts.append((start + tail.start(1), pos))
+                break
+            parts.append((seg_s, pos))
+            if k < 0 or k < line:
+                break
+            pos = k
+        if not parts:
+            continue
+        # the parts that carry the address: from the farthest part with a digit or a street word
+        segs = [text[a:z] for a, z in parts]
+        digits = sum(len(re.findall(r"\d+", sg)) for sg in segs)
+        if not any(_POSTCODE_RE.search(sg) for sg in segs) or digits < 2 and not any(
+                re.search(r"(?i)\b(?:house|building|park|centre|center|tower|level|unit|floor|block)\b", sg)
+                for sg in segs):
+            continue
+        k = len(parts) - 1
+        while k > 0 and not re.search(r"\d", segs[k]) and not any(
+                w.lower().rstrip(".") in _STREET_SMALL for w in segs[k].split()) and not re.search(
+                r"(?i)\b(?:house|building|park|centre|center|tower|level|unit|floor|block)\b", segs[k]):
+            k -= 1  # a company or a person name before the address is no part of it
+        first = parts[k][0]
+        while first < len(text) and text[first] in " \u00a0":
+            first += 1
+        out.append((first, end))
+    return out
+
+
+def _eu_companies(text: str, out: list) -> None:
+    b = _bundle()
+    names: list[tuple[int, int, str]] = []
+    for m in _EU_COMPANY_RE.finditer(text):
+        # the name starts after the last English word in small letters, operative verb, title or function word
+        toks = list(re.finditer(r"[^\W\d_][\w'’\-]*|\d[\w\-]*|&", m.group("name")))
+        cut = 0
+        for i, t in enumerate(toks):
+            w = t.group()
+            low = w.lower()
+            if (not w[:1].isupper() and not w[:1].isdigit() and low not in _NAME_CONNECTORS and _english_word(w)) \
+                    or low in _OPERATIVE_WORDS or _low(w) in b.stopwords and w[:1].isupper() or _low(w) in _COURTESY_LOW \
+                    or any(p in b.roles or p in _PERSON_NOUNS or p.rstrip("s") in b.roles for p in low.split("-")) \
+                    or low in b.months_days or re.fullmatch(r"(?:1[89]|20)\d{2}|\d{1,2}", w):
+                cut = i + 1  # a role, a month, a day or a year before the name ("On 9 October 2026 X Oyj")
+        if m.start("name") > 0 and text[m.start("name") - 1] in "/-":
+            continue  # "Defendants/Counter-Plaintiffs ...": the name starts inside a compound of party roles
+        while cut < len(toks) and toks[cut].group().lower() in _NAME_CONNECTORS:
+            cut += 1
+        if cut >= len(toks):
+            continue
+        s = m.start("name") + toks[cut].start()
+        words = [t.group() for t in toks[cut:]]
+        caps = [w for w in words if w[:1].isupper()]
+        lows = [w for w in words if not w[:1].isupper() and w.lower() not in _NAME_CONNECTORS]
+        if lows and (any(_english_word(w) for w in lows) or not words[-1][:1].isupper() and len(lows) > 1):
+            continue  # "the shares of the company SA": an English word in small letters is no part of a name
+        if not caps or _public_name(caps) or all(_low(w) in b.places or _TREATY_ADJ_LIKE.fullmatch(w) for w in caps):
+            continue
+        if len(caps) == 1 and _english_word(caps[0]) and _low(caps[0]) not in b.all_first_names \
+                and m.group("form") in ("SA", "AB", "SE", "AG", "KG", "OE", "NV", "BV", "SL", "Limited"):
+            continue  # "the Financial SA": an ordinary word before a short form
+        # the legal form stays readable, as for every company of the English rules (the product default "legal
+        # form in clear"); a covered form of one jurisdiction of the English rules is masked with the name
+        e = m.end("name")
+        form = m.group("form")
+        key = re.sub(r"[ \u00a0.]", "", form).lower()
+        if key == "as":
+            key = "as_cz"  # "a.s." (Czech, Slovak); "AS" without dots is not read here
+        if key == "sàrl" or key == "sarl" and "à" in form:
+            key = "sàrl"
+        if key in _EU_COVERED and not (key == "sl" and "." not in form and m.group("sep").strip() != ","
+                                       and len(re.findall(r"[^\W\d_]+", text[s:e])) < 2):
+            fe = m.end("form")  # a form of one member state is masked with the name
+        else:
+            fe = en_orgs.cover_form_end(text, e)
+        out.append((s, fe if fe is not None else e, "ORG", "eu_company"))
+        names.append((s, m.end("form"), text[s:e]))
+    # the short names given in brackets ("Jasnor Elektro sp. z o.o. (' Jasnor ')", "(' LF ')"), and their uses
+    aliases: set[str] = set()
+    for s, e, name in names:
+        a = _ALIAS_RE.match(text, e)
+        if a is not None and _alias_of(a.group("alias"), name):
+            aliases.add(a.group("alias"))
+    # every other mention of the full name without its form, and of the aliases
+    short = {name for _s, _e, name in names if len(name) >= 4} | aliases
+    if short:
+        taken = [(a, z) for a, z, k, r in out if r == "eu_company"]
+        alt = re.compile(r"(?<![\w\-/])(?:" + "|".join(sorted(map(re.escape, short), key=len, reverse=True))
+                         + r")(?![\w\-/])")
+        for m in alt.finditer(text):
+            if any(a <= m.start() and m.end() <= z for a, z in taken):
+                continue  # already inside the span of the full name with its form
+            out.append((m.start(), m.end(), "ORG", "eu_company"))
+
+
+_NAME_CONNECTORS = frozenset({"de", "do", "da", "das", "dos", "di", "del", "della", "van", "von", "der", "den", "du",
+                              "des", "la", "le", "y", "i", "og", "e", "kai", "et", "und", "and"})
+_OPERATIVE_WORDS = frozenset({"orders", "declares", "dismisses", "annuls", "rules", "refers", "holds", "finds",
+                              "grants", "rejects", "upholds", "between", "against", "and", "v", "by", "of", "for",
+                              "from", "to", "with", "the", "in", "on", "at", "supported", "intervener", "applicant",
+                              "defendant", "including", "namely"})
+
+
+# ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
+
+_EU_FORM_GATE_RE = re.compile(r"(?<![\w])(?:" + _EU_FORMS + r")(?![\w])")
+
 
 def rule_spans(text: str) -> list[tuple[int, int, str, str]]:
     """(start, end, kind, rule) of the rules above. Overlaps are left to the masker's resolver."""
@@ -1186,6 +1497,9 @@ def rule_spans(text: str) -> list[tuple[int, int, str, str]]:
     _judges_roles_families(text, out, words)
     _firms(text, out, words)
     _orgs(text, out, words)
+    if _EU_FORM_GATE_RE.search(text):
+        _eu_companies(text, out)
+
     return [x for x in out if x[1] > x[0]]
 
 
