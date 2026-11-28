@@ -582,3 +582,37 @@ def test_the_least_recently_used_vault_is_parked_first(tmp_path, monkeypatch):
         ds.append(reg.add_dossier(g))
         assert ds[1]._db._conn is None
         assert all(d._db._conn is not None for d in (ds[0], ds[2], ds[3]))
+
+
+def test_a_background_reading_with_the_index_gives_the_same_answers(tmp_path, monkeypatch):
+    """A background reading (protect_folder) masks in its own thread with its own rules maskers: their state follows
+    the skipped scans as the service's maskers do."""
+    monkeypatch.setenv("RAGBASE_SHIELD_KEYRING", "0")
+    monkeypatch.setenv("RAGBASE_SHIELD_NER", "off")
+    sc = _scenario(random.Random(61), 14)
+    results = []
+    for mode in ("on", "off"):
+        svc = Service(tmp_path / f"home_{mode}")
+        svc._ci_mode = mode
+        try:
+            for item in sc[:10]:
+                f = tmp_path / mode / item["name"]
+                f.mkdir(parents=True)
+                (f / "n.txt").write_text(item["text"] + "\n", encoding="utf-8")
+                svc.add_dossier(f)
+            big = tmp_path / mode / "big"
+            big.mkdir()
+            for k, item in enumerate(sc[10:]):
+                (big / f"doc{k}.txt").write_text(item["text"] + "\n" + sc[k]["who"] + " signed.\n", encoding="utf-8")
+            code = svc.protect_folder(big)["code"]
+            assert svc.wait_reading(code, 120)
+            got = []
+            for ref in svc._dossier(code).documents():
+                got.append(svc.read_document(code, ref.id, 0)["text"])
+            got.append([x["masked_name"] for x in svc.list_documents(code)])
+            got.append(svc.guard_output(sc[0]["who"] + " and " + sc[3]["mail"], code))
+            results.append((got, _state(svc)))
+        finally:
+            svc.close()
+    assert results[0][0] == results[1][0]
+    assert results[0][1] == results[1][1]
