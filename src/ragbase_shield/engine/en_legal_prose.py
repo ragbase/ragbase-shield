@@ -12,7 +12,7 @@ People (kind PERSON):
 1. A courtesy title before initials only: "Mr A.B.", "Ms C.", "Mrs Kh.Yu.", "Mr F.Ö.", "Dr C-G.E.", "Mr J",
    "Miss M"; initials glued to the surname ("Mr M.Fischbach"). The title stays readable. "Mr A. Smith" is left to
    the title rule (initials and a surname).
-2. A given name, or a title and a name, then the initial of the surname: "Ms Zalina B.", "Ruslan Kh.".
+2. A given name, or a title and a name, then the initial of the surname: "Ms Zalvina B.", "Timur Kh.".
 3. Initials alone in a person place: after a word for a person or a relative ("a witness, A.K.,", "his brother
    A.K.", "a friend, B.,"), before a verb of what a person says or does ("A.K. stated", "DM telephoned"), with a
    possessive ("A.K.'s statement", "M.'s injuries"), in a list with such a person, and every other use in the text
@@ -231,7 +231,7 @@ _TITLE_INI_RE = re.compile(
 _TITLE_LETTER_RE = re.compile(
     _SP + r"{1,2}(?P<ini>[A-Z])(?![\w.'’])(?:" + _SP + r"(?P<sur>(?:Ma?c|O['’])?[A-Z][\w'’\-]+))?"
 )
-# Initials glued to the surname: "Mr M.Fischbach", "MrL.Wildhaber" (a text extracted from a PDF).
+# Initials glued to the surname: "Mr M.Fennbach", "MrL.Brannwick" (a text extracted from a PDF).
 _GLUED_RE = re.compile(_SP + r"?(?P<name>(?:[A-Z]\.){1,3}(?:Ma?c|O['’])?[A-Z][a-z][\w'’\-]+)")
 # A group of initials alone: two to four initials with no space ("A.K.", "Kh.A.", "J.-P."), or single capitals with
 # one space between them ("L. R.", "K. K."), a possessive "'s" allowed after it.
@@ -310,7 +310,7 @@ def _trailing_initial(text: str, out: list) -> None:
         if not ini[:1].isupper() or (len(ini) > 1 and not ini[1:].islower()) or ini + "." in _NOT_INITIALS:
             continue  # "Commission No.": an abbreviation, not the initial of a surname
         if _name_like_next(_word_after(text, m.end())):
-            continue  # "Zalina B. Kaya": a middle initial, the name rules take the whole name
+            continue  # "Zalvina B. Kaya": a middle initial, the name rules take the whole name
         if _CASE_V_AFTER_RE.match(text, m.end()):
             continue  # "Smith R. v. Jones": a citation
         # the name words before the initial (at most three), back to a courtesy title or to the line start
