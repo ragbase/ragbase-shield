@@ -170,7 +170,12 @@ _MODERN = frozenset({
     "streaming", "download", "downloads", "upload", "uploads", "update", "updates", "upgrade", "upgrades",
     "eco", "vegan", "keto", "detox", "carpool", "rideshare", "coworking", "telehealth", "telemedicine",
     "microgreens", "upcycling", "zumba", "pilates", "yoga", "crossfit", "hackathon", "meetup", "meetups",
-    "esports", "gamification", "microlearning", "nanodegree", "bootcamp", "bootcamps",
+    "esports", "gamification", "microlearning", "nanodegree", "bootcamp", "bootcamps", "escalation",
+    "escalations", "disambiguation", "logline", "loglines", "standup", "standups", "carryover", "redline",
+    "redlines", "submarket", "submarkets", "workstream", "workstreams", "rollout", "rollouts", "signoff", "kickoff",
+    "handoff", "handover", "takeaway", "takeaways", "recap", "recaps", "followup", "debrief", "backlog", "backlogs",
+    "deliverable", "deliverables", "stakeholder", "stakeholders", "blocker", "blockers", "action", "agenda", "update",
+    "summary", "outcome", "outcomes", "decision", "decisions", "status", "owner", "note", "notes", "reminder",
 })
 
 
@@ -353,6 +358,8 @@ _BY_RE = re.compile(
     r"performed|sung|played|directed|produced|starring)[  ]+by[  ]+(?:(?:myself|me|ourselves)"
     r"[  ]*,[  ]*)?(?=[A-Z])")
 _SPEAKER_RE = re.compile(r"(?m)^[  \t>*\-•]*(?=[A-Z])")
+# a line of a dialogue or a chat log: a name of one or two words, then a colon and a message of three words or more
+_DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?[ \t]*:[ \t]*\S+[ \t]+\S+[ \t]+\S+")
 _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[  ]+(?=[A-Z])")
 _SPEECH_AFTER_RE = re.compile(
     r"(?:[  ]*\([^)\n]{1,30}\))?(?P<at>[  ]*@[  ]*\d{1,2}:\d{2}(?::\d{2})?(?:[  ]?[AaPp][Mm])?)?[  ]*(?:(?P<colon>:)[  ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[  ])(?P<verb>wrote|writes|said|says|"
@@ -437,9 +444,8 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     word = text[r[0]:r[1]]
                     if (_plain(word) or _coined(word)) and fold_word(word).lower() not in _b().all_first_names:
                         continue  # "Escalation: we ...": a heading word
-                    if fold_word(word).lower() not in _b().all_first_names and \
-                            len(re.findall(r"(?m)^[ \t>*\-•]*" + re.escape(word) + r"[ \t]*(?:@[^\n:]{1,20})?:", text)) < 2:
-                        continue  # one unknown word before a colon names a speaker when it starts two lines
+                    if fold_word(word).lower() not in _b().all_first_names and len(_DIALOGUE_LINE_RE.findall(text)) < 2:
+                        continue  # one unknown word before a colon names a speaker in a dialogue of two lines or more
             elif rx is _SPEAKER_MID_RE:
                 continue
             elif r[2] < 2 and not sp.group("vcolon") and fold_word(text[r[0]:r[1]]).lower() not in _b().all_first_names:

@@ -431,11 +431,11 @@ _STREET_FIRST_RE = re.compile(
     + _SP + r"*)(?P<num>\d{1,6}[A-Za-z]?)(?![\w])" + _UNIT + r"?")
 # Canadian rural roads ("Range Road 274", "Township Road 45", "Concession 6"): an address word or a town is enough
 _RURAL_ROAD_RE = re.compile(
-    r"(?<![\w\-])(?:(?:Range|Township|Concession|Rural|Side|Service)" + _SP + r"+(?:Road|Rd|Route|Rte)|Concession|"
+    r"(?<![\w\-])(?:(?:Range|Township|Concession|County|Rural|Side|Service)" + _SP + r"+(?:Road|Rd|Route|Rte)|Concession|"
     r"Sideroad|RR)" + _SP + r"+#?\d{1,4}[A-Z]?(?![\w])" + _UNIT + r"?")
 # other numbered roads ("County Road 12", "Highway 7", "Route 9"): only with the town that follows
 _NUMBERED_ROAD_RE = re.compile(
-    r"(?<![\w\-])(?:(?:County|Provincial|State|Private|Forest|Secondary|Regional|Municipal|US|Interstate)" + _SP
+    r"(?<![\w\-])(?:(?:Provincial|State|Private|Forest|Secondary|Regional|Municipal|US|Interstate)" + _SP
     + r"+)?(?:Road|Rd|Highway|Hwy|Route|Rte|Line)" + _SP + r"+#?\d{1,4}[A-Z]?(?![\w])" + _UNIT + r"?")
 _TYPE_AT_END_RE = re.compile(r"(?:" + _TYPES_ALT + r")\.?(?:" + _SP + r"+" + _DIRS + r"\.?)?\Z")
 _BUILDING_STRONG = frozenset({"building", "bldg", "house", "flat", "apt", "apartment", "suite", "ste", "villa"})
@@ -463,7 +463,7 @@ _TYPE_FIRST_RE = re.compile(
     + r"l['’]|des|de|d['’]|di|del|della|le|la|les|el)" + _SP + r"?)?[A-ZÀ-Þ\d][\w'’\-]*(?:" + _SP
     + r"(?:[A-ZÀ-Þ][\w'’\-]*|de|du|des|la|le))" + r"{0,3})(?:" + _SP + r"+(?P<num>\d{1,5}[A-Za-z]?))?(?![\w])")
 _ADDR_CUE_RE = re.compile(
-    r"(?i)\b(?:at|on|address|addressed|located|location|resides?|residing|residence|lives?|living|mail(?:ed)?|"
+    r"(?i)\b(?:at|on|near|off|along|address|addressed|located|location|resides?|residing|residence|lives?|living|mail(?:ed)?|"
     r"ship(?:ped)?|deliver(?:ed|y)?|send|sent|venue|office|visit|based|situated|headquarters|hq)\b[^\n.;]{0,18}"
     r"\Z")
 _CITY = r"(?:[A-Z][A-Za-zÀ-ɏ'’\-]{1,30})(?:" + _SP + r"(?:[A-Z][A-Za-zÀ-ɏ'’\-]{1,30})){0,3}"
@@ -629,7 +629,8 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_num_after")
         for m in _BUILDING_NUM_RE.finditer(text):
             e = _tail(text, m.end())
-            if not m.group("mark").strip() and e == m.end():
+            if not m.group("mark").strip() and e == m.end() \
+                    and not _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
                 continue  # "Unit 14 is let on a lease", "Infusion Suite 6C": a unit word alone is no address
             yield Candidate(m.start("num"), e, "ADDRESS", True, pr, "pii_building_num")
     for m in _PLACE_WORD_STREET_RE.finditer(text):
