@@ -392,6 +392,8 @@ def _prefix_max_ends(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]
 # v0.4.5 (English): a single letter, a quote, then a space inside a person span ("'Dan T' Pell"): the quote closes
 # a nickname, so the letter is not an initial of the surname that follows
 _EN_QUOTE_INITIAL_RE = re.compile(r"(?<![\w])[^\W\d_]['’‘][ \t]")
+# round 3 (legal lane): an initial written in a text, one capital letter and a full stop ("C. Quillmore")
+_EN_TEXT_INITIAL_RE = re.compile(r"(?<![\w.])[A-Z](?=\.)")
 _ELISION_BEFORE_RE = re.compile(r"(?i)(?:^|[^\w])(?:[dlnjmtsc]|qu|jusqu|lorsqu|puisqu|presqu)['’]$")
 _PLACE_ONLY_BEFORE_RE = re.compile(r"(?i)\b(?:à|a|au|aux|en|sur|vers|près de|dans|via)\s*$")
 # An all-capital prefix of a hyphenated product or file code ("ABC-1234", "ABC-X-2024") (v0.2, Max class A).
@@ -2427,6 +2429,10 @@ class Masker:
                 self.synthesizer().reserve(surface_of(c) for c in final
                                            if c.entity is None and not c.dropped
                                            and not (answer and inside_a_fake(c)))
+                if self._lang == "en" and not answer:
+                    # round 3 (legal lane): the initials a source text writes ("C. Quillmore", "D.") are real text:
+                    # a fake initial (of a value "Mirabeth T") never takes one of them
+                    self.synthesizer().reserve(set(_EN_TEXT_INITIAL_RE.findall(text)))
                 if not answer:
                     self.synthesizer().redraw_collisions()
             except Exception as exc:  # noqa: BLE001 - the reservation is a guard, never a masking failure

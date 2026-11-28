@@ -463,7 +463,8 @@ def _court_spans(text: str) -> list[tuple[int, int]]:
 #   "Pretty v. Ruritania, cited above, § 61"), and the report marks ("ECHR 2006-VI", "Series A no. 32"). A citation
 #   that holds the application number of the case itself (its own earlier decision) is the applicant's: not here;
 # - the name of a national court in its own language in brackets after the court ("the Regional Court (Sąd
-#   Okręgowy)", "the Court of Cassation (Yargıtay)").
+#   Okręgowy)", "the Court of Cassation (Yargıtay)", "the Supreme Court (Høyesterett)"), and its acronym ("(ECJ)",
+#   "(“EAT”)").
 _CONVENTION_BEFORE_RE = re.compile(r"(?<![\w])(?:[Tt]he|[Tt]his|[Tt]hat|[Oo]ur)[ \u00a0]+(?:European[ \u00a0]+)?\Z")
 _CONVENTION_AFTER_RE = re.compile(r"(?![\w])(?![ \u00a0]+(?:of[ \u00a0]+)?[A-Z])")  # not "the Charter of Quentavo Inc."
 _COURT_BODY_RE = re.compile(
@@ -499,7 +500,11 @@ _NATIVE_COURT_STEMS = ("sud", "sąd", "soud", "súd", "sodišč", "gericht", "ho
                        "conseil", "consiglio", "mahkeme", "yargıtay", "danıştay", "sayıştay", "højesteret", "landsret",
                        "byret", "hovrätt", "tingsrätt", "domstol", "oikeus", "areios", "curia", "kúria", "bíróság",
                        "curtea", "judecătoria", "teismas", "tiesa", "kohus", "trybunał", "vrhovni", "ustavni",
-                       "rechtbank", "dikastirio", "efeteio", "protodikeio", "symvoulio", "rada", "soudní", "súdny")
+                       "rechtbank", "dikastirio", "efeteio", "protodikeio", "symvoulio", "rada", "soudní", "súdny",
+                       "rett", "rätt", "rétt", "dómstóll")
+# an acronym of the court in brackets, also in quotes ("the Employment Appeal Tribunal (“EAT”)", "(ECJ)")
+_COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Cassation|Justice|Appeal|State|Tribunal|Union|Rights)[ \u00a0]*\("
+                               r"[“\"‘']?(?P<n>[A-Z]{2,6})[”\"’']?\)")
 
 
 # The state bodies that the judgments name by their public name ("the Treasury", "Parliament", "the Prime Minister",
@@ -508,7 +513,10 @@ _NATIVE_COURT_STEMS = ("sud", "sąd", "soud", "súd", "sodišč", "gericht", "ho
 # "Parliament", "Treasury" or "Government" makes another name ("Parliament Street Holdings"): not here.
 _STATE_BODY_RE = re.compile(
     r"(?<![\w])(?:(?:HM[ \u00a0]+)?Treasury|Parliament|Government|Inland[ \u00a0]+Revenue)(?![\w])(?![ \u00a0]+[A-Z])"
+    r"|(?<=[Tt]he[ \u00a0])(?:Army|Navy|Air[ \u00a0]+Force|Police|Gendarmerie)(?![\w])(?![ \u00a0]+[A-Z])"
     r"|(?<![\w])(?:Prime[ \u00a0]+Minister|House[ \u00a0]+of[ \u00a0]+(?:Lords|Commons|Representatives)|"
+    r"Social[ \u00a0]+Security|National[ \u00a0]+Insurance|"
+    r"Minister[ \u00a0]+(?:of|for)[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and|of)[ \u00a0]+[A-Z][a-z]+){0,2}|"
     r"(?:Grand[ \u00a0]+)?National[ \u00a0]+Assembly|Council[ \u00a0]+of[ \u00a0]+(?:State|Ministers)|Constitutional[ \u00a0]+Council|"
     r"(?:Parliamentary[ \u00a0]+)?Ombudsman|(?:Public|Chief|Principal|Military)[ \u00a0]+Prosecutor(?:'s|’s)?(?:[ \u00a0]+Office)?|"
     r"Prosecutor[ \u00a0]+General(?:'s|’s)?(?:[ \u00a0]+Office)?|"
@@ -621,6 +629,7 @@ def _at_keys(text: str, keys: tuple, rx: "re.Pattern[str]") -> list:
 _COURT_BODY_KEYS = ("Grand", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Deputy", "Section", "Registr",
                     "Committee", "Plenary", "Extended", "European", "Chamber", "Commission")
 _STATE_BODY_KEYS = ("HM", "Treasury", "Parliament", "Government", "Inland", "Prime", "House", "Grand", "National",
+                    "Army", "Navy", "Air", "Police", "Gendarmerie", "Social", "Minister",
                     "Council", "Constitutional", "Parliamentary", "Ombudsman", "Public", "Chief", "Principal",
                     "Military", "Prosecutor", "Ministry", "Secretary", "Rules")
 _REPORT_KEYS = ("ECHR", "Series", "Reports", "Decisions")
@@ -641,6 +650,7 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
                                "Composition")):
         out.extend((m.start(), m.end()) for m in _at_keys(text, _COURT_BODY_KEYS, _COURT_BODY_RE))
     if any(w in text for w in ("Treasury", "Parliament", "Government", "Revenue", "Minist", "House of", "Assembly",
+                               "Army", "Navy", "Air Force", "Police", "Gendarmerie", "Social Security", "Insurance",
                                "Council of", "Constitutional Council", "Ombudsman", "Prosecutor", "Secretary of State",
                                "Rules of")):
         out.extend((m.start(), m.end()) for m in _at_keys(text, _STATE_BODY_KEYS, _STATE_BODY_RE))
@@ -651,6 +661,8 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
             low = m.group("n").lower()
             if any(st in low for st in _NATIVE_COURT_STEMS):
                 out.append((m.start("n"), m.end("n")))
+        for m in _at_keys(text, _NATIVE_KEYS + ("Union", "Rights"), _COURT_ACRONYM_RE):
+            out.append((m.start("n"), m.end("n")))
     if " v" not in text:
         return out
     own: Optional[frozenset] = None

@@ -231,3 +231,18 @@ def test_state_bodies_and_rules_of_procedure_are_protected():
               "Rules of Procedure (Army) 1972", "Public Prosecutor's Office"):
         assert v in kept, v
     assert not any("Street" in v or "Hill" in v for v in kept)
+
+
+def test_social_security_armed_forces_ministers_and_court_acronyms_are_protected():
+    # "Social Security" read once as a company would else spread to "social-security contributions" and into
+    # the name of the Act
+    text = ("She paid social-security contributions; the annual Social Security budget rose under the Social "
+            "Security and Benefits Act 1992. He petitioned the Army. The Scottish Minister of State wrote. The "
+            "Supreme Administrative Court (Regeringsrätten), the Supreme Court (Høyesterett), the Court "
+            "of Justice of the European Union (ECJ) and the Employment Appeal Tribunal (“EAT”) agreed. "
+            "Minister Varka said so.\n")
+    kept = _protected(text)
+    for v in ("Social Security", "Army", "Minister of State", "Regeringsrätten", "Høyesterett", "ECJ",
+              "EAT"):
+        assert v in kept, v
+    assert not any("Varka" in v for v in kept)
