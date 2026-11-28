@@ -587,3 +587,30 @@ def test_a_model_address_replaces_a_street_name_the_rules_read_as_a_name(fake_se
                ("urchade",))])
     r2 = Masker(MemoryStore(locale="en"), locale="en", language="en").mask(text2)
     assert "PERSON_A" in r2.text and "Threlkeld" not in r2.text, r2.text
+
+
+def test_eu_bodies_and_member_state_courts_found_by_the_set_stay_readable(fake_set):
+    finds = [("European Medicines Agency ( EMA", "ORG", "urchade:organization", 0.9, ("knowledgator_base", "urchade")),
+             ("Consiglio di Stato", "ORG", "urchade:organization", 0.9, ("urchade",)),
+             ("Amtsgericht Düsseldorf", "ORG", "urchade:organization", 0.9, ("urchade",)),
+             ("Directorate-General for Competition", "ORG", "urchade:organization", 0.9, ("urchade",)),
+             ("Quillvane Pharma GmbH", "ORG", "urchade:company", 0.95, ("knowledgator_base", "urchade"))]
+    fake_set(finds)
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    text = ("The European Medicines Agency ( EMA ) and the Directorate-General for Competition heard Quillvane Pharma "
+            "GmbH. The Consiglio di Stato and the Amtsgericht Düsseldorf were seised. The European Union acted.")
+    r = m.mask(text)
+    for kept in ("European Medicines Agency", "Consiglio di Stato", "Amtsgericht Düsseldorf",
+                 "Directorate-General for Competition", "European Union"):
+        assert kept in r.text, (kept, r.text)
+    assert "Quillvane" not in r.text, r.text
+
+
+def test_customs_codes_are_no_identity_numbers_of_the_english_set():
+    text = "Parts falling within CN code 8708 70 10 15 were imported; card 3178283744912837274 was used."
+    a = _find(text, "8708 70 10 15")
+    b = _find(text, "3178283744912837274")
+    spans = [(a[0], a[1], "ID_CODE", "urchade:booking number", 0.8), (b[0], b[1], "ID_CODE", "urchade:booking number", 0.8)]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS,
+                                                      en_set=True)}
+    assert kept == {"3178283744912837274"}

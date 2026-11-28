@@ -274,12 +274,12 @@ _EU_ACT_RE = re.compile(
     r"(?<![\w/])(?:(?:Directive|Regulation|Decision|Recommendation)s?[  ]*(?:\([  ]*(?:EU|EC|EEC|Euratom|CFSP)[  ]*\)"
     r"[  ]*)?(?:No\.?[  ]*)?\d{1,4}/\d{1,4}(?:/(?:EU|EC|EEC|CE|Euratom|CFSP))?"
     r"|\d{2,4}/\d{1,4}/(?:EU|EC|EEC|CE|Euratom|CFSP)"
-    r"|ECLI:[A-Z]{2}:[A-Z]{1,6}:\d{4}:\d{1,6}(?:\.\d{1,6})?)(?![\w/])")
+    r"|(?:ECLI:)?[A-Z]{2}:[A-Z]{1,6}:\d{4}:\d{1,6}(?:\.\d{1,6})?)(?![\w/])")
 
 
 def eu_act_spans(text: str) -> list[tuple[int, int]]:
     """Spans of EU act numbers and ECLI identifiers (see :data:`_EU_ACT_RE`)."""
-    if "/" not in text and "ECLI" not in text:
+    if "/" not in text and ":" not in text:
         return []
     return [(m.start(), m.end()) for m in _EU_ACT_RE.finditer(text)]
 
@@ -364,6 +364,39 @@ def court_acronym(text: str, s: int, e: int) -> bool:
     return False
 
 
+# 0.4.6 (round 3, lane "ner"): the bodies of the European Union ("European Commission", "European Medicines
+# Agency", "Directorate-General for Competition", "DG MOVE") and the courts and public bodies of the Member States
+# named in their own language ("Consiglio di Stato", "Amtsgericht Düsseldorf", "Wojewódzki Sąd Administracyjny",
+# "Kúria", "Sociale Verzekeringsbank"), as EUR-Lex texts name them: public bodies and courts, never a private name.
+# Head words from the court structures of the Member States (e-Justice portal "Ordinary courts" pages) and the EU
+# institutions and agencies (europa.eu "Institutions and bodies").
+_EU_BODY_RE = re.compile(
+    r"(?i)^(?:the[ ]+)?(?:european|eu)[ ](?:[\w'’\-]+[ ]){0,6}(?:commission|parliament|council|union|agency|authority|"
+    r"bank|ombudsman|court|office|board|committee|centre|center|institute|foundation|service|fund|"
+    r"data[ ]protection[ ]supervisor|economic[ ]area|investment[ ]fund|public[ ]prosecutor's[ ]office)(?:[ ]\(.{0,20})?$"
+    r"|^(?:the[ ]+)?(?:directorate[- ]general|dg)\b")
+_MS_BODY_WORDS = frozenset("""
+sąd sądu sądowy trybunał tribunale tribunal tribunalul tribunalului corte consiglio conseil cour gericht amtsgericht
+landgericht oberlandesgericht bundesgericht bundesgerichtshof bundesfinanzhof bundesverwaltungsgericht
+verwaltungsgericht finanzgericht arbeitsgericht sozialgericht verfassungsgerichtshof rechtbank gerechtshof hof raad
+juzgado audiencia soud súd sodišče sud suda bíróság törvényszék kúria cégbírósága tiesa teismas kohus oikeus
+hallinto-oikeus korkein domstol tingsrätt hovrätt förvaltningsrätt kammarrätt højesteret landsret byret areios
+symvoulio dikastirio supremo supremă curtea curte judecătoria vrhovni ustavni nejvyšší najvyšší správní
+verzekeringsbank belastingdienst agenzia ministero ministerio ministère ministerstwo bundesamt bundesagentur
+ufficio urząd hivatal amt agentur agencia
+""".split())
+
+
+def public_or_court_body(surface: str) -> bool:
+    """True when ``surface`` (a model name find) is a body of the European Union or a court or public body of a
+    Member State named in its own language (see above)."""
+    s = _SPACES_RE.sub(" ", surface.strip())
+    if _EU_BODY_RE.search(s):
+        return True
+    words = [w.lower() for w in _WORD_RE.findall(s)]
+    return any(w in _MS_BODY_WORDS for w in words)
+
+
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
     """True when a model name find (PERSON or ORG) of English text is law, not a name: a role label, a find over
     a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), a name made only of
@@ -374,7 +407,8 @@ def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[
     if _overlaps_legal(text, s, e, spans):
         return True
     surface = text[s:e]
-    if role_label(surface) or court_formation(surface) or court_acronym(text, s, e):
+    if role_label(surface) or court_formation(surface) or court_acronym(text, s, e) \
+            or (kind == "ORG" and public_or_court_body(surface)):
         return True
     # "the Respondents": the model span may leave "the" outside; the label alone is checked above
     return court_words_only(surface) or public_body_words(surface)
@@ -492,6 +526,9 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
             if m is not None:
                 c.start = m.start("name")
         if c.kind in _NAME_KINDS:
+            b = text.find(" (", c.start, c.end)
+            if b > c.start and c.end - b <= 24 and ")" not in text[b:c.end]:
+                c.end = b  # 0.4.6: "European Medicines Agency ( EMA": the open bracket and what follows go
             if "\n" in text[c.start:c.end]:
                 c.start, c.end = cut_court_lines(text, c.start, c.end)
             c.start, c.end = cut_post_nominals(text, c.start, c.end)

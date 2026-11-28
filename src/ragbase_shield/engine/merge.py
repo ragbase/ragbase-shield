@@ -838,6 +838,8 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
         return False
     if L.dict_vocab and _REFERENCE_CODE_RE.match(v):
         return False  # 0.4.6 (English set): a document, ticket or fiscal-year reference ("AUD-CRM-2025-0022")
+    if L.dict_vocab and _COMMODITY_CUE_RE.search(text[max(0, e - len(value) - 40):e - len(value)]):
+        return False  # 0.4.6 (English set): a customs or product code ("CN code 8708 70 10", "subheading 8539")
     return digits >= 3 or (letters >= 2 and digits >= 2)
 
 
@@ -847,6 +849,12 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
 # invoice reference of one letter group ("KB-2026-999999") is left to the rules of references.
 _REFERENCE_CODE_RE = re.compile(r"^(?:[A-Z]{2,5}[\-/](?:[A-Z]{2,5}[\-/])+(?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*"
                                 r"|FY\d{2}(?:[\-/][A-Z0-9]+)+|Q[1-4][\-/](?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*)$")
+
+
+# 0.4.6 (English set): the label of a customs, tariff or product classification before a code
+_COMMODITY_CUE_RE = re.compile(r"(?i)(?:\bCN|\bTARIC|\bHS|\bNACE|\bCPV|\bSIC|\bNAICS|tariff|commodity)"
+                               r"[ \t]*(?:code|codes|heading|headings|subheading|subheadings|number|no\.?)?"
+                               r"[ \t:]*(?:\d[\d ]*(?:,|and|or)[ \t]*)*$|(?i:sub)?headings?[ \t]+$")
 
 
 def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *, org_initials: set[str],
