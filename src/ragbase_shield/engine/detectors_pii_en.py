@@ -327,7 +327,7 @@ _CUE_RE = re.compile(
     r"|(?P<phone>phone|telephone|tel\.?|mobile|cell(?:phone)?|fax|whats[   \-]?app|hotline|helpline|"
     r"contact[   \-](?:number|no\.?)|call(?:ing)?|reach(?:ed)?(?:[   \-](?:me|us|him|her|them))?"
     r"[   \-](?:at|on))"
-    r"|(?P<zip>zip(?:[   \-]?code)?|postal[   \-]code|post[   \-]?code|pin[   \-]?code)"
+    r"|(?P<zip>zip(?:[   \-‑]?code)?(?:[   ]+(?:area|district|zone))?|postal[   \-‑]code|postal[   ](?:region|area|district|zone)|post[   \-‑]?code|pin[   \-‑]?code)"
     r")(?![\w])")
 # the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one)
 _CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter", "resident", "government", "state",
@@ -428,6 +428,20 @@ _CA_POSTCODE_RE = re.compile(
     r"(?<![\w\-/])[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][   \-]?\d[ABCEGHJ-NPRSTV-Z]\d(?![\w\-/])")
 
 
+# an Indian PIN code after a town and a dash ("Quillnagar – 999999"), a post code in brackets after a town
+# ("Dunbrook (K9Z)", "Brackenmoor (ZZ99)", "Dunvaara (99999)")
+_TOWN_DASH_PIN_RE = re.compile(r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24})[ \u00a0\u202f]*[–—\-][ \u00a0\u202f]*"
+                               r"(?P<pc>\d{6}|\d{3}[ \u00a0\u202f]\d{3})(?![\w\-.,]\d|[\w\-])")
+_TOWN_BRACKET_PC_RE = re.compile(
+    r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24})[ \u00a0\u202f]*\([ \u00a0\u202f]*(?P<pc>[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|"
+    r"[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?|\d{5}|\d{6})[ \u00a0\u202f]*\)")
+
+
+def _town_word_ok(word: str) -> bool:
+    low = word.lower()
+    return _city_ok(word) and not _dictionary_word(low) or low in _town_places()
+
+
 def find_postcodes(text: str) -> Iterator[Candidate]:
     """Rule 4: full UK and Canadian post codes alone (see the module notes)."""
     if not any(c.isdigit() for c in text):
@@ -435,6 +449,10 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
     for rx, name in ((_UK_POSTCODE_RE, "pii_postcode_uk"), (_CA_POSTCODE_RE, "pii_postcode_ca")):
         for m in rx.finditer(text):
             yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, name)
+    for rx, name in ((_TOWN_DASH_PIN_RE, "pii_town_pin"), (_TOWN_BRACKET_PC_RE, "pii_town_bracket_pc")):
+        for m in rx.finditer(text):
+            if _town_word_ok(m.group("town")) and not _amount_at(text, m.start("pc"), m.end("pc")):
+                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, name)
 
 
 # ---------------------------------------------------------------------------
