@@ -20,6 +20,11 @@ invented.
    "Pa. R.C.P. 1028", "Ohio Civ.R. 12(B)", "Ill. S. Ct. R. 191(a)") and of the Civil Procedure Rules of England and
    Wales ("CPR r 31.16", "CPR Part 24", "CPR PD 57AD", "FPR r 9.15"). A rule number is public law, never a case
    number.
+3. Round 3 (legal lane): treaties, conventions and their protocols by name or by number ("Protocol No. 11 to the
+   Convention", "the Paris Protocol of 23 October 1954", "the German Unification Treaty"; Council of Europe and
+   UN treaty titles). The words before the head word are places, adjectives of places or ordinary words.
+4. Round 3 (legal lane): national courts named with a capital outside A to Z or an ordinal ("İstanbul State
+   Security Court", "12th Assize Court of İstanbul", "Łódź Regional Court").
 """
 from __future__ import annotations
 
@@ -301,11 +306,128 @@ def _rule_prefix(text: str, s: int, jurisdictions: frozenset) -> int:
     return best
 
 
+# Round 3 (legal lane): 3. Treaties, conventions and their protocols by name or number ("Protocol No. 11 to the
+# Convention", "Article 5 § 2 of Protocol No. 11", "the Paris Protocol of 23 October 1954", "the German Unification
+# Treaty", "the European Social Charter", "the Vienna Convention on the Law of Treaties"; the titles of the Council
+# of Europe Treaty Series and of the UN Treaty Series). The words before the head word are places, adjectives of
+# places or ordinary words, never a person: "<Name> Protocol" of a person stays a name.
+_PROTOCOL_NO_RE = re.compile(
+    r"(?<![\w])Protocols?[ \u00a0]+(?i:nos?)\.?[ \u00a0]*\d{1,2}(?:[ \u00a0]*(?:,|and|&)[ \u00a0]*(?:(?i:nos?)\.?[ \u00a0]*)?\d{1,2})*"
+    r"(?:[ \u00a0]+to[ \u00a0]+the[ \u00a0]+(?:European[ \u00a0]+)?Convention(?:[ \u00a0]+on[ \u00a0]+Human[ \u00a0]+Rights)?)?"
+)
+_TREATY_RE = re.compile(
+    r"(?<![\w\-])(?P<words>(?:[A-Z][\w'’\-]*[ \u00a0]+){1,4})(?P<head>Protocols?|Conventions?|Treaty|Treaties|Charter|"
+    r"Covenant|Declaration|Pact)(?![\w])"
+)
+# The title after the head word: "on the Law of Treaties", "of Human Rights", "for the Protection of ...".
+_TREATY_TAIL_RE = re.compile(r"[ \u00a0]+(?:on|of|for|relating[ \u00a0]+to)[ \u00a0]+(?:the[ \u00a0]+)?")
+_TREATY_TAIL_WORD_RE = re.compile(r"(?:(?:of|and|on|for|the|in)[ \u00a0]+)*([A-Z][\w'’\-]*)")
+_TREATY_ADJ_RE = re.compile(r"[A-Z][a-z]+(?:an|ian|ish|ese|ic|ch|ss|i)")
+
+
+def _treaty_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Protocol" in text:
+        out.extend((m.start(), m.end()) for m in _PROTOCOL_NO_RE.finditer(text))
+    if not any(w in text for w in ("Protocol", "Convention", "Treat", "Charter", "Covenant", "Declaration", "Pact")):
+        return out
+    from . import en_cross_guard  # local: these modules import this one
+    from . import locale as lc
+
+    b = lc.bundle("en")
+    def ordinary(w: str) -> bool:
+        low = w.lower()
+        return low in b.places or bool(_TREATY_ADJ_RE.fullmatch(w)) or en_cross_guard.dictionary_word(low) \
+            or (w.isupper() and len(w) > 1)
+
+    for m in _TREATY_RE.finditer(text):
+        words = m.group("words").split()
+        # the name stops at a word that names no place and is no ordinary word (a person, a firm)
+        k = len(words)
+        while k > 0 and (words[k - 1].lower() in ("the", "of", "and") or ordinary(words[k - 1])):
+            k -= 1
+        if k == len(words) or all(w.lower() in ("the", "of", "and") for w in words[k:]):
+            continue  # "Smolnev Protocol", "The Covenant of ...": no modifier of a treaty before the head word
+        start = m.start("words") + len(" ".join(words[:k])) + (1 if k else 0)
+        while text[start:start + 1] in " \u00a0":
+            start += 1
+        end = m.end()
+        # the title after the head word, while its words are ordinary words or places (never a person: "the
+        # Covenant of Ms <name>" ends before the title)
+        t = _TREATY_TAIL_RE.match(text, end)
+        if t is not None:
+            pos, last = t.end(), None
+            for _n in range(7):
+                w = _TREATY_TAIL_WORD_RE.match(text, pos)
+                if w is None or not ordinary(w.group(1)) or w.group(1).lower() in ("mr", "mrs", "ms", "dr", "miss"):
+                    break
+                last = w.end(1)
+                g = re.match(r"[ \u00a0]+", text[last:last + 3])
+                if g is None:
+                    break
+                pos = last + g.end()
+            if last is not None:
+                end = last
+        out.append((start, end))
+    return out
+
+
+# Round 3 (legal lane): 4. Courts named with a word that starts with a capital outside A to Z or with an ordinal
+# ("İstanbul State Security Court", "12th Assize Court of İstanbul", "Łódź Regional Court", "Court of Cassation of
+# Örebro"; the names of national courts in the judgments of the European Court of Human Rights). The court rule of
+# the English rules reads only the capitals A to Z.
+_COURT_HEAD_RE = re.compile(r"(?<![\w])(?:Courts?|Tribunals?)(?![\w])")
+_COURT_BACK_RE = re.compile(r"(\d{1,3}(?:st|nd|rd|th)|[^\W\d_][\w'’\-]*)[ \u00a0]+$")
+_COURT_OF_RE = re.compile(r"[ \u00a0]+(?:of|for|at)[ \u00a0]+(?:the[ \u00a0]+)?((?:[^\W\d_][\w'’\-]*(?:[ \u00a0]+|(?=[\W]|$))){1,4})")
+_COURT_CONNECT = frozenset({"of", "for", "and"})
+
+
+def _court_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Court" not in text and "Tribunal" not in text:
+        return out
+    for m in _COURT_HEAD_RE.finditer(text):
+        start = m.start()
+        pos = m.start()
+        special = False
+        n = 0
+        while n < 6:
+            w = _COURT_BACK_RE.search(text, max(0, pos - 40), pos)
+            if w is None:
+                break
+            tok = w.group(1)
+            if tok[:1].isdigit() or tok[:1].isupper():
+                if tok[:1].isdigit() or not tok[:1].isascii():
+                    special = True
+                start = w.start(1)
+            elif tok.lower() in _COURT_CONNECT and n > 0:
+                pass
+            else:
+                break
+            pos = w.start(1)
+            n += 1
+        end = m.end()
+        of = _COURT_OF_RE.match(text, m.end())
+        if of is not None:
+            words = of.group(1).split()
+            k = 0
+            while k < len(words) and words[k][:1].isupper():
+                k += 1
+            if k:
+                if any(not w[:1].isascii() for w in words[:k]):
+                    special = True
+                last = words[k - 1]
+                end = text.find(last, of.start(1)) + len(last)
+        if special and end > start:
+            out.append((start, end))
+    return out
+
+
 def legal_ref_spans_en(text: str, jurisdictions: frozenset, given: frozenset = frozenset(),
                        fold: Callable[[str], str] = str.lower) -> list[tuple[int, int]]:
-    """The spans of rules 1 and 2 of this module. ``given``: strong given names of the lexicon (folded with
+    """The spans of rules 1 to 4 of this module. ``given``: strong given names of the lexicon (folded with
     ``fold``)."""
-    out: list[tuple[int, int]] = []
+    out: list[tuple[int, int]] = _treaty_spans(text) + _court_spans(text)
     if "ounty" in text or "OUNTY" in text or "arish" in text or "ARISH" in text:
         c = _Ctx(text, jurisdictions, given, fold)
         for m in _COUNTY_KW_RE.finditer(text):

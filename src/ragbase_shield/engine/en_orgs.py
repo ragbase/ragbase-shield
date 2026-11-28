@@ -673,6 +673,8 @@ def drop_contract_terms(text: str, spans: list, title_before, vocab_word=None, b
     for sp in spans:
         if sp.kind == "PERSON" and sp.end in form_ends and form_ends[sp.end] < sp.start:
             continue
+        if sp.kind in ("ORG", "PERSON") and sp.rule not in _STRONG_RULES and legal_prose_body(text, sp, b):
+            continue  # round 3 (legal): a public body, a heading of the law or a bar named by its city
         if sp.kind == "PERSON" and vocab_word is not None and (
                 state_not_person(text[sp.start:sp.end], vocab_word)
                 or (_state_prefix([fold_word(w) for w in _WORD_RE.findall(text[sp.start:sp.end])])
@@ -687,6 +689,63 @@ def drop_contract_terms(text: str, spans: list, title_before, vocab_word=None, b
                 continue
         out.append(sp)
     return out
+
+
+# Round 3 (legal lane): the units of a public administration named by ordinary words ("the Human Rights Legal
+# Service", "the Legal Aid Office", "the Law Reform Commission"). A company rule that reads only ordinary English
+# words of the public dictionary, right before one of these head words, read the first words of a public body.
+_PUBLIC_UNIT_HEADS = frozenset({"service", "services", "office", "department", "unit", "division", "directorate",
+                                "section", "agency", "board", "commission", "committee", "council", "ministry",
+                                "authority", "inspectorate", "bureau", "secretariat", "branch", "fund"})
+_NEXT_HEAD_RE = re.compile(r"[ \u00a0]+([A-Z][a-z]+)\b")
+
+
+# Round 3 (legal lane): the head words of a state body (AMENDMENT_01 state-body list, the police and the armed
+# forces): a company reading of a weak rule ("at Federal Police headquarters": the trigger word "at") that holds
+# one of them is a public body.
+_STATE_WORDS = frozenset({"police", "gendarmerie", "ministry", "prosecutor", "prosecutors", "prosecution",
+                          "procuracy", "procurator", "government", "parliament", "municipality", "prefecture",
+                          "directorate", "governorship", "constabulary", "army", "navy", "ombudsman", "inspectorate"})
+# Adjectives of a branch of the law: "RELEVANT DOMESTIC LAW", "International Law", "Comparative Law" (the headings
+# of the judgments of the European Court of Human Rights) name the law, never a firm.
+_LAW_ADJECTIVES = frozenset({"relevant", "domestic", "international", "national", "civil", "criminal",
+                             "administrative", "constitutional", "comparative", "european", "applicable", "public",
+                             "procedural", "substantive", "statutory", "customary", "ecclesiastical", "canon",
+                             "humanitarian", "community", "union", "federal", "regional", "local", "municipal",
+                             "military", "penal"})
+_LAW_HEADS = frozenset({"law", "laws", "legal", "practice"})
+
+
+def legal_prose_body(text: str, sp, b=None) -> bool:
+    """Round 3 (legal): the reading ``sp`` of a weak name rule is a public body or a word of the law, not a private
+    name: a company of ordinary words before a public unit ("the Human Rights Legal Service"), a company that holds
+    the head word of a state body ("Federal Police"), a branch of the law ("RELEVANT DOMESTIC LAW"), or a person
+    named "<city> Bar" (the bar of a city: "of the Geneva Bar")."""
+    surface = text[sp.start:sp.end]
+    words = [fold_word(w) for w in _WORD_RE.findall(surface)]
+    if not words:
+        return False
+    if sp.kind == "PERSON":
+        if len(words) == 2 and words[1] == "bar" and b is not None and words[0] in b.places:
+            return True
+        return False
+    if public_unit_before(text, sp.start, sp.end):
+        return True
+    if any(w in _STATE_WORDS for w in words):
+        return True
+    return words[-1] in _LAW_HEADS and words[0] in _LAW_ADJECTIVES
+
+
+def public_unit_before(text: str, start: int, end: int) -> bool:
+    """Round 3 (legal): ``text[start:end]`` holds only ordinary English words and the next word is the head word of a
+    public unit, so the span is the first part of the name of a public body."""
+    m = _NEXT_HEAD_RE.match(text, end)
+    if m is None or m.group(1).lower() not in _PUBLIC_UNIT_HEADS:
+        return False
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+
+    words = _WORD_RE.findall(text[start:end])
+    return bool(words) and all(en_cross_guard.dictionary_word(fold_word(w)) for w in words)
 
 
 # ------------------------------------------------------------------------------------------------- 4. US state names
@@ -768,6 +827,20 @@ def building_led(text: str, s: int, e: int, rule: str) -> bool:
 
 
 _PLACE_NOUN_AFTER_RE = re.compile(r"[  ](?:County|COUNTY|Parish|PARISH|Borough|BOROUGH|Township|TOWNSHIP)\b")
+
+
+_PLACE_PREP_BEFORE_RE = re.compile(r"(?:\b(?:in|at|from|of|near|to|into|outside|inside|around)|,)[ \u00a0]+$")
+
+
+def place_short_form(text: str, s: int, e: int, full: Optional[str], b=None) -> bool:
+    """Round 3 (legal): a one-word dictionary match of a known company of several words that is a place written as
+    a place ("a lawyer practising in Istanbul" when the company is "Istanbul Technical University"): the town, not
+    the company."""
+    if not full or len(full.split()) < 2 or not _WORD_RE.fullmatch(text, s, e) or b is None:
+        return False
+    if fold_word(text[s:e]) not in b.places:
+        return False
+    return _PLACE_PREP_BEFORE_RE.search(text, max(0, s - 12), s) is not None
 
 
 def place_after_short_form(text: str, s: int, e: int) -> bool:

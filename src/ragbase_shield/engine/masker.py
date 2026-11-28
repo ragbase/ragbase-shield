@@ -32,6 +32,7 @@ from typing import Callable, Iterable, Optional
 from . import detectors as det
 from . import directory as dr
 from . import en_cross_guard as cg
+from . import en_legal_prose as enlp
 from . import en_model_legal as eml
 from . import en_orgs
 from . import en_people as enp
@@ -2006,6 +2007,9 @@ class Masker:
         surface = text[c.start:c.end]
         if c.kind == "ORG" and c.source != "rule" and en_orgs.place_after_short_form(text, c.start, c.end):
             return True
+        if c.kind == "ORG" and c.source != "rule" and en_orgs.place_short_form(
+                text, c.start, c.end, getattr(c, "full_text", None), lc.bundle("en")):
+            return True  # round 3 (legal): "practising in Istanbul" with a company "Istanbul Technical University"
         if c.kind == "PERSON" and en_orgs.state_not_person(surface, lc.plain_vocab_word):
             return True
         if not terms.covers(surface):
@@ -2108,6 +2112,9 @@ class Masker:
                 if c.end >= e:
                     c.start = s
             out.append(_Cand(s, e, "PERSON", "rule", 5, rule="rank_person"))
+        for s, e, kind, rule in enlp.rule_spans(text):  # round 3 (legal lane): court and EU legal prose
+            if not protected.overlaps(s, e) and not code_like.overlaps(s, e):
+                out.append(_Cand(s, e, kind, "rule", 4 if rule in ("apposition", "named_body") else 5, rule=rule))
         return out
 
     def _en_r2_person_forms(self, text: str, persons: list, cand, mentions=()) -> list[_Cand]:
