@@ -351,9 +351,9 @@ def _field_matches(text: str):
     last = -1
     for c in _COLON_RE.finditer(text):
         lo = max(last, c.start() - 60, 0)
-        m = _FIELD_RE.search(text, lo, min(len(text), c.end() + 3))
+        m = _FIELD_RE.search(text, lo, min(len(text), c.end() + 40))
         while m is not None and m.end() <= c.start():
-            m = _FIELD_RE.search(text, m.end(), min(len(text), c.end() + 3))
+            m = _FIELD_RE.search(text, m.end(), min(len(text), c.end() + 40))
         if m is not None and m.start() <= c.start() < m.end():
             last = m.end()
             yield m
