@@ -957,7 +957,11 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     # the language ("Acme independent", "Acme center-store": a company name and the sentence that follows it)
     lower = [w for w, f in zip(words, folded) if w[0].islower() and f not in L.connect and f not in _PARTICLES]
     if words[-1][0].islower() and fold_word(words[-1]) not in L.legal_forms:
-        return False
+        # 0.4.6 (English set): a company name of another language may end in lower case when its legal form
+        # follows ("Becvanska ocel a.s.", "Kovar obchod s.r.o."): the form is the evidence of the name's end
+        if not (L.dict_vocab and (_cue_after(text, e, kind, L) or _dotted_form_after(text, e, L))
+                and not _en_dictionary_word(fold_word(words[-1]), L)):
+            return False
     return len(lower) <= len(words) // 2
 
 
@@ -967,6 +971,21 @@ _SENT_START_RE = re.compile(r"(?:^|[.!?…:\n]|\n[ \t]*[-*•\d.)]+)[\s\u00a0\"�
 def _sentence_start(text: str, s: int) -> bool:
     """0.4.6: the word at ``s`` opens a sentence, a line or a list item (a capital there says nothing)."""
     return bool(_SENT_START_RE.search(text[max(0, s - 6):s]))
+
+
+# 0.4.6: a legal form written with dots after a company name ("a.s.", "s.r.o.", "S.A.", "sp. z o.o.", "d.o.o.")
+_DOTTED_FORM_RE = re.compile(r"[ \u00a0]*,?[ \u00a0]*((?:[A-Za-z]{1,4}\.[ \u00a0]?){1,4}(?:o\.o\.)?)")
+_EXTRA_FORMS = frozenset({"as", "sro", "spzoo", "doo", "dd", "kft", "zrt", "nyrt", "eood", "ood", "ead", "ad", "sa",
+                          "srl", "sl", "slu", "spa", "sas", "sarl", "bv", "nv", "ag", "kg", "se", "oy", "oyj", "ab",
+                          "aps", "asa", "uab", "sia", "ou", "plc", "ltd", "inc", "llc", "vzw", "asbl", "sc", "scs"})
+
+
+def _dotted_form_after(text: str, e: int, L: Lists) -> bool:
+    m = _DOTTED_FORM_RE.match(text, e)
+    if m is None:
+        return False
+    f = re.sub(r"[^a-z]", "", m.group(1).lower())
+    return bool(f) and (f in _EXTRA_FORMS or f in L.legal_forms)
 
 
 def _en_dictionary_word(f: str, L: Lists) -> bool:

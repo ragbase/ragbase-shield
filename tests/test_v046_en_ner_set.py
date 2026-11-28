@@ -625,3 +625,12 @@ def test_an_initial_before_a_name_the_rules_read_joins_the_name_of_the_english_s
     assert [text[m.start:m.end] for m in kept] == ["M. Quintanar Velloso"]
     assert mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.95)], rule_spans=[(rs, re_, "PERSON")],
                         lang="en") == []  # the multilingual path keeps the rule span alone
+
+
+def test_a_foreign_company_name_ending_in_lower_case_before_its_legal_form_is_kept():
+    text = "The supplier Hradlecka ocel a.s. sold the plant; the Quillmore independent review followed."
+    a = _find(text, "Hradlecka ocel")
+    b = _find(text, "Quillmore independent")
+    spans = [(a[0], a[1], "ORG", "urchade:company", 0.9), (b[0], b[1], "ORG", "urchade:company", 0.9)]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True)}
+    assert kept == {"Hradlecka ocel"}
