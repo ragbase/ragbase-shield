@@ -31,7 +31,7 @@ from typing import Iterator, Optional
 from . import locale as lc
 from .normalize import fold_word
 
-__all__ = ["short_text_names", "name_like"]
+__all__ = ["short_text_names", "name_like", "id_label_words"]
 
 _SP = "[  ]"
 _L = "A-Za-zÀ-ɏ"

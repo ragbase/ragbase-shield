@@ -430,7 +430,6 @@ _DIRS = r"(?:North|South|East|West|Northeast|Northwest|Southeast|Southwest|NE|NW
 _CAP = r"(?:[A-Z][A-Za-zÀ-ɏ'’\-]*|\d{1,3}(?:st|nd|rd|th|ème|e)|[A-Z]\.)"
 _STREET = (r"(?:" + _DIRS + _SP + r")?(?:" + _CAP + _SP + r"+){1,4}(?:" + _TYPES_ALT + r")\.?(?:" + _SP + r"+"
            + _DIRS + r"\.?)?(?![\w])")
-_STREET0 = r"(?:Street|Road|Lane|Marg|Gali|Galli|Broadway)(?![\w])"  # a street word alone ("Street No. 5")
 _UNIT = (r"(?:,?" + _SP + r"*(?:Apt|Apartment|Unit|Suite|Ste|Flat|Floor|Fl|Room|Rm|Bldg|Building|Block|#)\.?"
          + _SP + r"*#?[A-Za-z0-9][\w\-]{0,5})")
 _NUM_FIRST_RE = re.compile(
