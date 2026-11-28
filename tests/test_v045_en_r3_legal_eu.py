@@ -118,3 +118,18 @@ def test_eu_bodies_journals_and_referring_courts_are_protected():
               "OJ C , C/2025/4123", "Belgisch Staatsblad"):
         assert v in kept, v
     assert not any("Banco" in v or "Ostrado" in v or "Brunetti" in v for v in kept)
+
+
+def test_a_national_court_in_its_own_language_and_its_later_uses_are_protected():
+    from ragbase_shield.engine.protect_refs_en import legal_ref_spans_en
+
+    text = ("Zagyvaparti applied to the Szolnoki Törvényszék Cégbírósága ( Company "
+            "Registration Court , Hungary ) . An appeal lies before the Kúria ( Supreme Court , Hungary ) . The "
+            "Kúria asks whether . The Amtsgericht Lindwerder ( Local Court , Lindwerder ) decided ; the "
+            "Amtsgericht Lindwerder stayed the proceedings . The case of the Brennick Holdings ( Court of Appeal ) "
+            "failed .\n")
+    kept = [text[s:e] for s, e in legal_ref_spans_en(text, frozenset())]
+    assert "Szolnoki Törvényszék Cégbírósága ( Company Registration Court , Hungary )" in kept
+    # the name alone is protected at each of its uses (the first one inside the whole first mention)
+    assert kept.count("Kúria") == 2 and kept.count("Amtsgericht Lindwerder") == 2
+    assert not any("Brennick" in v for v in kept)  # a company before a court in brackets is no court

@@ -501,7 +501,9 @@ _NATIVE_COURT_STEMS = ("sud", "sąd", "soud", "súd", "sodišč", "gericht", "ho
                        "byret", "hovrätt", "tingsrätt", "domstol", "oikeus", "areios", "curia", "kúria", "bíróság",
                        "curtea", "judecătoria", "teismas", "tiesa", "kohus", "trybunał", "vrhovni", "ustavni",
                        "rechtbank", "dikastirio", "efeteio", "protodikeio", "symvoulio", "rada", "soudní", "súdny",
-                       "rett", "rätt", "rétt", "dómstóll")
+                       "rett", "rätt", "rétt", "dómstóll", "juzgado", "audiencia", "törvényszék", "ítélőtábla",
+                       "kúria", "naczelny", "okresný", "krajský", "višje", "okrožno", "supremo", "relação",
+                       "amtsgericht", "landgericht", "oberlandesgericht", "finanzgericht", "sozialgericht")
 # an acronym of the court in brackets, also in quotes ("the Employment Appeal Tribunal (“EAT”)", "(ECJ)")
 _COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Cassation|Justice|Appeal|State|Tribunal|Union|Rights)[ \u00a0]*\("
                                r"[“\"‘']?(?P<n>[A-Z]{2,6})[”\"’']?\)")
@@ -582,12 +584,50 @@ _REFERRING_COURT_RE = re.compile(
 _REFERRING_EN_RE = re.compile(r"(?<![\w])(?:Court|Tribunal|Council[ \u00a0]+of[ \u00a0]+State|Kúria)(?![\w])")
 
 
+# A national court named in its own language, then its English name in brackets ("the Szolnoki Törvényszék
+# Cégbírósága ( Company Registration Court , Hungary )", "the Kúria ( Supreme Court , Hungary )"): the native name
+# holds a court word of a member state, and its later uses ("the Kúria asks whether") stay readable too.
+_BRACKET_COURT_RE = re.compile(r"\([ \u00a0]*(?:[A-Z][\w'’\-]*[ \u00a0]+){0,6}(?:Court|Tribunal|Council[ \u00a0]+of[ \u00a0]+State)"
+                               r"(?![\w])[^()\n]{0,90}?\)")
+_NATIVE_NAME_RE = re.compile(r"[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][^()\n;]{0,90}?(?=[ \u00a0]*\Z)")
+
+
+def _native_court_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    names: set[str] = set()
+    for m in _BRACKET_COURT_RE.finditer(text):
+        k = max(text.rfind("the ", max(0, m.start() - 100), m.start()),
+                text.rfind("The ", max(0, m.start() - 100), m.start()))
+        if k < 0:
+            continue
+        n = _NATIVE_NAME_RE.match(text, k + 4, m.start())
+        if n is None:
+            continue
+        name = n.group().strip(" \u00a0")
+        low = name.lower()
+        if not name or name[:1].isdigit() or not any(st in low for st in _NATIVE_COURT_STEMS):
+            continue
+        out.append((n.start(), m.end()))
+        if len(name) >= 4:
+            names.add(name)
+    for name in names:
+        i = text.find(name)
+        while i >= 0:
+            j = i + len(name)
+            if (i == 0 or not text[i - 1].isalnum()) and (j >= len(text) or not text[j].isalnum()):
+                out.append((i, j))
+            i = text.find(name, j)
+    return out
+
+
 def _eu_body_spans(text: str) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for rx, gate in ((_EU_AGENCY_RE, _EU_AGENCY_KEYS), (_JOURNAL_RE, _JOURNAL_KEYS),
                      (_MUNICIPALITY_RE, _MUNICIPALITY_KEYS)):
         if any(g in text for g in gate):
             out.extend((m.start(), m.end()) for m in _at_keys(text, gate, rx))
+    if "(" in text and ("Court" in text or "Tribunal" in text or "Council of State" in text):
+        out.extend(_native_court_spans(text))
     if "from the" in text and "(" in text:
         for m in _REFERRING_COURT_RE.finditer(text):
             if _REFERRING_EN_RE.search(m.group("en")) and not re.search(r"\d", m.group("n")[:3]):
