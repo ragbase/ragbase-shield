@@ -386,6 +386,19 @@ def _by_matches(text: str):
             yield m
 
 
+# the first letters of the words that start a sign-off and a greeting (as written) (speed: each
+# pattern is tried only at the words that hold one, ``detectors._scan_at_stems``)
+_SIGNOFF_STEMS = ("regards", "wishes", "sincerely", "yours", "respectfully", "cordially", "cheers", "thank", "best",
+                  "warm", "love", "take", "with", "gratefully", "all", "until", "signed", "many", "kind")
+_GREET_STEMS = ("Dear", "Hello", "Hi", "Hey", "Greetings", "Good", "Welcome", "Congrat", "Thank", "Many")
+
+
+def _det():
+    from . import detectors as det  # here: detectors imports modules that import this one
+
+    return det
+
+
 _SPEECH_NEAR_RE = re.compile(r"[^\n:]{0,70}?(?::|\b(?:wrote|writes|said|says|replied|replies|asked|asks|added|adds|"
                              r"exclaimed|whispered|shouted|joked|laughed|smiled|sighed|nodded|told|tells|emailed|"
                              r"texted|messaged)\b)")
@@ -409,7 +422,7 @@ _CONTACT_BRACKET_RE = re.compile(
 
 def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 1. greetings
-    for m in _GREET_RE.finditer(text):
+    for m in _det()._scan_at_stems(_GREET_RE, text, (), _GREET_STEMS):
         r = _run(text, m.end(), 3, loose=True)
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
@@ -418,7 +431,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
     # 2. sign-offs: the name alone on the next line (or before ", role"), or at the end of the same line
-    for m in _SIGNOFF_RE.finditer(text):
+    for m in _det()._scan_at_stems(_SIGNOFF_RE, text, _SIGNOFF_STEMS):
         p = m.end()
         r = _run(text, p, 5, loose=True)
         if not r:
@@ -490,7 +503,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             yield r[0], r[1], "short_speaker"
     # 6. self-introductions
     for rx in (_SELF_RE, _I_COMMA_RE):
-        for m in rx.finditer(text):
+        for m in (rx.finditer(text) if rx is _SELF_RE or "I," in text else ()):
             r = _run(text, m.end(), 3)
             if not r:
                 continue
