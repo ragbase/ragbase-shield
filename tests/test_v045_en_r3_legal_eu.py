@@ -100,3 +100,21 @@ def test_institutions_and_member_states_stay_readable():
     out, spans = _mask(text)
     assert not _values(spans, "ORG")
     assert out == text
+
+
+def test_eu_bodies_journals_and_referring_courts_are_protected():
+    from ragbase_shield.engine.protect_refs_en import legal_ref_spans_en
+
+    text = ("JUDGMENT OF THE GENERAL COURT ( Fourth Chamber , Extended Composition ) . The European Union "
+            "Intellectual Property Office ( EUIPO ) and the European Medicines Agency ( EMA ) replied . Officials of "
+            "the Directorate-General for Competition and of DG MOVE acted .\nREQUEST for a preliminary ruling under "
+            "Article 267 TFEU from the Consiglio di Stato ( Council of State , Italy ) and from the Banco Ostrado "
+            "( Ostrado Bank ) .\nIn proceedings Edilvalle Brunetti S.r.l. v Comune di Castelpiano , Article 47 of the "
+            "Charter ( ' the Charter ' ) applies . ( 1 ) OJ C , C/2025/4123 , 12.9.2025 ; Belgisch Staatsblad of 31 "
+            "May 2018 .\n")
+    kept = [text[s:e] for s, e in legal_ref_spans_en(text, frozenset())]
+    for v in ("Fourth Chamber", "Extended Composition", "EUIPO", "EMA", "Directorate-General for Competition",
+              "DG MOVE", "Consiglio di Stato ( Council of State , Italy )", "Comune di Castelpiano", "the Charter",
+              "OJ C , C/2025/4123", "Belgisch Staatsblad"):
+        assert v in kept, v
+    assert not any("Banco" in v or "Ostrado" in v or "Brunetti" in v for v in kept)

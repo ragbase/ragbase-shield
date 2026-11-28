@@ -174,3 +174,60 @@ def test_headings_of_the_law_police_and_amounts_are_no_names():
     out, spans = _mask(text)
     assert not _values(spans, "ORG") and not _values(spans)
     assert out == text
+
+
+def _protected(text: str) -> list[str]:
+    from ragbase_shield.engine.protect_refs_en import legal_ref_spans_en
+
+    return [text[s:e] for s, e in legal_ref_spans_en(text, frozenset())]
+
+
+def test_the_convention_and_the_bodies_of_the_court_are_protected():
+    # protected text is never masked, also not by a model find: "the Convention" defined in brackets would else
+    # become a name and spread to every "Article 6 of the Convention"
+    text = ("1. The case originated in an application (no. 10101/30) against Ruritania lodged under Article 34 of "
+            "the Convention for the Protection of Human Rights and Fundamental Freedoms (“the Convention”) "
+            "by Mr Orvan Telk. It was referred by the European Commission of Human Rights (“the Commission”)."
+            " The Commission (First Chamber) gave notice; the Grand Chamber, the Chamber, the Registry, the Section "
+            "Registrar and the Committee of Ministers acted. The Convention Centre Quellbridge and the Kestrel "
+            "Chamber of Merchants replied. The Regional Court (Sąd Okręgowy) and the Court of Cassation "
+            "(Yargıtay) ruled; the Supreme Court (Judge Varka) sat.\n")
+    kept = _protected(text)
+    for v in ("the Convention", "European Commission of Human Rights", "Commission", "First Chamber",
+              "Grand Chamber", "Chamber", "Registry", "Section Registrar", "Committee of Ministers",
+              "Sąd Okręgowy", "Yargıtay"):
+        assert v in kept, v
+    assert not any("Centre" in v or "Merchants" in v or "Varka" in v for v in kept)
+
+
+def test_cited_cases_of_the_court_are_protected_but_not_the_case_itself():
+    text = ("CASE OF TELK v. RURITANIA\n\n(Application no. 10101/30)\n\nIn the case of Telk v. Ruritania,\n"
+            "1. The case originated in an application (no. 10101/30) against Ruritania lodged by a Ruritanian "
+            "national, Mr Orvan Telk (\u201cthe applicant\u201d).\n"
+            "2. See Varrow and Others v. the United Kingdom [GC], nos. 11111/01 and 11112/01, ECHR 2006-VI; Brannoc "
+            "v. Ireland, 9 October 1979, § 24, Series A no. 32; Quist v. Ruritania, cited above, § 61; "
+            "Delmas v. Bosnia and Herzegovina (dec.), no. 1234/06; "
+            "compare Telk v. Ruritania (dec.), no. 10101/30, 2 March 2031.\n")
+    kept = _protected(text)
+    for v in ("Varrow and Others v. the United Kingdom [GC], nos. 11111/01 and 11112/01", "ECHR 2006-VI",
+              "Brannoc v. Ireland", "Series A no. 32", "Quist v. Ruritania",
+              "Delmas v. Bosnia and Herzegovina (dec.), no. 1234/06"):
+        assert v in kept, v
+    # the title of the case, its first line and its own earlier decision name the applicant
+    assert not any("Telk" in v for v in kept)
+    out, spans = _mask(text)
+    assert "Telk" not in out and "10101/30" not in out
+    assert "Varrow and Others v. the United Kingdom" in out and "Quist v. Ruritania" in out
+
+
+def test_state_bodies_and_rules_of_procedure_are_protected():
+    text = ("The Prime Minister and the Treasury replied, and members of Parliament voted; the Government submitted "
+            "that the Ministry of the Interior, the Secretary of State for the Home Department, the Council of State "
+            "and the Grand National Assembly agreed. Under the Rules of Procedure (Army) 1972 the Public "
+            "Prosecutor's Office acted. Parliament Street Holdings Ltd and the Government Hill Partnership sued.\n")
+    kept = _protected(text)
+    for v in ("Prime Minister", "Treasury", "Parliament", "Government", "Ministry of the Interior",
+              "Secretary of State for the Home Department", "Council of State", "Grand National Assembly",
+              "Rules of Procedure (Army) 1972", "Public Prosecutor's Office"):
+        assert v in kept, v
+    assert not any("Street" in v or "Hill" in v for v in kept)
