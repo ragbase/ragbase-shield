@@ -295,7 +295,7 @@ _BY_RE = re.compile(
 _SPEAKER_RE = re.compile(r"(?m)^[  \t>*\-•]*(?=[A-Z])")
 _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[  ]+(?=[A-Z])")
 _SPEECH_AFTER_RE = re.compile(
-    r"(?:[  ]*\([^)\n]{1,30}\))?[  ]*(?:(?P<colon>:)[  ]*(?=['\"“‘A-Z(\[])|[  ]+(?:wrote|writes|said|says|"
+    r"(?:[  ]*\([^)\n]{1,30}\))?(?:[  ]*@[  ]*\d{1,2}:\d{2}(?::\d{2})?(?:[  ]?[AaPp][Mm])?)?[  ]*(?:(?P<colon>:)[  ]*(?=['\"“‘A-Za-z(\[])|[  ]+(?:wrote|writes|said|says|"
     r"replied|replies|asked|asks|added|adds|noted|notes|explained|explains|commented|comments|responded|"
     r"responds|stated|states|remarked|answered|answers|shared|shares|posted|posts|mentioned|mentions|reported|"
     r"reports|confirmed|confirms|suggested|suggests|argued|argues|insisted|insists|invites|invited|announced|"
@@ -324,7 +324,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 2. sign-offs: the name alone on the next line (or before ", role"), or at the end of the same line
     for m in _SIGNOFF_RE.finditer(text):
         p = m.end()
-        r = _run(text, p, 4, loose=True)
+        r = _run(text, p, 5, loose=True)
         if not r:
             continue
         s, e, n = r
@@ -344,7 +344,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 3. field labels
     for m in _FIELD_RE.finditer(text):
         lab = m.group("lab").lower()
-        r = _run(text, m.end(), 4, loose=True)
+        r = _run(text, m.end(), 5, loose=True)
         if not r:
             continue
         s, e, n = r
@@ -448,7 +448,7 @@ def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
                 if _POSS_RE.match(text, words[j - 1].end()):
                     break  # "Larchmont Vale's Head": the possessive ends the name
             if j - k >= 2 and any(not _plain(w.group()) for w in words[k:j]):
-                s, e = words[k].start(), words[min(j, k + 4) - 1].end()
+                s, e = words[k].start(), words[min(j, k + 5) - 1].end()
                 if not _THE_BEFORE_RE.search(text, max(0, s - 12), s) and _ORG_AFTER_RE.match(text, e) is None:
                     yield s, e, "short_pair"
             k = j + 1 if j == k else j

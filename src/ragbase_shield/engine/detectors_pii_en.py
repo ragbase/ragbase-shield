@@ -221,7 +221,7 @@ def _code_ok(v: str, text: str = "", start: int = 0) -> bool:
 
 
 _CHAIN_CODE_RE = re.compile(
-    r"(?<![\w\-./@#])(?:[A-Z]{5}|[A-Z0-9]{0,7}\d[A-Z0-9]{0,7})(?P<sep>[ .\- ]|[  ][\-–][  ])[A-Z0-9]{1,8}(?:(?P=sep)[A-Z0-9]{1,8}){1,4}"
+    r"(?<![\w\-./@#])(?:[A-ZÀ-Þ]{5}|[A-Z0-9]{0,7}\d[A-Z0-9]{0,7})(?P<sep>[ .\- ]|[  ][\-–][  ])[A-Z0-9]{1,8}(?:(?P=sep)[A-Z0-9]{1,8}){1,4}"
     r"(?![\w@]|[\-.][A-Za-z0-9])")
 
 
@@ -310,10 +310,22 @@ def _id_value(v: str) -> bool:
     return digits >= 1 and letters >= 1 and len(v.replace(" ", "")) >= 5
 
 
+# the value written before its label word ("bring your 51207733 driver's license", "AB1234567 passport")
+_CUE_AFTER_RE = re.compile(
+    r"(?<![\w\-./@])(?P<v>\d{6,20}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,20})" + _SP + r"+(?i:"
+    r"(?:driv(?:er|ing|ers|er['’]s)" + _SP + r"?licen[cs]e|passport|(?:national" + _SP + r")?id(?:entity)?" + _SP
+    + r"card|national" + _SP + r"id|tax" + _SP + r"(?:id|number|identification)|social" + _SP
+    + r"(?:security|insurance)" + _SP + r"(?:number|no)|licen[cs]e" + _SP + r"(?:number|no))\b)")
+
+
 def find_cued_values(text: str) -> Iterator[Candidate]:
     """Rule 3: the value after a label word (see the module notes)."""
     if not any(c.isdigit() for c in text):
         return
+    for m in _CUE_AFTER_RE.finditer(text):
+        v = m.group("v")
+        if v.isdigit() or _code_ok(v, text, m.start()):
+            yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
     for m in _CUE_RE.finditer(text):
         g = _GAP_RE.match(text, m.end())
         p = g.end() if g else m.end()

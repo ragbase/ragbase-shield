@@ -125,6 +125,14 @@ def test_values_after_label_words_are_masked(text, value):
     assert_gone(value, masked(text))
 
 
+@pytest.mark.parametrize("text,value", [
+    ("Bring your 51207733 driver's license to the desk.", "51207733"),
+    ("Keep XK7714302 passport details safe.", "XK7714302"),
+])
+def test_value_before_its_label_word_is_masked(text, value):
+    assert_gone(value, masked(text))
+
+
 def test_label_word_needs_a_value_shape():
     out = masked("The licence fee of 500 is due in 2026.")
     assert_kept("licence fee of 500", out)
@@ -207,6 +215,9 @@ def test_email_address_field_is_no_postal_address():
     ("Report by Zarvenka Quillfeather (email: zq@example.test).", "Zarvenka Quillfeather"),
     ("The analyst, Kaverion Thistlewood, reviewed the file.", "Kaverion Thistlewood"),
     ("Dear Venere Rill, please sign the form.", "Venere Rill"),
+    ("Kaverion @ 10:32: the files are ready for review", "Kaverion"),
+    ("Full name: Zarvenka Ottrella Kaverion Quillfeather Thistlewood\nAge: 41", "Zarvenka Ottrella Kaverion "
+                                                                               "Quillfeather Thistlewood"),
 ])
 def test_names_of_short_texts_are_masked(text, name):
     out = masked(text)
