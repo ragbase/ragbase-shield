@@ -1688,7 +1688,8 @@ class Masker:
         try:
             if votes is not None:  # 0.4.6: the English set (its votes, its kinds)
                 merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
-                                      known_values=known_values, votes=votes, model_kinds=mg.EN_SET_KINDS)
+                                      known_values=known_values, votes=votes, model_kinds=mg.EN_SET_KINDS,
+                                      **ner_en.MERGE_KW)
             else:
                 merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
                                       known_values=known_values)

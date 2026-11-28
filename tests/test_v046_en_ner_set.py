@@ -393,3 +393,53 @@ def test_member_thresholds_are_at_least_the_floor():
         for kind, v in m.solo:
             assert v >= m.vote_min(kind)
         assert {k for _l, k in m.labels} <= set(ne.EN_KINDS) | {""}
+
+
+def test_a_postcode_alone_of_the_english_set_needs_a_postcode_shape():
+    text = "Post it to ZZ9 9ZZ or to 99999-0001; the fee was 2026 in total, and 12 more."
+    spans = [(*_find(text, "ZZ9 9ZZ"), "ADDRESS", "knowledgator:location zip", 0.8),
+             (*_find(text, "99999-0001"), "ADDRESS", "urchade:postal code", 0.8),
+             (*_find(text, "2026"), "ADDRESS", "knowledgator:location zip", 0.8),
+             (*_find(text, "12"), "ADDRESS", "knowledgator:location zip", 0.8)]
+    kept = mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS)
+    assert {text[m.start:m.end] for m in kept} == {"ZZ9 9ZZ", "99999-0001"}
+    # an address find that is not a postcode keeps the street check ("Dunbrook" alone is no address)
+    town = "It is near Dunbrook."
+    assert mg.merge_ner(town, [(*_find(town, "Dunbrook"), "ADDRESS", "urchade:full address", 0.9)], lang="en",
+                        model_kinds=mg.EN_SET_KINDS) == []
+
+
+def test_a_one_word_name_after_a_name_field_label_passes():
+    text = "Registration form\nFirst Name: Quillara\nCity: Dunbrook"
+    s, e = _find(text, "Quillara")
+    kept = mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.7)], lang="en")
+    assert [text[m.start:m.end] for m in kept] == ["Quillara"]
+    plain = "We met Quillara today."
+    s, e = _find(plain, "Quillara")
+    assert mg.merge_ner(plain, [(s, e, "PERSON", "urchade:person", 0.7)], lang="en") == []
+
+
+def test_a_voted_one_word_name_passes_and_an_ordinary_word_does_not():
+    text = "Thanks again, Quillara wrote back."
+    s, e = _find(text, "Quillara")
+    spans = [(s, e, "PERSON", "knowledgator:name", 0.8)]
+    votes = {(s, e): frozenset({"knowledgator", "urchade"})}
+    assert mg.merge_ner(text, spans, lang="en", votes=votes) == []  # the default keeps the old guard
+    kept = mg.merge_ner(text, spans, lang="en", votes=votes, vote_one_word_min=0.6)
+    assert [text[m.start:m.end] for m in kept] == ["Quillara"]
+    assert mg.merge_ner(text, spans, lang="en", votes={(s, e): frozenset({"urchade"})}, vote_one_word_min=0.6) == []
+    word = "The Harvest wrote back."
+    s, e = _find(word, "Harvest")
+    assert mg.merge_ner(word, [(s, e, "PERSON", "knowledgator:name", 0.9)], lang="en",
+                        votes={(s, e): frozenset({"knowledgator", "urchade"})}, vote_one_word_min=0.6) == []
+
+
+def test_court_formations_and_court_acronyms_found_by_the_set_stay_readable(fake_set):
+    fake_set([("Grand Chamber", "ORG", "urchade:organization", 0.9, ("knowledgator", "urchade")),
+              ("EAT", "ORG", "urchade:organization", 0.9, ("knowledgator", "urchade")),
+              ("Halvorne Mutual", "ORG", "urchade:organization", 0.9, ("knowledgator", "urchade"))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask("The Employment Appeal Tribunal (“EAT”) dismissed the appeal of Halvorne Mutual. The case was "
+               "then referred to the Grand Chamber. The EAT had found no error.")
+    assert "Grand Chamber" in r.text and r.text.count("EAT") == 2, r.text
+    assert "Halvorne" not in r.text, r.text

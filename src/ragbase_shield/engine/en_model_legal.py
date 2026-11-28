@@ -310,16 +310,53 @@ def public_body_words(surface: str) -> bool:
     return True
 
 
+# 0.4.6 (round 3, lane "ner"): the formations of the European Court of Human Rights as its judgments name them
+# ("the Grand Chamber", "the First Section", "a Chamber of the Second Section", "the plenary Court", "a Committee
+# of three judges"): parts of a court, never a private name.
+_FORMATION_RE = re.compile(
+    r"(?i)(?:the[ ]+|a[ ]+)?(?:grand[ ]+chamber|plenary(?:[ ]+court)?|"
+    r"(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)[ ]+section|"
+    r"chamber(?:[ ]+of[ ]+the[ ]+(?:first|second|third|fourth|fifth)[ ]+section)?|"
+    r"committee[ ]+of[ ]+(?:three|five|seven)[ ]+judges)")
+# an acronym defined in brackets right after a name ("Employment Appeal Tribunal (“EAT”)")
+_DEF_OPEN_RE = re.compile(r"[(\[][ ]*[“\"'‘]?[ ]*$")
+
+
+def court_formation(surface: str) -> bool:
+    """True when ``surface`` names a formation of a court (see ``_FORMATION_RE``)."""
+    s = _SPACES_RE.sub(" ", surface.strip().strip("\"“”'‘’()[],.;:")).strip()
+    return bool(s) and len(s) <= 60 and _FORMATION_RE.fullmatch(s) is not None
+
+
+def court_acronym(text: str, s: int, e: int) -> bool:
+    """True when ``text[s:e]`` is the acronym of a court or tribunal name defined right before it in brackets:
+    the acronym is the initials of court words ("Employment Appeal Tribunal (“EAT”)", "Upper Tribunal (“UT”)")."""
+    surface = text[s:e]
+    if not (2 <= len(surface) <= 8 and surface.isalpha() and surface.isupper()):
+        return False
+    m = _DEF_OPEN_RE.search(text, max(0, s - 6), s)
+    if m is None:
+        return False
+    words = _WORD_RE.findall(text[max(0, m.start() - 100):m.start()])[-8:]
+    for k in range(len(words), 0, -1):
+        tail = words[-k:]
+        initials = "".join(w[0].upper() for w in tail if w.lower() not in _FUNCTION_WORDS)
+        if initials == surface and court_words_only(" ".join(tail)):
+            return True
+    return False
+
+
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
     """True when a model name find (PERSON or ORG) of English text is law, not a name: a role label, a find over
-    a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), or a name made only of
-    court words. Finds of other kinds are never dropped here."""
+    a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), a name made only of
+    court words, a formation of a court, or the acronym of a court defined in brackets. Finds of other kinds are
+    never dropped here."""
     if kind not in _NAME_KINDS:
         return False
     if _overlaps_legal(text, s, e, spans):
         return True
     surface = text[s:e]
-    if role_label(surface):
+    if role_label(surface) or court_formation(surface) or court_acronym(text, s, e):
         return True
     # "the Respondents": the model span may leave "the" outside; the label alone is checked above
     return court_words_only(surface) or public_body_words(surface)

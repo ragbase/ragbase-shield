@@ -115,6 +115,16 @@ MODELS: dict[str, ModelSpec] = {
         allow_patterns=("gliner_config.json", "pytorch_model.bin", "tokenizer*.json", "special_tokens_map.json"),
         licence_page="https://huggingface.co/knowledgator/gliner-pii-large-v1.0 (license: apache-2.0)",
     ),
+    # 0.4.6: the small sibling of the PII model above (DeBERTa-v3-small encoder, span level), measured as a cheaper
+    # member of the English set; not downloaded by default
+    "knowledgator_base": ModelSpec(
+        key="knowledgator_base", repo="knowledgator/gliner-pii-base-v1.0", package="gliner", licence="Apache-2.0",
+        size_mb=640, weights=("pytorch_model.bin",), config=("gliner_config.json",),
+        revision="61726e0ad791dcab3e29339bbec3ad42ded65641",
+        allow_patterns=("gliner_config.json", "pytorch_model.bin", "tokenizer*.json", "special_tokens_map.json",
+                        "added_tokens.json", "spm.model"),
+        licence_page="https://huggingface.co/knowledgator/gliner-pii-base-v1.0 (license: apache-2.0)",
+    ),
 }
 _SPACY_MODELS = ("fr_core_news_lg", "fr_core_news_md", "fr_core_news_sm")
 _ORDER = ("fastino", "urchade", "spacy")

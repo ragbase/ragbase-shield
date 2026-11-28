@@ -528,9 +528,17 @@ _TITLE_DOT_BEFORE_RE = re.compile(
 _SENTENCE_CUT_RE = re.compile(r"[.!?…][\"'»)\]]*[\s\u00a0]+|\n")
 
 
+# 0.4.6 (English set): the label of a name field right before a value ("First Name: X", "Surname: X", "Name = X")
+_EN_NAME_FIELD_RE = re.compile(
+    r"(?i)(?:^|[\s(|,;])(?:(?:first|last|given|family|middle|full|maiden|legal|preferred|nick|user's|client's)"
+    r"[ _\-]?name|surname|forename|name)[ \t\u00a0]*[:=][ \t\u00a0]*$")
+
+
 def _cue_before(text: str, s: int, kind: str, L: Lists) -> bool:
     before = text[max(0, s - 40):s]
     if kind == "PERSON" and _TITLE_DOT_BEFORE_RE.search(before):
+        return True
+    if kind == "PERSON" and L.lang == "en" and _EN_NAME_FIELD_RE.search(before):
         return True
     # a cue lives in the same sentence and on the same line as the name
     last_cut = 0
@@ -672,6 +680,13 @@ def _first_tokens(name: str, L: Lists) -> set[str]:
     return out
 
 
+# 0.4.6 (English set): the model labels of a postcode alone, and its shape: a UK or Canadian postcode, or 3 to 10
+# digits with at most one space or hyphen (US ZIP+4, numeric postcodes of other countries)
+_POSTCODE_LABELS = ("location zip", "postal code")
+_POSTCODE_RE = re.compile(r"^(?:[A-Z]{1,2}\d[A-Z\d]?[ \u00a0]?\d[A-Z]{2}|[A-Z]\d[A-Z][ \u00a0]?\d[A-Z]\d|"
+                          r"\d{3,6}(?:[ \-]\d{3,4})?)$")
+
+
 def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) -> bool:
     """Shape checks for identifier-like kinds the NER adds on its own."""
     v = value.strip()
@@ -682,6 +697,9 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
     if kind == "PHONE":
         return digits >= 6 and letters <= 4
     if kind == "ADDRESS":
+        if label.endswith(_POSTCODE_LABELS):
+            # 0.4.6 (English set): a postcode alone ("ZZ9 9ZZ", "99999-0001", "311801"): a short code with digits
+            return bool(_POSTCODE_RE.match(v)) and not _YEAR_RE.match(v) and not _AMOUNT_AFTER_RE.match(text[e:e + 8])
         words = _folded_words(v)
         return len(v) >= 8 and (digits > 0 or any(w in _STREET_WORDS for w in words))
     if kind == "BIRTHDATE":
@@ -703,7 +721,7 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
 def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *, org_initials: set[str],
                 person_initials: set[str] = frozenset(), first_tokens: set[str] = frozenset(),
                 one_word_person_min: float, one_word_org_min: float, lenient_first_names: bool,
-                signals: tuple = (), strong_repeat: bool = False) -> bool:
+                signals: tuple = (), strong_repeat: bool = False, vote_one_word_min: float = 2.0) -> bool:
     """The precision guards of an NER-only PERSON or ORG span. True = keep. ``signals``: the second signals of
     the span (:func:`_name_signals`); ``strong_repeat``: the model found this surface in two chunks at
     ``STRONG_REPEAT_MIN`` or more. They let a company made of vocabulary words through (``_vocab_org_ok``)."""
@@ -750,6 +768,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             cue = _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L) or _signature_line(text, s, e)
             if L.vocabulary(f) and not cue:
                 return False
+            if not cue and SIGNAL_VOTE in signals and score >= vote_one_word_min and not _en_dictionary_word(f, L):
+                return True  # 0.4.6: two models of the English set read this word as a person (no common word)
             return cue and score >= one_word_person_min
         # ORG
         if f in L.org_generic or L.vocabulary(f):
@@ -782,6 +802,16 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     if words[-1][0].islower() and fold_word(words[-1]) not in L.legal_forms:
         return False
     return len(lower) <= len(words) // 2
+
+
+def _en_dictionary_word(f: str, L: Lists) -> bool:
+    """0.4.6: an ordinary English word (the public dictionary of the English canary, ``en_cross_guard``); False for
+    another language."""
+    if L.lang != "en":
+        return False
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+
+    return en_cross_guard.dictionary_word(f)
 
 
 #: A company name made of vocabulary words only ("General Harvest", "Simple Path Foods") is accepted from the
@@ -950,6 +980,8 @@ def _strong_cue(text: str, s: int, e: int, kind: str, L: Lists) -> bool:
         before = text[max(0, s - 40):s]
         if _TITLE_DOT_BEFORE_RE.search(before):
             return True
+        if L.lang == "en" and _EN_NAME_FIELD_RE.search(before):
+            return True  # 0.4.6: the label of a name field
         if _NICK_CUE_RE.search(text[max(0, s - 60):s]):
             return True
         tail = before.rstrip(" \t\u00a0 :,;-–—(\"«“'")
@@ -1038,7 +1070,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
               one_word_person_min: float = 0.50, one_word_org_min: float = 0.70,
               lenient_first_names: bool = False, known_values: Iterable[tuple[str, str]] = (),
               model_kinds: Optional[Iterable[str]] = None, repeat_min: float = 0.60,
-              votes: Optional[dict] = None, min_votes: int = 2) -> list[MergedSpan]:
+              votes: Optional[dict] = None, min_votes: int = 2,
+              vote_one_word_min: float = 2.0) -> list[MergedSpan]:
     """Merge the NER output into candidates for the masker (rules 1 to 8 of the module docstring).
 
     ``ner_spans``: ``run_ner`` output. ``rule_spans`` / ``structured``: the masker's rule and regex candidates
@@ -1128,7 +1161,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             if not _guard_name(text, s, e, kind, score, L, org_initials=org_initials,
                                person_initials=person_initials, first_tokens=first_tokens,
                                one_word_person_min=one_word_person_min, one_word_org_min=one_word_org_min,
-                               lenient_first_names=lenient_first_names, signals=signals, strong_repeat=strong):
+                               lenient_first_names=lenient_first_names, signals=signals, strong_repeat=strong,
+                               vote_one_word_min=vote_one_word_min):
                 continue
         elif not _value_ok(kind, label, text[s:e], text, e, L):
             continue

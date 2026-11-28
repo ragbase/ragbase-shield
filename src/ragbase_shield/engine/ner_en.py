@@ -40,7 +40,8 @@ from . import ner as nr
 
 log = logging.getLogger(__name__)
 
-__all__ = ["MemberSpan", "EnSpan", "Member", "Combine", "MEMBERS", "COMBINE", "english_setting", "member_keys",
+__all__ = ["MemberSpan", "EnSpan", "Member", "Combine", "MEMBERS", "COMBINE", "MERGE_KW", "english_setting",
+           "member_keys",
            "installed", "load_ensemble", "unload", "Ensemble", "GlinerMember", "word_windows", "combine",
            "status_lines"]
 
@@ -88,21 +89,32 @@ class Member:
     overlap: int = 48
     max_tokens: int = 512
     batch: int = 8
+    label_solo: tuple = ()   # prompt label -> solo score, over the kind's value
+    label_vote: tuple = ()   # prompt label -> vote score, over the kind's value
 
     def label_kinds(self) -> dict[str, str]:
         return dict(self.labels)
 
-    def solo_min(self, kind: str) -> float:
+    def solo_min(self, kind: str, label: str = "") -> float:
+        if label and self.label_solo:
+            v = dict(self.label_solo).get(label)
+            if v is not None:
+                return float(v)
         return dict(self.solo).get(kind, 2.0)
 
-    def vote_min(self, kind: str) -> float:
+    def vote_min(self, kind: str, label: str = "") -> float:
+        if label and self.label_vote:
+            v = dict(self.label_vote).get(label)
+            if v is not None:
+                return float(v)
         return dict(self.vote).get(kind, 2.0)
 
 
 # knowledgator/gliner-pii-large-v1.0: the card's "Comprehensive PII Detection" lists, in card order (the bare
-# rival's prompt), plus "organization" (the card lists only medical facilities; the base model was trained on a
-# general label set, unie_ner1). Labels of health data, money, age, gender and marital status are asked so that
-# they compete with the personal-data labels, and dropped ("").
+# rival's prompt), then three labels the card does not list: "organization" (the card lists only medical
+# facilities; the model was trained on a general label set, unie_ner1), "id card number" and "tax number". Labels of
+# health data, money, age, gender and marital status are asked so that they compete with the personal-data labels,
+# and dropped ("").
 _K_LABELS = (
     ("name", "PERSON"), ("first name", "PERSON"), ("last name", "PERSON"), ("name medical professional", "PERSON"),
     ("dob", "BIRTHDATE"), ("age", ""), ("gender", ""), ("marital status", ""),
@@ -114,16 +126,18 @@ _K_LABELS = (
     ("condition", ""), ("medical process", ""), ("drug", ""), ("dose", ""), ("blood type", ""), ("injury", ""),
     ("organization medical facility", "ORG"), ("healthcare number", "ID_CODE"), ("medical code", ""),
     ("passport number", "ID_CODE"), ("driver license", "ID_CODE"), ("username", "USERNAME"), ("password", ""),
-    ("vehicle id", "ID_CODE"), ("organization", "ORG"),
+    ("vehicle id", "ID_CODE"), ("organization", "ORG"), ("id card number", "ID_CODE"), ("tax number", "ID_CODE"),
 )
-# urchade/gliner_multi_pii-v1: the card's example list, in card order (the bare rival's prompt), plus
-# "organization" and the identity numbers Shield masks.
+# urchade/gliner_multi_pii-v1: the entity types its card says it was trained on (synthetic-pii-ner-mistral-v1),
+# with the three name labels of the card example ("person", "company", "full address"); "city" lets an address
+# grow over its town.
 _U_LABELS = (
-    ("work", ""), ("booking number", "ID_CODE"), ("personally identifiable information", ""),
-    ("driver licence", "ID_CODE"), ("person", "PERSON"), ("book", ""), ("full address", "ADDRESS"),
-    ("company", "ORG"), ("actor", "PERSON"), ("character", "PERSON"), ("email", "EMAIL"),
-    ("passport number", "ID_CODE"), ("Social Security Number", "ID_CODE"), ("phone number", "PHONE"),
-    ("organization", "ORG"),
+    ("person", "PERSON"), ("organization", "ORG"), ("company", "ORG"), ("full address", "ADDRESS"),
+    ("postal code", "ADDRESS"), ("email", "EMAIL"), ("phone number", "PHONE"), ("passport number", "ID_CODE"),
+    ("identity card number", "ID_CODE"), ("social security number", "ID_CODE"),
+    ("tax identification number", "ID_CODE"), ("driver licence", "ID_CODE"), ("credit card number", "ID_CODE"),
+    ("bank account number", "ACCOUNT_NUMBER"), ("username", "USERNAME"), ("ip address", "ID_CODE"),
+    ("license plate number", "ID_CODE"), ("date of birth", "BIRTHDATE"), ("city", "PLACE"),
 )
 
 MEMBERS: tuple[Member, ...] = (
@@ -137,11 +151,17 @@ MEMBERS: tuple[Member, ...] = (
     Member(
         key="urchade", labels=_U_LABELS, floor=0.3,
         solo=(("PERSON", 0.6), ("ORG", 0.6), ("ADDRESS", 0.6), ("EMAIL", 0.6), ("PHONE", 0.6), ("ID_CODE", 0.7),
-              ("ACCOUNT_NUMBER", 0.7), ("USERNAME", 0.7), ("BIRTHDATE", 0.7)),
+              ("ACCOUNT_NUMBER", 0.7), ("USERNAME", 0.7), ("BIRTHDATE", 0.7), ("PLACE", 0.5)),
         vote=(("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
-              ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4)),
+              ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3)),
     ),
 )
+
+
+#: Every member the English set knows (a development run may pick other members than ``MEMBERS``); the small
+#: PII model of knowledgator reads the prompt of its large sibling.
+CANDIDATES: dict[str, Member] = {m.key: m for m in MEMBERS}
+CANDIDATES["knowledgator_base"] = Member(**{**CANDIDATES["knowledgator"].__dict__, "key": "knowledgator_base"})
 
 
 @dataclass(frozen=True)
@@ -155,6 +175,11 @@ class Combine:
 
 
 COMBINE = Combine()
+
+#: Options of ``merge.merge_ner`` for the finds of the English set (the guards of the merge run on top of the
+#: ensemble rule): a one-word person that two members found passes at ``vote_one_word_min`` without a context cue
+#: (an ordinary English word still needs one).
+MERGE_KW: dict = {"vote_one_word_min": 0.6}
 
 
 # ---------------------------------------------------------------------------
@@ -356,9 +381,10 @@ def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Mem
         kinds = m.label_kinds()
         for sp in spans:
             kind = kinds.get(sp.label) or ""
-            if not kind or sp.score < m.vote_min(kind):
+            if not kind or sp.score < m.vote_min(kind, sp.label):
                 continue
-            cands.append((sp.start, sp.end, kind, f"{key}:{sp.label}", sp.score, key, sp.score >= m.solo_min(kind)))
+            cands.append((sp.start, sp.end, kind, f"{key}:{sp.label}", sp.score, key,
+                          sp.score >= m.solo_min(kind, sp.label)))
     if not cands:
         return []
     cands.sort(key=lambda c: (c[0], -c[1]))
