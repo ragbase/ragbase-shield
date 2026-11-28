@@ -886,8 +886,9 @@ _COUNTRY_TAIL_RE = re.compile(r"(?i)[ \u00a0]*,?[ \u00a0]*(?:usa|u\.s\.a\.?|us|u
 _YEAR_BEFORE_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}[ \t\u00a0]+$")
 _SSN_SHAPE_RE = re.compile(r"\d{3}[- ]\d{2}[- ]\d{4}")
 _NINO_SHAPE_RE = re.compile(r"[A-Za-z]{2}[ \-]?\d{2}[ \-]?\d{2}[ \-]?\d{2}(?:[ \-]?([A-Za-z]))?")
-_SECTION_REF_RE = re.compile(r"(?i)(?:ss?|sec|secs|section|art|arts|reg|regs|para|paras|r|rr|cl|sch|pt|ch|bk|book|"
-                             r"vol|vols|pg|pp|page|pages)(?:\.[ \u00a0]?|[ \u00a0])\d")
+_SECTION_REF_RE = re.compile(r"(?i)(?:(?:ss|sec|secs|section|art|arts|reg|regs|para|paras|rr|cl|sch|pt|ch|bk|book|"
+                             r"vol|vols|pg|pp|page|pages)(?:\.[ \u00a0]?|[ \u00a0])\d"
+                             r"|[sr](?:\.[ \u00a0]?\d|[ \u00a0]\d{1,4}(?:[.(A-Za-z]|\b)))")
 _EIN_SHAPE_RE = re.compile(r"\d{2}-\d{7}")
 _EIN_UNUSED_PREFIXES = frozenset({"00", "07", "08", "09", "17", "18", "19", "28", "29", "49", "69", "70", "78", "79",
                                   "89", "96", "97"})

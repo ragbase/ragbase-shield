@@ -819,12 +819,13 @@ def test_a_possessive_confirms_a_one_word_company_without_a_determiner_before_it
 
 def test_reserved_insurance_prefixes_sections_and_references_are_no_identity_numbers_of_the_english_set():
     text = ("NI TN 47 19 82 B, NI BG 38 72 15, NI AB 12 34 56; claim under s.47B ERA 1996 and s 213.758; "
-            "file CR-INV-5521; passport R1234567.")
-    vals = ("TN 47 19 82 B", "BG 38 72 15", "AB 12 34 56", "s.47B ERA 1996", "s 213.758", "CR-INV-5521", "R1234567")
+            "file CR-INV-5521; passport R1234567; card S 1234567.")
+    vals = ("TN 47 19 82 B", "BG 38 72 15", "AB 12 34 56", "s.47B ERA 1996", "s 213.758", "CR-INV-5521", "R1234567",
+            "S 1234567")
     spans = [(*_find(text, v), "ID_CODE", "urchade:identity card number", 0.9) for v in vals]
     kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans),
                                                       model_kinds=mg.EN_SET_KINDS)]
-    assert kept == ["AB 12 34 56", "R1234567"]
+    assert kept == ["AB 12 34 56", "R1234567", "S 1234567"]
 
 
 def test_a_member_find_stops_at_a_column_gap():
