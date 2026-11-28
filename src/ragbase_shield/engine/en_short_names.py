@@ -346,10 +346,27 @@ _FIELD_RE = re.compile(
 _COLON_RE = re.compile(r"[:=]")
 
 
+# the last word of every label of ``_LABELS`` (speed: a colon is read only after one of them)
+_LABEL_LAST = frozenset("""
+name surname forename patient customer client applicant employee student participant attendee guest member holder
+passenger traveller traveler tenant landlord owner buyer seller driver caller visitor volunteer candidate nominee
+contact beneficiary recipient sender kin guardian parent spouse partner collector author speaker presenter host
+organiser organizer coordinator supervisor teacher instructor trainer tutor mentor coach interviewer interviewee
+witness signatory signed signature by to attn attention from cc doctor physician nurse therapist consultant counsel
+counsellor counselor referee assessor examiner inspector agent representative rep manager lead chair moderator
+reviewer approver requester assignee reporter issued
+""".split())
+_WORD_BEFORE_COLON_RE = re.compile(r"([A-Za-z]+)[  ]*(?:\([^)\n]{1,20}\)[  ]*)?\Z")
+
+
 def _field_matches(text: str):
-    """The matches of ``_FIELD_RE``, tried only at the 60 characters before each colon (speed)."""
+    """The matches of ``_FIELD_RE``, tried only at the 60 characters before each colon that follows a label word
+    (speed)."""
     last = -1
     for c in _COLON_RE.finditer(text):
+        w = _WORD_BEFORE_COLON_RE.search(text, max(0, c.start() - 32), c.start())
+        if w is None or w.group(1).lower() not in _LABEL_LAST:
+            continue
         lo = max(last, c.start() - 60, 0)
         m = _FIELD_RE.search(text, lo, min(len(text), c.end() + 40))
         while m is not None and m.end() <= c.start():

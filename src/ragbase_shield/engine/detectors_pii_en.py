@@ -445,6 +445,10 @@ _NUMBERED_ROAD_RE = re.compile(
     r"(?<![\w\-])(?:(?:Provincial|State|Private|Forest|Secondary|Regional|Municipal|US|Interstate)" + _SP
     + r"+)?(?:Road|Rd|Highway|Hwy|Route|Rte|Line)" + _SP + r"+#?\d{1,4}[A-Z]?(?![\w])" + _UNIT + r"?")
 _TYPE_AT_END_RE = re.compile(r"(?:" + _TYPES_ALT + r")\.?(?:" + _SP + r"+" + _DIRS + r"\.?)?\Z")
+_BUILDING_STEMS = ("building", "bldg", "house", "plot", "flat", "apt", "apartment", "unit", "suite", "ste", "door",
+                   "block", "villa", "shop", "stall")
+_FIELD_STEMS = ("residential", "home", "mailing", "postal", "billing", "shipping", "delivery", "street", "current",
+                "permanent", "office", "business", "work", "registered", "correspondence", "address", "building")
 _BUILDING_STRONG = frozenset({"building", "bldg", "house", "flat", "apt", "apartment", "suite", "ste", "villa"})
 # a street with no number after a word of place ("at the Quillfern Road", "on Larkspur Lane near ..."): only the
 # street words that never name a building or a court
@@ -669,7 +673,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
             if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False):
                 continue
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_num_after")
-        for m in _BUILDING_NUM_RE.finditer(text):
+        for m in det._scan_at_stems(_BUILDING_NUM_RE, text, _BUILDING_STEMS):
             e = _tail(text, m.end())
             if not m.group("mark").strip() and e == m.end() \
                     and not _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
@@ -683,7 +687,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
     for m in _near(_TYPE_FIRST_RE, text, firsts, 12, 120):
         if m.group("pre") or m.group("num") or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_type_first")
-    for m in _FIELD_RE.finditer(text):
+    for m in det._scan_at_stems(_FIELD_RE, text, _FIELD_STEMS):
         if _NOT_POSTAL_BEFORE_RE.search(text, max(0, m.start() - 10), m.start()):
             continue  # "e-mail address:", "IP address:": not a postal address
         p = m.end()
