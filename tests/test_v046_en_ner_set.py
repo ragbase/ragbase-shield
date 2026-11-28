@@ -172,66 +172,65 @@ def test_member_drops_a_find_whose_text_is_not_at_its_offsets():
 
 def test_one_sure_member_keeps_a_find_alone():
     text = "Mr Oswin Threlkeld signed."
-    found = {"knowledgator": [_ms(text, "Oswin Threlkeld", "name", 0.9)], "urchade": []}
+    found = {K.key: [_ms(text, "Oswin Threlkeld", "name", 0.9)], U.key: []}
     out = ne.combine(text, found, ne.MEMBERS)
-    assert [(text[o.start:o.end], o.kind, sorted(o.votes)) for o in out] == [("Oswin Threlkeld", "PERSON",
-                                                                              ["knowledgator"])]
+    assert [(text[o.start:o.end], o.kind, sorted(o.votes)) for o in out] == [("Oswin Threlkeld", "PERSON", [K.key])]
 
 
 def test_two_unsure_members_keep_a_find_together_and_one_does_not():
     text = "Report by Tamsin Okonkwo-Frey."
     weak_k = _ms(text, "Tamsin Okonkwo-Frey", "name", 0.35)
     weak_u = _ms(text, "Tamsin Okonkwo-Frey", "person", 0.35)
-    assert ne.combine(text, {"knowledgator": [weak_k], "urchade": []}, ne.MEMBERS) == []
-    out = ne.combine(text, {"knowledgator": [weak_k], "urchade": [weak_u]}, ne.MEMBERS)
-    assert len(out) == 1 and out[0].votes == frozenset({"knowledgator", "urchade"})
+    assert ne.combine(text, {K.key: [weak_k], U.key: []}, ne.MEMBERS) == []
+    out = ne.combine(text, {K.key: [weak_k], U.key: [weak_u]}, ne.MEMBERS)
+    assert len(out) == 1 and out[0].votes == frozenset({K.key, U.key})
 
 
 def test_a_find_under_the_vote_score_is_no_vote():
     text = "Report by Tamsin Okonkwo-Frey."
-    found = {"knowledgator": [_ms(text, "Tamsin Okonkwo-Frey", "name", 0.1)],
-             "urchade": [_ms(text, "Tamsin Okonkwo-Frey", "person", 0.35)]}
+    found = {K.key: [_ms(text, "Tamsin Okonkwo-Frey", "name", 0.1)],
+             U.key: [_ms(text, "Tamsin Okonkwo-Frey", "person", 0.35)]}
     assert ne.combine(text, found, ne.MEMBERS) == []
 
 
 def test_a_person_read_as_a_company_by_the_other_member_is_still_a_vote():
     text = "Letter from Quenby Halloran today."
-    found = {"knowledgator": [_ms(text, "Quenby Halloran", "name", 0.35)],
-             "urchade": [_ms(text, "Quenby Halloran", "company", 0.45)]}
+    found = {K.key: [_ms(text, "Quenby Halloran", "name", 0.35)],
+             U.key: [_ms(text, "Quenby Halloran", "company", 0.45)]}
     out = ne.combine(text, found, ne.MEMBERS)
     assert len(out) == 1 and len(out[0].votes) == 2
 
 
 def test_overlapping_finds_of_one_kind_are_one_mention():
     text = "Witness: Mr Oswin Threlkeld of Dunbrook."
-    found = {"knowledgator": [_ms(text, "Oswin", "first name", 0.9), _ms(text, "Threlkeld", "last name", 0.9)],
-             "urchade": [_ms(text, "Mr Oswin Threlkeld", "person", 0.95)]}
+    found = {K.key: [_ms(text, "Oswin", "first name", 0.9), _ms(text, "Threlkeld", "last name", 0.9)],
+             U.key: [_ms(text, "Mr Oswin Threlkeld", "person", 0.95)]}
     out = ne.combine(text, found, ne.MEMBERS)
     assert [text[o.start:o.end] for o in out] == ["Mr Oswin Threlkeld"]
 
 
 def test_a_town_alone_is_never_kept_and_joins_an_address_it_touches():
     text = "Send it to 12 Quarry Wynd, Dunbrook today. Dunbrook is quiet."
-    found = {"knowledgator": [_ms(text, "12 Quarry Wynd", "location street", 0.8),
+    found = {K.key: [_ms(text, "12 Quarry Wynd", "location street", 0.8),
                               _ms(text, "Dunbrook", "location city", 0.9, nth=0),
                               _ms(text, "Dunbrook", "location city", 0.9, nth=1)],
-             "urchade": []}
+             U.key: []}
     out = ne.combine(text, found, ne.MEMBERS)
     assert [(text[o.start:o.end], o.kind) for o in out] == [("12 Quarry Wynd, Dunbrook", "ADDRESS")]
 
 
 def test_a_dropped_label_is_never_a_candidate():
     text = "He paid 1,250 pounds for the drug."
-    found = {"knowledgator": [_ms(text, "1,250 pounds", "money", 0.99), _ms(text, "drug", "drug", 0.99)],
-             "urchade": []}
+    found = {K.key: [_ms(text, "1,250 pounds", "money", 0.99), _ms(text, "drug", "drug", 0.99)],
+             U.key: []}
     assert ne.combine(text, found, ne.MEMBERS) == []
 
 
 def test_combined_candidates_never_overlap():
     text = "Brackwater Thorne Analytics LLP of Kettlewick Lane"
-    found = {"knowledgator": [_ms(text, "Brackwater Thorne Analytics LLP", "organization", 0.9),
+    found = {K.key: [_ms(text, "Brackwater Thorne Analytics LLP", "organization", 0.9),
                               _ms(text, "Brackwater Thorne", "name", 0.9)],
-             "urchade": [_ms(text, "Kettlewick Lane", "full address", 0.9)]}
+             U.key: [_ms(text, "Kettlewick Lane", "full address", 0.9)]}
     out = ne.combine(text, found, ne.MEMBERS)
     for a, b in zip(out, out[1:]):
         assert a.end <= b.start
@@ -338,7 +337,7 @@ def test_the_english_set_is_off_without_its_pinned_snapshots(tmp_path, monkeypat
     monkeypatch.setenv("RAGBASE_SHIELD_MODELS_DIR", str(tmp_path))
     monkeypatch.setattr(nr, "_importable", lambda name: True)
     assert not ne.installed()
-    _fake_snapshot(tmp_path, nr.MODELS["knowledgator"])
+    _fake_snapshot(tmp_path, nr.MODELS["knowledgator_base"])
     _fake_snapshot(tmp_path, nr.MODELS["urchade"], rev="0000other")  # another revision is not used
     assert not ne.installed()
     _fake_snapshot(tmp_path, nr.MODELS["urchade"])
@@ -365,8 +364,8 @@ def test_download_plan_of_precis_names_every_model_and_its_revision(tmp_path, ca
     text = capsys.readouterr().out
     for key in nr.PRECIS_KEYS:
         assert nr.MODELS[key].repo in text
-    assert "revision f847f54f" in text and "revision 1fcf13e8" in text
-    assert nr._download_keys("english") == ("knowledgator", "urchade")
+    assert "revision 61726e0a" in text and "revision 1fcf13e8" in text
+    assert nr._download_keys("english") == ("knowledgator_base", "urchade")
     assert nr._download_keys("all") == nr.PRECIS_KEYS
     with pytest.raises(ValueError):
         nr._download_keys("nope")
@@ -516,7 +515,7 @@ def test_identity_number_shapes():
 
 def test_a_value_shaped_like_an_identity_number_is_an_identity_number_whatever_the_label():
     text = "Please bring your KM5285406 and your card."
-    found = {"knowledgator": [], "urchade": [_ms(text, "KM5285406", "phone number", 0.75)]}
+    found = {K.key: [], U.key: [_ms(text, "KM5285406", "phone number", 0.75)]}
     out = ne.combine(text, found, ne.MEMBERS)
     assert [(text[o.start:o.end], o.kind) for o in out] == [("KM5285406", "ID_CODE")]
 

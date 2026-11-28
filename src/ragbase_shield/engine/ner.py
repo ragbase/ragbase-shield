@@ -94,8 +94,9 @@ MODELS: dict[str, ModelSpec] = {
         key="fastino", repo="fastino/gliner2-privacy-filter-PII-multi", package="gliner2", licence="Apache-2.0",
         size_mb=1250, weights=("model.safetensors", "pytorch_model.bin"), config=("config.json",),
     ),
-    # 0.4.6: the English set of Précis (engine/ner_en.py) runs these two at the pinned revisions of the bare rival
-    # runs of the English bench (harness_c, AMENDMENT_02); "urchade" stays the alternative model for every language
+    # 0.4.6: the English model set of Précis (engine/ner_en.py) runs urchade at the pinned revision of the bare rival
+    # run of the English bench (harness_c, AMENDMENT_02) and the small PII model of knowledgator; the large one is at
+    # the pinned revision of its bare rival run too. "urchade" stays the alternative model for every language
     "urchade": ModelSpec(
         key="urchade", repo="urchade/gliner_multi_pii-v1", package="gliner", licence="Apache-2.0",
         size_mb=1160, weights=("pytorch_model.bin", "model.safetensors"), config=("gliner_config.json",),
@@ -115,8 +116,8 @@ MODELS: dict[str, ModelSpec] = {
         allow_patterns=("gliner_config.json", "pytorch_model.bin", "tokenizer*.json", "special_tokens_map.json"),
         licence_page="https://huggingface.co/knowledgator/gliner-pii-large-v1.0 (license: apache-2.0)",
     ),
-    # 0.4.6: the small sibling of the PII model above (DeBERTa-v3-small encoder, span level), measured as a cheaper
-    # member of the English set; not downloaded by default
+    # 0.4.6: the small sibling of the PII model above (DeBERTa-v3-small encoder, span level): a member of the English
+    # set of Précis (with urchade); the large one is measured, not downloaded by default (``--model knowledgator``)
     "knowledgator_base": ModelSpec(
         key="knowledgator_base", repo="knowledgator/gliner-pii-base-v1.0", package="gliner", licence="Apache-2.0",
         size_mb=640, weights=("pytorch_model.bin",), config=("gliner_config.json",),
@@ -129,7 +130,7 @@ MODELS: dict[str, ModelSpec] = {
 _SPACY_MODELS = ("fr_core_news_lg", "fr_core_news_md", "fr_core_news_sm")
 _ORDER = ("fastino", "urchade", "spacy")
 #: What ``ner download`` fetches by default (0.4.6): the multilingual model of Précis and the English set.
-PRECIS_KEYS = ("fastino", "knowledgator", "urchade")
+PRECIS_KEYS = ("fastino", "knowledgator_base", "urchade")
 
 # Shield kind <- model label. Labels not listed are ignored (cities, dates, card fields: the rules own them).
 KIND_FASTINO: dict[str, str] = {

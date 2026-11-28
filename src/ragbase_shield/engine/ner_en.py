@@ -1,26 +1,29 @@
 """The English model layer of Précis (0.4.6, round 3 of the English engine, lane "ner").
 
 On an English text (the masker's language decision), Précis runs a small set of GLiNER models chosen for English
-personal data, the *members*, next to the rules:
+personal data, the *members*, next to the rules. The default set (``MEMBERS``):
 
-- ``knowledgator``: ``knowledgator/gliner-pii-large-v1.0`` at revision f847f54f (Apache-2.0; GLiNER token level,
-  DeBERTa-v3-large encoder);
+- ``knowledgator_base``: ``knowledgator/gliner-pii-base-v1.0`` at revision 61726e0a (Apache-2.0; GLiNER span level,
+  DeBERTa-v3-small encoder), with the prompt of the large PII model of the same authors;
 - ``urchade``: ``urchade/gliner_multi_pii-v1`` at revision 1fcf13e8 (Apache-2.0; GLiNER span level, mDeBERTa-v3-base
-  encoder, its tokenizer from ``microsoft/mdeberta-v3-base`` at a0484667, MIT).
+  encoder, its tokenizer from ``microsoft/mdeberta-v3-base`` at a0484667, MIT), the weights of the bare rival run of
+  the English bench.
 
-These are the weights of the bare rival runs of the English bench (same repositories, same pinned revisions). Each
-member has its own label prompt (model label -> Shield kind), its own minimum scores per kind, and reads the text
-in word windows that fit the encoder (256 words, 48 words of overlap, shortened when the prompt and the words need
-more than 512 encoder tokens), in batches, one pass per window. A find is kept once: from the window whose middle
-part holds its start.
+``CANDIDATES`` also holds ``knowledgator`` (``knowledgator/gliner-pii-large-v1.0`` at f847f54f, Apache-2.0, token
+level, DeBERTa-v3-large: the weights of its bare rival run), measured and kept out of the default set for its cost.
+Each member has its own label prompt (model label -> Shield kind), its own minimum scores per kind (and per label),
+and reads the text in word windows that fit the encoder (256 words, 48 words of overlap, shortened when the prompt
+and the words need more than 512 encoder tokens), in batches, one pass per window. A find is kept once: from the
+window whose middle part holds its start.
 
 The ensemble rule (:class:`Combine`): finds of the members that overlap and name the same kind of data are one
 candidate. A candidate is kept when one member is sure enough alone (its "solo" score) or when two members find it
-(each at least its "vote" score). The kept span is the one of the member with the best score. Every candidate
-carries its votes: the merge (``merge.merge_ner``) turns two votes into the second signal ``vote``, so a name two
-models agree on is a confirmed find, masked at every mention (the masker's variants), and the guards of the merge
-(protected legal text, courts and public bodies, rules win on kind, one-word names) run on top as for every model
-find.
+(each at least its "vote" score). The kept span is the one of the member with the best score, grown over the finds
+of the same kind that overlap it. A value shaped like an identity number is read as one whatever label the model
+gave. Every candidate carries its votes: the merge (``merge.merge_ner``) turns two votes into the second signal
+``vote``, so a name two models agree on is a confirmed find, masked at every mention (the masker's variants), and the
+guards of the merge (protected legal text, courts and public bodies, rules win on kind, one-word names, ordinary
+English words) run on top as for every model find.
 
 Everything stays local and optional: no model files, or ``RAGBASE_SHIELD_NER_EN=off``, gives ``load_ensemble() is
 None`` and the English text gets the multilingual model of Précis (``ner.load_backend``) as before. French text
@@ -146,29 +149,25 @@ _U_LABELS = (
     ("license plate number", "ID_CODE"), ("date of birth", "BIRTHDATE"), ("city", "PLACE"),
 )
 
-MEMBERS: tuple[Member, ...] = (
-    Member(
-        key="knowledgator", labels=_K_LABELS, floor=0.3,
-        solo=(("PERSON", 0.5), ("ORG", 0.6), ("ADDRESS", 0.5), ("EMAIL", 0.5), ("PHONE", 0.5), ("ID_CODE", 0.6),
-              ("ACCOUNT_NUMBER", 0.6), ("USERNAME", 0.6), ("BIRTHDATE", 0.6), ("PLACE", 0.5)),
-        vote=(("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
-              ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3)),
-    ),
-    Member(
-        key="urchade", labels=_U_LABELS, floor=0.3,
-        solo=(("PERSON", 0.6), ("ORG", 0.6), ("ADDRESS", 0.6), ("EMAIL", 0.6), ("PHONE", 0.6), ("ID_CODE", 0.7),
-              ("ACCOUNT_NUMBER", 0.7), ("USERNAME", 0.7), ("BIRTHDATE", 0.7), ("PLACE", 0.5)),
-        vote=(("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
-              ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3)),
-    ),
-)
+_K_SOLO = (("PERSON", 0.5), ("ORG", 0.6), ("ADDRESS", 0.5), ("EMAIL", 0.5), ("PHONE", 0.5), ("ID_CODE", 0.6),
+           ("ACCOUNT_NUMBER", 0.6), ("USERNAME", 0.6), ("BIRTHDATE", 0.6), ("PLACE", 0.5))
+_K_VOTE = (("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
+           ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3))
+# The scores of urchade were tuned on the development sets of round 3 (tab_dev, pii1m_dev, privacybench and
+# holdout_en subsets): companies from 0.5, addresses from 0.45, identity numbers from 0.35 (0.3 as a vote).
+_U_SOLO = (("PERSON", 0.6), ("ORG", 0.5), ("ADDRESS", 0.45), ("EMAIL", 0.6), ("PHONE", 0.6), ("ID_CODE", 0.35),
+           ("ACCOUNT_NUMBER", 0.55), ("USERNAME", 0.7), ("BIRTHDATE", 0.7), ("PLACE", 0.5))
+_U_VOTE = (("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.3),
+           ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3))
 
-
-#: Every member the English set knows (a development run may pick other members than ``MEMBERS``); the small
-#: PII model of knowledgator reads the prompt of its large sibling.
-CANDIDATES: dict[str, Member] = {m.key: m for m in MEMBERS}
-CANDIDATES["knowledgator_base"] = Member(**{**CANDIDATES["knowledgator"].__dict__, "key": "knowledgator_base"})
-# urchade with the exact example prompt of its card (the bare rival's prompt), for a comparison of prompts
+#: Every member the English set knows. ``knowledgator`` (the large PII model) and ``urchade_card`` (urchade with the
+#: example prompt of its card) were measured and are not in the default set; ``knowledgator_base`` reads the
+#: prompt and the scores of its large sibling.
+CANDIDATES: dict[str, Member] = {
+    "knowledgator": Member(key="knowledgator", labels=_K_LABELS, floor=0.3, solo=_K_SOLO, vote=_K_VOTE),
+    "knowledgator_base": Member(key="knowledgator_base", labels=_K_LABELS, floor=0.3, solo=_K_SOLO, vote=_K_VOTE),
+    "urchade": Member(key="urchade", labels=_U_LABELS, floor=0.3, solo=_U_SOLO, vote=_U_VOTE),
+}
 CANDIDATES["urchade_card"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": "urchade_card", "model": "urchade",
                                        "labels": (("work", ""), ("booking number", "ID_CODE"),
                                                   ("personally identifiable information", ""),
@@ -177,6 +176,11 @@ CANDIDATES["urchade_card"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": 
                                                   ("character", "PERSON"), ("email", "EMAIL"),
                                                   ("passport number", "ID_CODE"), ("Social Security Number", "ID_CODE"),
                                                   ("phone number", "PHONE"))})
+
+#: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade.
+#: The large PII model scores 0.3 to 0.9 F1 points more on the development sets but costs several times the time
+#: of the small one per window.
+MEMBERS: tuple[Member, ...] = (CANDIDATES["knowledgator_base"], CANDIDATES["urchade"])
 
 
 @dataclass(frozen=True)
@@ -228,7 +232,7 @@ COMBINE = Combine()
 #: Options of ``merge.merge_ner`` for the finds of the English set (the guards of the merge run on top of the
 #: ensemble rule): a one-word person that two members found passes at ``vote_one_word_min`` without a context cue
 #: (an ordinary English word still needs one).
-MERGE_KW: dict = {"vote_one_word_min": 0.6}
+MERGE_KW: dict = {"vote_one_word_min": 0.6, "sure_min": 0.9, "one_word_sure_min": 0.9}
 
 
 # ---------------------------------------------------------------------------
