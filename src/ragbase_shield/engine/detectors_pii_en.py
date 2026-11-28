@@ -132,6 +132,8 @@ def _chain_ok(text: str, m: "re.Match[str]") -> bool:
         return False  # "1990 2000 2010", "2010 - 2015 - 2020": years
     if len(groups) == 2 and len(seps) == 1 and seps[0] in (".", ",") and len(groups[1]) <= 2:
         return False  # "1234567.50": an amount
+    if spaced and re.search(r"\d\.\d{2}(?!\d)", v):
+        return False  # "1500000.00 2800000.00": amounts in a row
     if digits <= 11 and _amount_at(text, m.start(), m.end()):
         return False  # no amount of money is written with 12 digits or more and no thousands mark
     return True
@@ -207,9 +209,10 @@ _PRODUCT_CUE_RE = re.compile(
     r"ean|upc|gtin|barcode|isbn|issn|asin|firmware|software|version|release|build|order|orders|invoice|invoices|"
     r"ticket|tickets|tracking|shipment|shipments|booking|container|containers|campaign|promo|coupon|project|"
     r"projects|job|jobs|po|purchase[ \u00a0]order|bill[ \u00a0]of[ \u00a0]lading|awb|waybill|flight|vessel|"
-    r"voyage|sprint|release|epic|story|issue|build)\b"
+    r"voyage|sprint|release|epic|story|issue|build|meeting|conference|webinar|zoom|teams|dial-in|passcode)\b"
     r"(?:[ \u00a0]*(?:numbers?|nos?\.?|#|codes?|ids?|refs?\.?|:))*[ \u00a0:#]*"
     r"(?:[A-Z0-9][A-Z0-9\-./]*(?:,|[ \u00a0]+and|[ \u00a0]+or)?[ \u00a0]+){0,3}\Z")
+_DATE_VALUE_RE = re.compile(r"(?:19|20)\d{2}[\-/.]\d{1,2}[\-/.]\d{1,2}|\d{1,2}[\-/.]\d{1,2}[\-/.](?:19|20)?\d{2}\b")
 _LETTER_YEAR_RE = re.compile(r"[A-Z]{1,4}(?:19|20)\d{2}|(?:19|20)\d{2}[A-Z]{1,2}\d?|Q[1-4](?:19|20)\d{2}")
 # "FY2026", "EX2019", "2023Q2", "Q42025": a year or a quarter with letters
 
@@ -287,7 +290,7 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
 
 _CUE_RE = re.compile(
     r"(?i)(?<![\w])(?:"
-    r"(?P<doc>passports?|driv(?:er|ing|ers|er['’]s)[  \-]?licen[cs]es?|licen[cs]e|(?-i:DL)|"
+    r"(?P<doc>passports?|driv(?:er|ing|ers|er['’]s)[  \-]?licen[cs]es?|licen[cs]e|(?-i:DL)(?!-)|"
     r"(?:national|citizen|voter|resident|residence|government|state|personal|student|employee|staff|member|"
     r"patient|military)[  \-](?:issued[  \-])?(?:id|identity|identification)(?:[  \-]card)?|"
     r"id(?:entity)?[  \-]card|identification(?:[  \-](?:number|no\.?|card|code))?|"
@@ -383,7 +386,7 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
                 continue  # "Her visa ending in 2027": a year
             yield Candidate(p, p + len(v), "CARD", True, _PRI, "pii_card_cue")
             continue
-        if _amount_at(text, p, p + len(v)) or re.fullmatch(r"(?:19|20)\d{2}", v):
+        if _amount_at(text, p, p + len(v)) or re.fullmatch(r"(?:19|20)\d{2}", v) or _DATE_VALUE_RE.match(v):
             continue
         yield Candidate(p, p + len(v), "ID_CODE", True, _PRI, "pii_id_cue")
 

@@ -176,6 +176,8 @@ _MODERN = frozenset({
     "handoff", "handover", "takeaway", "takeaways", "recap", "recaps", "followup", "debrief", "backlog", "backlogs",
     "deliverable", "deliverables", "stakeholder", "stakeholders", "blocker", "blockers", "action", "agenda", "update",
     "summary", "outcome", "outcomes", "decision", "decisions", "status", "owner", "note", "notes", "reminder",
+    "demo", "demos", "playlist", "playlists", "tagline", "taglines", "gantt", "revops", "devops", "finops",
+    "salesops", "bizops", "revpar", "skus", "midwest", "veeva", "vendorconnect", "sandbox", "sandboxes",
 })
 
 
@@ -257,7 +259,8 @@ own pad pal pan par paw pay pea pen per pet pie pig pin pit ply pod pop pot pro 
 raw red rib rid rig rim rip rod rot row rub rug rum run rut sad sat saw say sea see set sew sex she shy sin sip sir
 sit six ski sky sly sob sod son soy spa spy sub sum sun tab tag tan tap tar tax tea ten the tie tin tip toe ton too
 top toy try tub tug two use van vat vet via vow war was wax way web wed wet who why wig win wit woe won wow yes yet
-you zip zoo dob ref tel fwd url faq pdf gps atm ceo cfo cto vip diy etc aka asap rsvp
+you zip zoo dob ref tel fwd url faq pdf gps atm ceo cfo cto vip diy etc aka asap rsvp ops org alt hub dev qa
+kpi roi sla poc mvp crm erp api sdk ux ui hr pm vp svp evp cx bd gtm b2b b2c saas
 am an as at be by do go he hi if in is it me my no of oh ok on or ox so to up us we
 """.split())
 
@@ -534,7 +537,10 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     locals_ = [m.group(1).lower() for m in _EMAIL_RE.finditer(text)] if "@" in text else []
     if locals_:
         locals_ = [loc for loc in locals_ if not any(p in _ROLE_LOCALS for p in re.split(r"[._\-+\d]+", loc))]
-        pieces = {p for loc in locals_ for p in re.split(r"[._\-+\d]+", loc) if len(p) >= 3}
+        # pieces of a local part of two pieces or more ("zarvenka.q", "z.quillfeather"); a one-piece local part
+        # ("denver@", "zarvenkaq@") is read only as the joined form of two name words (below)
+        pieces = {p for loc in locals_ for p in re.split(r"[._\-+\d]+", loc)
+                  if len(p) >= 3 and len([q for q in re.split(r"[._\-+\d]+", loc) if q]) >= 2}
         joined = [re.sub(r"[._\-+\d]+", "", loc) for loc in locals_]
         hits: list[list[int]] = []
         for m in _WORD_RE.finditer(text):
@@ -542,7 +548,8 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             low = fold_word(w).lower()
             if len(low) < 3 or not name_like(w) or (_plain(w) and low not in _b().all_first_names):
                 continue  # "Field" of "field.ops@...": an English word, not a name
-            if low in pieces or any(len(low) >= 4 and (j.startswith(low) or j.endswith(low)) for j in joined):
+            if low in pieces or any(len(low) >= 4 and len(j) >= len(low) + 3 and (j.startswith(low) or j.endswith(low))
+                                    for j in joined):
                 if hits and re.fullmatch(r"[  ]{1,2}", text[hits[-1][1]:m.start()]):
                     hits[-1][1] = m.end()  # "Zarvenka Quillfeather": one name, one code
                 else:
