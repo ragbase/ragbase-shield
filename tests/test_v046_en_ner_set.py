@@ -542,3 +542,13 @@ def test_a_sure_one_word_person_mid_sentence_passes_only_with_the_option():
     s, e = _find(head, "Ziman")
     assert mg.merge_ner(head, [(s, e, "PERSON", "urchade:person", 0.95)], lang="en", en_set=True,
                         one_word_sure_min=0.9) == []  # a capital at the start of a sentence says nothing
+
+
+def test_a_model_address_widens_the_address_of_a_detector_to_the_town_and_postcode(fake_set):
+    text = "Please send the deed to 174 Kettlewick Lancaster Road, Benicia 99999-0001 before Friday."
+    fake_set([("174 Kettlewick Lancaster Road, Benicia 99999-0001", "ADDRESS", "urchade:full address", 0.6,
+               ("urchade",))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask(text)
+    assert "Benicia" not in r.text and "99999" not in r.text and "Kettlewick" not in r.text, r.text
+    assert r.text.count("ADDRESS_") == 1, r.text

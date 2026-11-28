@@ -1702,6 +1702,13 @@ class Masker:
                                                  model_kinds=mg.EN_SET_KINDS if votes is not None else None)]
         except Exception:  # noqa: BLE001 - the watch list is an aid, never a masking failure
             self._watch = []
+        # 0.4.6 (English set): a model address that holds a detector's address widens that detector span to it
+        for m in merged:
+            if m.origin == "extend":
+                for c in regex:
+                    if c.kind == "ADDRESS" and m.start <= c.start and c.end <= m.end:
+                        c.start, c.end = min(c.start, m.start), max(c.end, m.end)
+        merged = [m for m in merged if m.origin != "extend"]
         out = [_Cand(m.start, m.end, m.kind, "ner", 1, signals=tuple(getattr(m, "signals", ()) or ()))
                for m in merged]
         if lang != "en":

@@ -759,6 +759,28 @@ def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
     return s, e
 
 
+_EXT_WORD_RE = re.compile(r"[^\W\d_][\w'’\-]*")
+_EXT_LOWER_OK = frozenset({"de", "du", "la", "le", "upon", "on", "in", "of", "the", "and"})
+
+
+def _address_extends(text: str, s: int, e: int, struct, rules, protected) -> bool:
+    """0.4.6: True when a model address ``[s, e)`` strictly holds every structured span it overlaps, they are all
+    addresses, no rule name or protected text overlaps it, and the parts it adds are address words (numbers,
+    capitalised words, postcodes; no other lower-case word)."""
+    inside = _overlapping(struct, s, e)
+    if not inside or any(k != "ADDRESS" or a < s or b > e for a, b, k in inside):
+        return False
+    if (a := min(x[0] for x in inside)) == s and max(x[1] for x in inside) == e:
+        return False  # nothing to add
+    if _overlapping(rules, s, e) or protected.overlaps(s, e) or "\n" in text[s:e]:
+        return False
+    extra = text[s:min(x[0] for x in inside)] + " " + text[max(x[1] for x in inside):e]
+    for w in _EXT_WORD_RE.findall(extra):
+        if w[0].islower() and w.lower() not in _EXT_LOWER_OK:
+            return False
+    return True
+
+
 _TOWN_STOP = frozenset({"the", "and", "or", "but", "please", "thanks", "thank", "dear", "regards", "best", "sincerely",
                         "january", "february", "march", "april", "may", "june", "july", "august", "september",
                         "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
@@ -1263,6 +1285,11 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             pw = _POSTCODE_WORD_RE.match(text, s, e)
             if pw and pw.end() < e:
                 s = pw.end()  # 0.4.6: "ZIP 246734": the word ZIP is no part of the postcode
+        if en_set and kind == "ADDRESS" and _address_extends(text, s, e, struct, rules, protected):
+            # 0.4.6: the address of a detector is inside the model's address: the masker widens the detector's
+            # span to it (origin "extend"); the find itself is never a candidate of its own
+            kept.append(MergedSpan(s, e, kind, label, score, "extend", ()))
+            continue
         if _overlapping(struct, s, e) or (kind != "BIRTHDATE" and protected.overlaps(s, e)):
             continue  # a date is made of a month word, which the whitelist keeps clear
         hits = _overlapping(rules, s, e)
