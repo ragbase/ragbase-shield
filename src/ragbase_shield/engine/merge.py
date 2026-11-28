@@ -750,7 +750,9 @@ def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
             m = _POSTCODE_AFTER_RE.match(rest)
             if m is not None and _YEAR_RE.match(m.group().strip(",( )\t\u00a0")):
                 m = None
-        if m is None:
+        if m is None and not _ENDS_WITH_POSTCODE_RE.search(text[s:e]):
+            # a town comes before the postcode: after "CA 95602" or "ZZ9 9ZZ" the next capitalised words are no
+            # town ("..., CA 95602, Assessor's Parcel No")
             t = _TOWN_AFTER_RE.match(rest)
             if t is not None and t.group(1).split()[0].lower() not in _TOWN_STOP:
                 m = t
@@ -808,6 +810,7 @@ def _address_extends(text: str, s: int, e: int, struct, rules, protected) -> boo
     return True
 
 
+_ENDS_WITH_POSTCODE_RE = re.compile(r"(?:\b[A-Z]{2}[ \u00a0]+\d{5}(?:-\d{4})?|\b[A-Z]{1,2}\d[A-Z\d]?[ \u00a0]?\d[A-Z]{2})$")
 _TOWN_STOP = frozenset({"the", "and", "or", "but", "please", "thanks", "thank", "dear", "regards", "best", "sincerely",
                         "january", "february", "march", "april", "may", "june", "july", "august", "september",
                         "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
@@ -1003,6 +1006,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
         if all(f in L.places or L.vocabulary(f) for f in folded):
             return False
         return True
+    if L.dict_vocab and _PARTY_LIST_RE.search(seg):
+        return False  # 0.4.6 (English set): "Cascabel, Granite Hollow and the Estate of X": a list of parties
     # ORG with a distinctive word: ordinary capitalisation checks; the last word is never a lower-case word of
     # the language ("Acme independent", "Acme center-store": a company name and the sentence that follows it)
     lower = [w for w, f in zip(words, folded) if w[0].islower() and f not in L.connect and f not in _PARTICLES]
@@ -1022,6 +1027,9 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
 # 0.4.6 (English set): a greeting or a thanks word just before a given name written in lower case ("hey ivy")
 _GREETING_BEFORE_RE = re.compile(r"(?i)(?:^|[\s,.!(])(?:hey|hi|hiya|hello|thanks|thank you|thx|cheers|ok|okay|dear|"
                                  r"morning|evening|sorry|bye|congrats|welcome)[ \t,]*$")
+
+
+_PARTY_LIST_RE = re.compile(r",[ \u00a0][^,\n]+[ \u00a0]and[ \u00a0]the[ \u00a0][A-Z]")
 
 
 _SENT_START_RE = re.compile(r"(?:^|[.!?…:\n]|\n[ \t]*[-*•\d.)]+)[\s\u00a0\"“'(]*$")
@@ -1140,13 +1148,19 @@ immigration pensions
 """.split())
 
 
+_EN_RANK_WORDS = frozenset({"deputy", "sheriff", "sergeant", "constable", "detective", "inspector", "trooper",
+                            "clerk", "magistrate", "commissioner", "chair", "registrar", "executor", "trustee",
+                            "guardian", "chief", "captain", "lieutenant", "corporal", "private", "marshal", "warden"})
+
+
 def _sure_name_word(word: str, L: Lists) -> bool:
     """0.4.6 (English set): a word that two sure models put in a person's name next to the name the rules read
     ("Wren" of "Wren Iverson"): capitalised, two letters or more, no function, legal, title, greeting, role or place
     word; an ordinary word of the language is accepted (many given names are words: Wren, Ivy, Hope)."""
     f = fold_word(word)
     return bool(f) and word[0].isupper() and sum(c.isalpha() for c in word) >= 2 and not L.excluded(f) \
-        and f not in L.greetings and f not in L.ner_stop_words and f not in L.places
+        and f not in L.greetings and f not in L.ner_stop_words and f not in L.places and f not in _EN_ROLE_CUES \
+        and f not in nm._ROLE_WORDS and f not in _EN_RANK_WORDS
 
 
 def _unit_extension(text: str, s: int, e: int, rs: int, re_: int, extra: list[str], L: Lists) -> bool:
@@ -1582,6 +1596,9 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 sure_ext = en_set and voted and kind == rk == "PERSON" and score >= sure_min
                 if en_set and rk == "ORG" and _unit_extension(text, s, e, rs, re_, extra, L):
                     continue  # 0.4.6: "Payments Partnerships, Stripe": a team before the company stays clear
+                if en_set and rk == "PERSON" and any(fold_word(w) in _EN_ROLE_CUES or fold_word(w) in _EN_RANK_WORDS
+                                                     or fold_word(w) in nm._ROLE_WORDS for w in extra):
+                    continue  # 0.4.6: "Deputy Sterling Marchbanks": the rank stays readable, the rule name alone
                 if extra and all(is_name_word(w, lang, rk, lists=L) or (sure_ext and _sure_name_word(w, L))
                                  for w in extra) \
                         and not (rk == "PERSON" and "\n" in text[s:e].strip()):

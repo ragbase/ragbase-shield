@@ -854,3 +854,21 @@ def test_legal_documents_divisions_rooms_and_parcel_labels_are_no_names_or_addre
     spans = [(*_find(ein, v), "ID_CODE", "knowledgator:tax number", 0.9) for v in ("08-2219047", "46-2219047")]
     assert [ein[x.start:x.end] for x in mg.merge_ner(ein, spans, lang="en", en_set=True, votes=_two(*spans),
                                                      model_kinds=mg.EN_SET_KINDS)] == ["46-2219047"]
+
+
+def test_no_town_after_a_postcode_no_rank_in_a_name_and_no_list_of_parties_for_the_english_set():
+    text = "Ship to 13870 Quarry Hollow Road, Auburn, CA 95602, Assessor Parcel No 1 of the lot."
+    a = _find(text, "13870 Quarry Hollow Road, Auburn, CA 95602")
+    kept = [text[x.start:x.end] for x in mg.merge_ner(text, [(*a, "ADDRESS", "urchade:full address", 0.9)],
+                                                      lang="en", en_set=True, model_kinds=mg.EN_SET_KINDS)]
+    assert kept == ["13870 Quarry Hollow Road, Auburn, CA 95602"]
+    text = "Served by Deputy Quillan Brevard today."
+    s, e = _find(text, "Deputy Quillan Brevard")
+    r = _find(text, "Quillan Brevard")
+    kept = mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.99)], [(r[0], r[1], "PERSON")], lang="en",
+                        en_set=True, votes={(s, e): frozenset({"knowledgator_base", "urchade_v3"})}, sure_min=0.9)
+    assert kept == []  # the rank stays readable; the rule name stays alone
+    text = "The claims of Cascabel, Granite Hollow and the Estate of Harrowgate were joined."
+    a = _find(text, "Cascabel, Granite Hollow and the Estate of Harrowgate")
+    assert mg.merge_ner(text, [(*a, "ORG", "urchade:organization", 0.9)], lang="en", en_set=True,
+                        votes=_two((*a,)), model_kinds=mg.EN_SET_KINDS) == []
