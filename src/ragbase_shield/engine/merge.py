@@ -885,6 +885,10 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     folded = [f for f in folded if f]
     if not folded or all(L.alone_excluded(f) for f in folded):
         return False
+    if (L.dict_vocab and kind == "PERSON" and seg[0].islower() and len(words) == 1 and SIGNAL_VOTE in signals
+            and score >= one_word_sure_min and folded[0] in L.all_first_names
+            and _GREETING_BEFORE_RE.search(text[max(0, s - 24):s])):
+        return True  # 0.4.6 (English set): "hey ivy", "thanks henrietta": two models read a given name after a greeting
     if seg[0].islower() or not (seg[0].isalpha() or (kind == "ORG" and seg[0].isdigit())):
         return False
     ls, le = _line_bounds(text, s, e)
@@ -931,6 +935,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
                 # extends over the name before it (en_model_legal.filter_model_cands, round 2 repair B1)
                 return _strong_cue(text, s, e, kind, L) or _cue_after(text, e, kind, L)
             return _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
+        if L.dict_vocab and SIGNAL_VOTE in signals and score >= vote_one_word_min:
+            return True  # 0.4.6: two models of the English set read this word (no word of the dictionary) as a company
         if w.isupper() and len(w) > 5:
             return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
         return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
@@ -940,7 +946,7 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             # "Jean Petit": a first name plus a common-word surname is a person when both are capitalised
             caps = [w for w in words if w[0].isupper()]
             return len(caps) >= 2 and any(f in L.first_names for f in folded) and not any(f in L.places for f in folded)
-        return _vocab_org_ok(words, folded, L, signals, score, strong_repeat)
+        return _vocab_org_ok(words, folded, L, signals, score, strong_repeat, text=text, s=s, e=e)
     if kind == "PERSON":
         if "\n" in seg.strip():
             return False  # "Sam\nAcme Corp": a sign-off name and the next line are never one person
@@ -956,13 +962,22 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     # ORG with a distinctive word: ordinary capitalisation checks; the last word is never a lower-case word of
     # the language ("Acme independent", "Acme center-store": a company name and the sentence that follows it)
     lower = [w for w, f in zip(words, folded) if w[0].islower() and f not in L.connect and f not in _PARTICLES]
+    form_after = L.dict_vocab and (_cue_after(text, e, kind, L) or _dotted_form_after(text, e, L))
     if words[-1][0].islower() and fold_word(words[-1]) not in L.legal_forms:
         # 0.4.6 (English set): a company name of another language may end in lower case when its legal form
         # follows ("Becvanska ocel a.s.", "Kovar obchod s.r.o."): the form is the evidence of the name's end
-        if not (L.dict_vocab and (_cue_after(text, e, kind, L) or _dotted_form_after(text, e, L))
-                and not _en_dictionary_word(fold_word(words[-1]), L)):
+        if not (form_after and not _en_dictionary_word(fold_word(words[-1]), L)):
             return False
+    if form_after and words[0][0].isupper() and len(lower) > len(words) // 2:
+        # 0.4.6 (English set): before its legal form, a company name of another language may hold several words in
+        # lower case ("Hanacka dopravni kancelar a.s."), when none is a word or a function word of English
+        return not any(_en_dictionary_word(fold_word(w), L) or fold_word(w) in L.stop for w in lower)
     return len(lower) <= len(words) // 2
+
+
+# 0.4.6 (English set): a greeting or a thanks word just before a given name written in lower case ("hey ivy")
+_GREETING_BEFORE_RE = re.compile(r"(?i)(?:^|[\s,.!(])(?:hey|hi|hiya|hello|thanks|thank you|thx|cheers|ok|okay|dear|"
+                                 r"morning|evening|sorry|bye|congrats|welcome)[ \t,]*$")
 
 
 _SENT_START_RE = re.compile(r"(?:^|[.!?…:\n]|\n[ \t]*[-*•\d.)]+)[\s\u00a0\"“'(]*$")
@@ -978,6 +993,45 @@ _DOTTED_FORM_RE = re.compile(r"[ \u00a0]*,?[ \u00a0]*((?:[A-Za-z]{1,4}\.[ \u00a0
 _EXTRA_FORMS = frozenset({"as", "sro", "spzoo", "doo", "dd", "kft", "zrt", "nyrt", "eood", "ood", "ead", "ad", "sa",
                           "srl", "sl", "slu", "spa", "sas", "sarl", "bv", "nv", "ag", "kg", "se", "oy", "oyj", "ab",
                           "aps", "asa", "uab", "sia", "ou", "plc", "ltd", "inc", "llc", "vzw", "asbl", "sc", "scs"})
+
+
+_FORM_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]{1,4}\.?")
+
+
+def _form_tail_start(text: str, s: int, e: int, L: Lists) -> Optional[int]:
+    """0.4.6 (English set): the end of the name core when a model ORG find ends with a legal form written in short
+    tokens with dots ("Alzette Revision S.à r.l.", "Krenwald Trade sp. z o.o.", "Hanacka kancelar a.s."): the form
+    stays readable, as the rules keep "Ltd" or "GmbH" readable. None when the find ends otherwise."""
+    seg = text[s:e]
+    toks = []  # the short tokens at the end of the find, last first
+    pos = len(seg)
+    while pos > 0:
+        while pos > 0 and seg[pos - 1] in " \u00a0":
+            pos -= 1
+        m = None
+        for start in range(max(0, pos - 5), pos):
+            mm = _FORM_TOKEN_RE.fullmatch(seg, start, pos)
+            if mm and (start == 0 or not seg[start - 1].isalpha()):
+                m = mm
+                break
+        if m is None or len(toks) >= 5:
+            break
+        toks.append(m.start())
+        pos = m.start()
+    best = None
+    for k in range(len(toks), 0, -1):  # the longest tail that is a form
+        start = toks[k - 1]
+        tail = seg[start:]
+        if "." not in tail:
+            continue
+        letters = re.sub(r"[^a-z]", "", fold_word(tail.replace(".", " ").replace(" ", "")) or "")
+        if letters and (letters in _EXTRA_FORMS or letters in L.legal_forms) and start > 0:
+            best = start
+            break
+    if best is None:
+        return None
+    core = seg[:best].rstrip(" \u00a0,")
+    return s + len(core) if core else None
 
 
 def _dotted_form_after(text: str, e: int, L: Lists) -> bool:
@@ -1012,25 +1066,77 @@ onboarding billing collections claims fulfilment fulfillment merchandising sourc
 """.split())
 
 
+def _sure_name_word(word: str, L: Lists) -> bool:
+    """0.4.6 (English set): a word that two sure models put in a person's name next to the name the rules read
+    ("Wren" of "Wren Iverson"): capitalised, two letters or more, no function, legal, title, greeting, role or place
+    word; an ordinary word of the language is accepted (many given names are words: Wren, Ivy, Hope)."""
+    f = fold_word(word)
+    return bool(f) and word[0].isupper() and sum(c.isalpha() for c in word) >= 2 and not L.excluded(f) \
+        and f not in L.greetings and f not in L.ner_stop_words and f not in L.places
+
+
+def _unit_extension(text: str, s: int, e: int, rs: int, re_: int, extra: list[str], L: Lists) -> bool:
+    """0.4.6 (English set): a model ORG find that would extend a company of the rules over ordinary words of a team
+    or a unit: words of the dictionary only, cut from the company by a comma ("Payments Partnerships, Stripe"), or
+    ending with a department word ("Sabre Distribution Partnerships"). The rule company stays alone."""
+    if not extra or not all(L.org_vocabulary(fold_word(w)) or fold_word(w) in L.connect for w in extra):
+        return False
+    if "," in text[s:rs] or "," in text[re_:e]:
+        return True
+    tail = _words_of(text[s:e])
+    return bool(tail) and fold_word(tail[-1]) in _EN_DEPARTMENT_WORDS and fold_word(tail[-1]) in {
+        fold_word(w) for w in extra}
+
+
 def _department_name(folded: list[str], L: Lists) -> bool:
     """0.4.6: an ORG find of the English set made of ordinary words that ends with a department word."""
     return bool(L.dict_vocab and folded and folded[-1] in _EN_DEPARTMENT_WORDS
                 and all(L.org_vocabulary(f) or f in L.connect or f in L.org_generic for f in folded))
 
 
+# 0.4.6 (English set): a determiner before a capitalised phrase makes it a defined term or a public body ("the
+# Divestment Business", "the Foreign and Commonwealth Office"), and the head word of a public body ends the name
+_EN_DETERMINERS = frozenset({"the", "this", "that", "these", "those", "such", "said", "any", "each", "every", "a", "an",
+                             "its", "their", "our", "his", "her", "your", "my"})
+_EN_PUBLIC_BODY_HEADS = frozenset({"office", "ministry", "department", "agency", "authority", "commission", "council",
+                                   "service", "directorate", "inspectorate", "board", "committee", "tribunal", "court",
+                                   "registry", "parliament", "assembly", "government", "executive", "police",
+                                   "secretariat", "ombudsman", "commissioner", "treasury", "exchequer"})
+_PREV_WORD_RE = re.compile(r"([^\W\d_]+)[ \t\u00a0]+$")
+
+
+def _rare_head_org(words: list[str], folded: list[str], L: Lists, signals: tuple, text: str, s: int, e: int) -> bool:
+    """0.4.6 (English set): two models agree on a company whose first word is a rare word of the dictionary
+    ("Vesper Print Works", "Candlewick Office Interiors"): its other words may then be ordinary, legal or document
+    words. Never after a determiner (a defined term, a public body) nor for a name that ends with the head word of a
+    public body."""
+    if not (L.dict_vocab and SIGNAL_VOTE in signals and words and words[0][0].isupper()):
+        return False
+    f0 = folded[0]
+    if L.vocabulary(f0) or L.alone_excluded(f0) or f0 in L.places or f0 in L.org_generic or f0 in L.connect:
+        return False
+    m = _PREV_WORD_RE.search(text[max(0, s - 24):s]) if text else None
+    if m and fold_word(m.group(1)) in _EN_DETERMINERS:
+        return False
+    core = _words_of(text[s:e].split(",")[0]) if text else words
+    return not (core and fold_word(core[-1]) in _EN_PUBLIC_BODY_HEADS)
+
+
 def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple, score: float,
-                  strong_repeat: bool) -> bool:
+                  strong_repeat: bool, *, text: str = "", s: int = 0, e: int = 0) -> bool:
     """A model ORG span of two or more words with no distinctive word (brands and units written with ordinary
     words). Kept when every word is capitalised (connectors apart), none is a stop word, a legal term, a title,
     a greeting or a month, and a second signal confirms it: a strong context cue, the rules or the dossier, an
     e-mail domain, or the model itself at ``STRONG_REPEAT_MIN`` or more in two different chunks."""
     if len(words) < 2 or len(words) > 5:
         return False
-    for w, f in zip(words, folded):
+    rare_head = _rare_head_org(words, folded, L, signals, text, s, e)
+    for i, (w, f) in enumerate(zip(words, folded)):
         if f in L.connect or f in _PARTICLES:
             continue
-        if not w[0].isupper() or f in L.stop or f in L.legal or f in L.titles or f in L.greetings \
-                or f in L.months or f in L.ner_stop_words:
+        if not w[0].isupper() or f in L.titles or f in L.greetings or f in L.months:
+            return False
+        if (f in L.stop or f in L.legal or f in L.ner_stop_words) and not (rare_head and i > 0):
             return False
     if not any(w[0].isupper() and f not in L.connect and f not in _PARTICLES for w, f in zip(words, folded)):
         return False
@@ -1340,7 +1446,11 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
         if not (0 <= s < e <= len(text)) or kind not in want:
             continue
         voted = bool(votes) and len(votes.get((s, e), ())) >= min_votes
-        s0 = s
+        s0, e0 = s, e
+        if en_set and kind == "ORG":
+            ft = _form_tail_start(text, s, e, L)
+            if ft is not None:
+                e = ft  # 0.4.6 (English set): a legal form written with dots ends the name ("S.à r.l.", "sp. z o.o.")
         s, e = trim_span(text, s, e, kind, lang, lists=L)
         if en_set and kind == "PERSON" and s > s0 and _INITIALS_BEFORE_RE.fullmatch(text[s0:s]):
             s = s0  # 0.4.6 (English set): "M. Quintanar": an initial, not the French title M. (Monsieur)
@@ -1378,7 +1488,11 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                     extra = [w for w in extra if not (len(w) == 1 and w.isupper())] or ["X" + "y"]
                     # 0.4.6 (English set): "M. Sanchez Ortega", "G. Van Overmeire": the initial before the name
                     # that the rules read is a part of the name (the placeholder word keeps the test below true)
-                if extra and all(is_name_word(w, lang, rk, lists=L) for w in extra) \
+                sure_ext = en_set and voted and kind == rk == "PERSON" and score >= sure_min
+                if en_set and rk == "ORG" and _unit_extension(text, s, e, rs, re_, extra, L):
+                    continue  # 0.4.6: "Payments Partnerships, Stripe": a team before the company stays clear
+                if extra and all(is_name_word(w, lang, rk, lists=L) or (sure_ext and _sure_name_word(w, L))
+                                 for w in extra) \
                         and not (rk == "PERSON" and "\n" in text[s:e].strip()):
                     kept.append(MergedSpan(s, e, rk, label, score, "rule+ner", (SIGNAL_RULE,)))
             continue  # a rule span inside, partly overlapping or covering it: the rule stays

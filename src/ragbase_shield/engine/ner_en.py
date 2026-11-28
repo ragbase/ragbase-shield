@@ -5,9 +5,9 @@ personal data, the *members*, next to the rules. The default set (``MEMBERS``):
 
 - ``knowledgator_base``: ``knowledgator/gliner-pii-base-v1.0`` at revision 61726e0a (Apache-2.0; GLiNER span level,
   DeBERTa-v3-small encoder), with the prompt of the large PII model of the same authors;
-- ``urchade``: ``urchade/gliner_multi_pii-v1`` at revision 1fcf13e8 (Apache-2.0; GLiNER span level, mDeBERTa-v3-base
-  encoder, its tokenizer from ``microsoft/mdeberta-v3-base`` at a0484667, MIT), the weights of the bare rival run of
-  the English bench.
+- ``urchade_v3``: ``urchade/gliner_multi_pii-v1`` at revision 1fcf13e8 (Apache-2.0; GLiNER span level,
+  mDeBERTa-v3-base encoder, its tokenizer from ``microsoft/mdeberta-v3-base`` at a0484667, MIT), the weights of the
+  bare rival run of the English bench, with the example prompt of its card and four more labels.
 
 ``CANDIDATES`` also holds ``knowledgator`` (``knowledgator/gliner-pii-large-v1.0`` at f847f54f, Apache-2.0, token
 level, DeBERTa-v3-large: the weights of its bare rival run), measured and kept out of the default set for its cost.
@@ -185,10 +185,11 @@ CANDIDATES["urchade_v3"] = Member(**{**CANDIDATES["urchade_card"].__dict__, "key
                                          ("organization", "ORG"), ("identity card number", "ID_CODE"),
                                          ("credit card number", "ID_CODE"), ("tax identification number", "ID_CODE"))})
 
-#: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade.
-#: The large PII model scores 0.3 to 0.9 F1 points more on the development sets but costs several times the time
+#: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade with
+#: the prompt of its card and four more labels (``urchade_v3``: better than the short prompt of ``urchade`` on four
+#: of five development subsets). The large PII model scores more on the PII rows but costs several times the time
 #: of the small one per window.
-MEMBERS: tuple[Member, ...] = (CANDIDATES["knowledgator_base"], CANDIDATES["urchade"])
+MEMBERS: tuple[Member, ...] = (CANDIDATES["knowledgator_base"], CANDIDATES["urchade_v3"])
 
 
 @dataclass(frozen=True)
@@ -327,6 +328,33 @@ def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, wo
 
 
 _NAME_EDGE = " \t\u00a0@#|:;,*•"
+# A find never crosses a table cell ("617.555.0153 | 9825070395": a telephone and an account number of two cells),
+# nor a line break unless it is an address (a postal address often takes two or three lines)
+_CELL_RE = re.compile(r"[ \t\u00a0]*\|[ \t\u00a0|]*")
+_CELL_OR_LINE_RE = re.compile(r"[ \t\u00a0]*(?:\||\n)[ \t\u00a0|\n]*")
+
+
+def _pieces(chunk: str, s: int, e: int, kind: str) -> list[tuple[int, int]]:
+    """The parts of a find between table cell signs (and line breaks, an address apart), spaces cut."""
+    rx = _CELL_RE if kind in ("ADDRESS", "PLACE") else _CELL_OR_LINE_RE
+    seg = chunk[s:e]
+    if "|" not in seg and ("\n" not in seg or rx is _CELL_RE):
+        return [(s, e)]
+    out: list[tuple[int, int]] = []
+    pos = s
+    for m in rx.finditer(seg):
+        out.append((pos, s + m.start()))
+        pos = s + m.end()
+    out.append((pos, e))
+    res = []
+    for a, b in out:
+        while a < b and chunk[a].isspace():
+            a += 1
+        while b > a and chunk[b - 1].isspace():
+            b -= 1
+        if b - a >= 2:
+            res.append((a, b))
+    return res
 
 
 class GlinerMember:
@@ -401,18 +429,20 @@ class GlinerMember:
         return out
 
     def _post(self, chunk: str, found: list[MemberSpan]) -> list[MemberSpan]:
-        """A name ends at the name: "Ziman @", "Kestrel Dunmore:" lose the sign after them."""
+        """A find stops at a table cell sign or a line break (``_pieces``); a name ends at the name: "Ziman @",
+        "Kestrel Dunmore:" lose the sign after them."""
         out: list[MemberSpan] = []
         for sp in found:
-            cs, ce = sp.start, sp.end
-            if self.kinds.get(sp.label) in ("PERSON", "ORG"):
-                while ce > cs and chunk[ce - 1] in _NAME_EDGE:
-                    ce -= 1
-                while cs < ce and chunk[cs] in _NAME_EDGE:
-                    cs += 1
-                if ce - cs < 2:
-                    continue
-            out.append(sp if (cs, ce) == (sp.start, sp.end) else sp._replace(start=cs, end=ce))
+            kind = self.kinds.get(sp.label)
+            for cs, ce in _pieces(chunk, sp.start, sp.end, kind or ""):
+                if kind in ("PERSON", "ORG"):
+                    while ce > cs and chunk[ce - 1] in _NAME_EDGE:
+                        ce -= 1
+                    while cs < ce and chunk[cs] in _NAME_EDGE:
+                        cs += 1
+                    if ce - cs < 2:
+                        continue
+                out.append(sp if (cs, ce) == (sp.start, sp.end) else sp._replace(start=cs, end=ce))
         return out
 
     def spans(self, text: str) -> list[MemberSpan]:
@@ -556,7 +586,7 @@ class Ensemble:
         self.loaded = list(loaded)
         self.members = list(members)
         self.rule = rule
-        self.name = "en:" + "+".join(m.key for m in self.members)
+        self.name = "en:" + "+".join(m.model_key for m in self.members)
 
     def run(self, text: str) -> list[EnSpan]:
         found = {lm.key: lm.spans(text) for lm in self.loaded}

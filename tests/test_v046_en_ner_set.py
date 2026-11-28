@@ -634,3 +634,130 @@ def test_a_foreign_company_name_ending_in_lower_case_before_its_legal_form_is_ke
     spans = [(a[0], a[1], "ORG", "urchade:company", 0.9), (b[0], b[1], "ORG", "urchade:company", 0.9)]
     kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True)}
     assert kept == {"Hradlecka ocel"}
+
+
+# ---------------------------------------------------------------------------
+# Round 3, step 2: table cells, rare-word companies, voted one-word companies, greetings, sure name extensions
+# ---------------------------------------------------------------------------
+
+
+class _PostOnly(ne.GlinerMember):
+    """A member with no model: only its kinds, for ``_post``."""
+
+    def __init__(self, member):  # noqa: D107 - no model is loaded
+        self.member = member
+        self.key = member.key
+        self.kinds = member.label_kinds()
+
+
+def test_a_member_find_stops_at_a_table_cell_sign_and_a_line_break():
+    post = _PostOnly(U)._post
+    phone = next(label for label, kind in U.labels if kind == "PHONE")
+    person = next(label for label, kind in U.labels if kind == "PERSON")
+    address = next(label for label, kind in U.labels if kind == "ADDRESS")
+    row = "| ops@quillan.test | 01632 960 001 | 7310245566 |"
+    s, e = _find(row, "01632 960 001 | 7310245566")
+    got = post(row, [ne.MemberSpan(s, e, phone, 0.8)])
+    assert [row[g.start:g.end] for g in got] == ["01632 960 001", "7310245566"]
+    assert all(g.label == phone and g.score == 0.8 for g in got)
+    sign = "Regards,\nOrla Penvarrow\nQuillan Lettings"
+    s, e = _find(sign, "Orla Penvarrow\nQuillan")
+    assert [sign[g.start:g.end] for g in post(sign, [ne.MemberSpan(s, e, person, 0.9)])] == ["Orla Penvarrow",
+                                                                                            "Quillan"]
+    letter = "To: 9 Quarry Wynd\nDunbrook ZZ9 9ZZ"
+    s, e = _find(letter, "9 Quarry Wynd\nDunbrook ZZ9 9ZZ")
+    assert [letter[g.start:g.end] for g in post(letter, [ne.MemberSpan(s, e, address, 0.9)])] == [
+        "9 Quarry Wynd\nDunbrook ZZ9 9ZZ"]  # an address keeps its lines
+
+
+def test_a_voted_company_with_a_rare_first_word_may_hold_ordinary_words():
+    # "larkspur" is a word of the public dictionary and no ordinary word of the base lists; "head" is ordinary
+    text = "The proofs came from Larkspur Print Works on Monday. Copy Head Office Works too."
+    a = _find(text, "Larkspur Print Works")
+    b = _find(text, "Head Office Works")
+    spans = [(a[0], a[1], "ORG", "urchade:organization", 0.9), (b[0], b[1], "ORG", "urchade:organization", 0.9)]
+    two = {(x[0], x[1]): frozenset({"knowledgator_base", "urchade_v3"}) for x in spans}
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=two)}
+    assert kept == {"Larkspur Print Works"}
+    one = {(x[0], x[1]): frozenset({"urchade_v3"}) for x in spans}
+    assert mg.merge_ner(text, spans, lang="en", en_set=True, votes=one) == []  # one model is no evidence
+    # the multilingual path is unchanged: "Larkspur" is no word of its lists, so the name passes without votes
+    assert {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en")} == {"Larkspur Print Works"}
+    # a determiner before the phrase (a defined term) and a public body head word keep the old guard
+    for t, n in (("The buyer takes over the Larkspur Business at closing.", "Larkspur Business"),
+                 ("Counsel came from Larkspur Office for the State.", "Larkspur Office")):
+        a = _find(t, n)
+        sp = [(a[0], a[1], "ORG", "urchade:organization", 0.95)]
+        assert mg.merge_ner(t, sp, lang="en", en_set=True,
+                            votes={(a[0], a[1]): frozenset({"knowledgator_base", "urchade_v3"})}) == [], t
+
+
+def test_a_voted_one_word_company_of_the_english_set_passes_at_the_vote_score():
+    text = "Ask Quarvelle about the invoice."
+    s, e = _find(text, "Quarvelle")
+    spans = [(s, e, "ORG", "urchade:organization", 0.65)]
+    two = {(s, e): frozenset({"knowledgator_base", "urchade_v3"})}
+    kept = mg.merge_ner(text, spans, lang="en", en_set=True, votes=two, vote_one_word_min=0.6)
+    assert [text[m.start:m.end] for m in kept] == ["Quarvelle"]
+    assert mg.merge_ner(text, spans, lang="en", en_set=True, votes={(s, e): frozenset({"urchade_v3"})},
+                        vote_one_word_min=0.6) == []
+    assert mg.merge_ner(text, spans, lang="en", votes=two, vote_one_word_min=0.6) == []  # multilingual path
+
+
+def test_a_lower_case_given_name_after_a_greeting_passes_when_two_sure_models_agree():
+    text = "hey henrietta, the file is ready. ok so henrietta it is."
+    a = _find(text, "henrietta")
+    b = _find(text, "henrietta", 1)
+    spans = [(a[0], a[1], "PERSON", "urchade:person", 0.99), (b[0], b[1], "PERSON", "urchade:person", 0.99)]
+    two = {(x[0], x[1]): frozenset({"knowledgator_base", "urchade_v3"}) for x in spans}
+    kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=two,
+                                                       one_word_sure_min=0.9)]
+    assert kept == ["henrietta"]  # the first one only: "so" is no greeting
+    assert mg.merge_ner(text, spans, lang="en", en_set=True, one_word_sure_min=0.9,
+                        votes={(x[0], x[1]): frozenset({"urchade_v3"}) for x in spans}) == []
+    assert mg.merge_ner(text, spans, lang="en", votes=two, one_word_sure_min=0.9) == []
+
+
+def test_a_sure_voted_person_extends_a_rule_name_over_a_given_name_that_is_a_word():
+    text = "Minutes taken by Wren Halloway at the meeting."
+    s, e = _find(text, "Wren Halloway")
+    rs, re_ = _find(text, "Halloway")
+    spans = [(s, e, "PERSON", "urchade:person", 0.99)]
+    two = {(s, e): frozenset({"knowledgator_base", "urchade_v3"})}
+    kept = mg.merge_ner(text, spans, [(rs, re_, "PERSON")], lang="en", en_set=True, votes=two, sure_min=0.9)
+    assert [(text[m.start:m.end], m.origin) for m in kept] == [("Wren Halloway", "rule+ner")]
+    weak = mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.8)], [(rs, re_, "PERSON")], lang="en",
+                        en_set=True, votes=two, sure_min=0.9)
+    assert weak == []  # under the sure score the rule name stays alone
+    old = mg.merge_ner(text, spans, [(rs, re_, "PERSON")], lang="en", votes=two, sure_min=0.9)
+    assert old == []  # the multilingual path is unchanged
+
+
+def test_a_dotted_legal_form_at_the_end_of_a_model_company_stays_readable():
+    cases = [("Qvarnel Revisio S.à r.l.", "Qvarnel Revisio"), ("Brzelkow Trade sp. z o.o.", "Brzelkow Trade"),
+             ("Hradecka dopravni kancelar a.s.", "Hradecka dopravni kancelar"), ("Vostrel Autodily s.r.o.",
+                                                                                 "Vostrel Autodily")]
+    for name, core in cases:
+        text = f"The aid was granted to {name} in 2026."
+        s, e = _find(text, name)
+        kept = mg.merge_ner(text, [(s, e, "ORG", "urchade:organization", 0.95)], lang="en", en_set=True,
+                            model_kinds=mg.EN_SET_KINDS, votes={(s, e): frozenset({"knowledgator_base", "urchade_v3"})})
+        assert [text[m.start:m.end] for m in kept] == [core], name
+    # English words in lower case before the form are no company name
+    text = "The aid was granted to Brzelkow and the new trade a.s. in 2026."
+    s, e = _find(text, "Brzelkow and the new trade a.s.")
+    assert mg.merge_ner(text, [(s, e, "ORG", "urchade:organization", 0.95)], lang="en", en_set=True,
+                        model_kinds=mg.EN_SET_KINDS, votes={(s, e): frozenset({"knowledgator_base", "urchade_v3"})}) == []
+
+
+def test_a_team_before_a_rule_company_does_not_extend_it():
+    text = "Deal owner: Orla Penvarrow, Payments Partnerships, Quillstone - and Quillstone Logistics Ltd paid."
+    a = _find(text, "Payments Partnerships, Quillstone")
+    r = _find(text, "Quillstone")
+    b = _find(text, "Quillstone Logistics")
+    r2 = _find(text, "Quillstone", 1)
+    spans = [(a[0], a[1], "ORG", "urchade:organization", 0.6), (b[0], b[1], "ORG", "urchade:organization", 0.9)]
+    rules = [(r[0], r[1], "ORG"), (r2[0], r2[1], "ORG")]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, rules, lang="en", en_set=True)}
+    assert "Payments Partnerships, Quillstone" not in kept
+    assert "Quillstone Logistics" not in kept  # "Logistics" is a department word: the rule company stays alone
