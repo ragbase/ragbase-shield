@@ -451,8 +451,12 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
             yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, name)
     for rx, name in ((_TOWN_DASH_PIN_RE, "pii_town_pin"), (_TOWN_BRACKET_PC_RE, "pii_town_bracket_pc")):
         for m in rx.finditer(text):
-            if _town_word_ok(m.group("town")) and not _amount_at(text, m.start("pc"), m.end("pc")):
-                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, name)
+            if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
+                continue
+            if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-Z]\d[A-Z]", m.group("pc")) \
+                    and m.group("town").lower() not in _town_places():
+                continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; a UK district needs a known town
+            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, name)
 
 
 # ---------------------------------------------------------------------------

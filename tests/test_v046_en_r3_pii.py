@@ -161,7 +161,7 @@ def test_post_code_after_a_bracket_a_narrow_space_or_an_example_word(text, value
     ("Prices in the postal region 999999 fell.", "999999"),
     ("The office moved to Quillnagar – 999999 last year.", "999999"),
     ("She grew up in Dunbrook (K9Z) and moved.", "K9Z"),
-    ("Her flat is in Brackenmoor (ZZ99) near the park.", "ZZ99"),
+    ("Her flat is in Leeds (ZZ99) near the park.", "ZZ99"),
 ])
 def test_post_codes_after_a_town_or_a_zone_label(text, value):
     assert_gone(value, masked(text))
@@ -172,6 +172,7 @@ def test_post_codes_after_a_town_or_a_zone_label(text, value):
     ("The model Series (A1B) is new.", "A1B"),
     ("Version (V2X) shipped.", "V2X"),
     ("London (2019) was a good year.", "2019"),
+    ("Malik Quillfern (IC3) joins the pod as Coordinator.", "IC3"),
 ])
 def test_codes_after_words_that_name_no_town_stay(text, kept):
     assert_kept(kept, masked(text))
