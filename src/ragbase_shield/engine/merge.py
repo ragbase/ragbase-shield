@@ -49,7 +49,7 @@ from .normalize import fold, fold_word, tokens
 
 __all__ = ["MergedSpan", "WatchSpan", "merge_ner", "guard_ner_spans", "watch_ner", "is_name_word", "trim_span",
            "lists_for", "ner_stoplist", "vocab", "spelled_forms", "places", "NAME_KINDS", "VALUE_KINDS",
-           "MODEL_KINDS", "ALL_MODEL_KINDS", "EN_SET_KINDS", "SIGNALS", "SIGNAL_VOTE", "EN_SIGNALS",
+           "MODEL_KINDS", "ALL_MODEL_KINDS", "EN_SET_KINDS", "SIGNALS", "SIGNAL_VOTE", "SIGNAL_SURE", "EN_SIGNALS",
            "lists_for_set"]
 
 NAME_KINDS = ("PERSON", "ORG")
@@ -75,7 +75,9 @@ SIGNALS = (SIGNAL_CUE, SIGNAL_RULE, SIGNAL_REPEAT, SIGNAL_DOMAIN, SIGNAL_KNOWN)
 #: 0.4.6 (English Précis): two models of the English set found it (``ner_en``, the ``votes`` of merge_ner). Only
 #: the English model set gives it, so it is kept apart from ``SIGNALS`` (the signals of every model).
 SIGNAL_VOTE = "vote"
-EN_SIGNALS = SIGNALS + (SIGNAL_VOTE,)
+#: 0.4.6 (English set): a person of two words or more that one member found at ``sure_min`` or more
+SIGNAL_SURE = "sure"
+EN_SIGNALS = SIGNALS + (SIGNAL_VOTE, SIGNAL_SURE)
 
 
 class MergedSpan(NamedTuple):
@@ -709,8 +711,58 @@ def _first_tokens(name: str, L: Lists) -> set[str]:
 # 0.4.6 (English set): the model labels of a postcode alone, and its shape: a UK or Canadian postcode, or 3 to 10
 # digits with at most one space or hyphen (US ZIP+4, numeric postcodes of other countries)
 _POSTCODE_LABELS = ("location zip", "postal code")
-_POSTCODE_RE = re.compile(r"^(?:[A-Z]{1,2}\d[A-Z\d]?[ \u00a0]?\d[A-Z]{2}|[A-Z]\d[A-Z][ \u00a0]?\d[A-Z]\d|"
+# a UK postcode or its outward part ("NG22", "G61"), a Canadian postcode or its first part ("T0J"), 3 to 6 digits
+# with an optional extension (US ZIP+4); the label of the model is the evidence that a short code is a postcode
+_POSTCODE_RE = re.compile(r"^(?:[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?|"
                           r"\d{3,6}(?:[ \-]\d{3,4})?)$")
+_POSTCODE_WORD_RE = re.compile(r"(?i)(?:zip(?:[ \-]?code)?|post(?:al)?[ \-]?code|postcode|pin(?:[ \-]?code)?)"
+                               r"[ \t\u00a0:#.\-]*")
+
+
+# 0.4.6 (English set): the parts of an address that a model address find often leaves out, read on the line of the
+# find: a house or building number before it ("24369 | 104 Highway"), a number after the street word ("Palmerita
+# Road | 8955"), a town after a comma ("..., Tracy"), a postcode after it (", V3S 6Y8", " 75167-7822", " (NG22)").
+_STREETISH = r"(?:Road|Rd|Street|St|Lane|Ln|Avenue|Ave|Highway|Hwy|Way|Drive|Dr|Close|Court|Ct|Place|Pl|Terrace|" \
+             r"Crescent|Gardens|Grove|Row|Square|Boulevard|Blvd|Parkway|Marg|Line|East|West|North|South)"
+_ADDR_NUM_BEFORE_RE = re.compile(r"(?:^|(?<=[\s,(#]))(\d{1,6}[A-Za-z]?)[ \t\u00a0]{1,2}$")
+_ADDR_NUM_AFTER_RE = re.compile(r"^[ \t\u00a0]{1,2}#?[ \t\u00a0]?\d{1,6}[A-Za-z]?(?![\w/.\-]|,\d)")
+_POSTCODE_AFTER_RE = re.compile(
+    r"^,?[ \t\u00a0\u202f]{1,2}\(?(?:[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?"
+    r"|\d{5}(?:-\d{4})?|\d{6})\)?(?![\w\-/])")
+_TOWN_AFTER_RE = re.compile(r"^,[ \t\u00a0]{1,2}((?:[A-Z][\w'’\-]+)(?:[ \u00a0](?:[A-Z][\w'’\-]+|de|du|la|le|upon|on|in))"
+                            r"{0,3})(?=[ \t\u00a0]*(?:[,.;:)\n]|$|\(|[ \u00a0\u202f]+(?:[A-Z]{1,2}\d|[A-Z]\d[A-Z]|\d{5,6})))")
+
+
+def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
+    """0.4.6: an address find of the English set grows over the parts that touch it on its line (see above). A part
+    that is a stop word, a month or a year is never taken."""
+    ls = text.rfind("\n", 0, s) + 1
+    m = _ADDR_NUM_BEFORE_RE.search(text[max(ls, s - 12):s])
+    if m and not _YEAR_RE.match(m.group(1)) and text[s:s + 1].isalpha():
+        s = s - (len(text[max(ls, s - 12):s]) - m.start(1))
+    for _ in range(4):
+        rest = text[e:e + 60].split("\n", 1)[0]
+        m = None
+        if re.search(_STREETISH + r"\.?$", text[s:e]):
+            m = _ADDR_NUM_AFTER_RE.match(rest)
+        if m is None:
+            m = _POSTCODE_AFTER_RE.match(rest)
+            if m is not None and _YEAR_RE.match(m.group().strip(",( )\t\u00a0")):
+                m = None
+        if m is None:
+            t = _TOWN_AFTER_RE.match(rest)
+            if t is not None and t.group(1).split()[0].lower() not in _TOWN_STOP:
+                m = t
+        if m is None:
+            break
+        e += m.end()
+    return s, e
+
+
+_TOWN_STOP = frozenset({"the", "and", "or", "but", "please", "thanks", "thank", "dear", "regards", "best", "sincerely",
+                        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+                        "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
+                        "saturday", "sunday", "mr", "mrs", "ms", "dr", "inc", "ltd", "llc", "llp", "plc"})
 
 
 def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) -> bool:
@@ -725,6 +777,8 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
     if kind == "ADDRESS":
         if label.endswith(_POSTCODE_LABELS):
             # 0.4.6 (English set): a postcode alone ("ZZ9 9ZZ", "99999-0001", "311801"): a short code with digits
+            pw = _POSTCODE_WORD_RE.match(v)
+            v = v[pw.end():] if pw else v
             return bool(_POSTCODE_RE.match(v)) and not _YEAR_RE.match(v) and not _AMOUNT_AFTER_RE.match(text[e:e + 8])
         words = _folded_words(v)
         return len(v) >= 8 and (digits > 0 or any(w in _STREET_WORDS for w in words))
@@ -747,7 +801,8 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
 def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *, org_initials: set[str],
                 person_initials: set[str] = frozenset(), first_tokens: set[str] = frozenset(),
                 one_word_person_min: float, one_word_org_min: float, lenient_first_names: bool,
-                signals: tuple = (), strong_repeat: bool = False, vote_one_word_min: float = 2.0) -> bool:
+                signals: tuple = (), strong_repeat: bool = False, vote_one_word_min: float = 2.0,
+                one_word_sure_min: float = 2.0) -> bool:
     """The precision guards of an NER-only PERSON or ORG span. True = keep. ``signals``: the second signals of
     the span (:func:`_name_signals`); ``strong_repeat``: the model found this surface in two chunks at
     ``STRONG_REPEAT_MIN`` or more. They let a company made of vocabulary words through (``_vocab_org_ok``)."""
@@ -797,6 +852,9 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
                 return False
             if not cue and SIGNAL_VOTE in signals and score >= vote_one_word_min and not _en_dictionary_word(f, L):
                 return True  # 0.4.6: two models of the English set read this word as a person (no common word)
+            if not cue and score >= one_word_sure_min and L.dict_vocab and not _en_dictionary_word(f, L) \
+                    and not _all_caps_line(line) and not _sentence_start(text, s):
+                return True  # 0.4.6: one model of the English set is sure, mid-sentence, of a word that is no word
             return cue and score >= one_word_person_min
         # ORG
         if f in L.org_generic or L.org_vocabulary(f):
@@ -835,6 +893,14 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     if words[-1][0].islower() and fold_word(words[-1]) not in L.legal_forms:
         return False
     return len(lower) <= len(words) // 2
+
+
+_SENT_START_RE = re.compile(r"(?:^|[.!?…:\n]|\n[ \t]*[-*•\d.)]+)[\s\u00a0\"“'(]*$")
+
+
+def _sentence_start(text: str, s: int) -> bool:
+    """0.4.6: the word at ``s`` opens a sentence, a line or a list item (a capital there says nothing)."""
+    return bool(_SENT_START_RE.search(text[max(0, s - 6):s]))
 
 
 def _en_dictionary_word(f: str, L: Lists) -> bool:
@@ -1122,7 +1188,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
               lenient_first_names: bool = False, known_values: Iterable[tuple[str, str]] = (),
               model_kinds: Optional[Iterable[str]] = None, repeat_min: float = 0.60,
               votes: Optional[dict] = None, min_votes: int = 2,
-              vote_one_word_min: float = 2.0, en_set: bool = False) -> list[MergedSpan]:
+              vote_one_word_min: float = 2.0, en_set: bool = False,
+              sure_min: float = 2.0, one_word_sure_min: float = 2.0) -> list[MergedSpan]:
     """Merge the NER output into candidates for the masker (rules 1 to 8 of the module docstring).
 
     ``ner_spans``: ``run_ner`` output. ``rule_spans`` / ``structured``: the masker's rule and regex candidates
@@ -1190,6 +1257,12 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
         s, e = trim_span(text, s, e, kind, lang, lists=L)
         if e - s < 2:
             continue
+        if en_set and kind == "ADDRESS" and not label.endswith(_POSTCODE_LABELS):
+            s, e = _grow_address(text, s, e)  # 0.4.6: the number, the town and the postcode that touch it
+        elif en_set and kind == "ADDRESS":
+            pw = _POSTCODE_WORD_RE.match(text, s, e)
+            if pw and pw.end() < e:
+                s = pw.end()  # 0.4.6: "ZIP 246734": the word ZIP is no part of the postcode
         if _overlapping(struct, s, e) or (kind != "BIRTHDATE" and protected.overlaps(s, e)):
             continue  # a date is made of a month word, which the whitelist keeps clear
         hits = _overlapping(rules, s, e)
@@ -1209,13 +1282,15 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             signals = _name_signals(text, s, e, kind, L, idx, domains, sightings)
             if voted:
                 signals += (SIGNAL_VOTE,)
+            if kind == "PERSON" and score >= sure_min and len(_words_of(text[s:e])) >= 2:
+                signals += (SIGNAL_SURE,)  # 0.4.6: a sure two-word person of the English set: every mention
             strong = sum(1 for v in sightings.get((kind, " ".join(_folded_words(text[s:e]))), {}).values()
                          if v >= STRONG_REPEAT_MIN) >= 2
             if not _guard_name(text, s, e, kind, score, L, org_initials=org_initials,
                                person_initials=person_initials, first_tokens=first_tokens,
                                one_word_person_min=one_word_person_min, one_word_org_min=one_word_org_min,
                                lenient_first_names=lenient_first_names, signals=signals, strong_repeat=strong,
-                               vote_one_word_min=vote_one_word_min):
+                               vote_one_word_min=vote_one_word_min, one_word_sure_min=one_word_sure_min):
                 continue
         elif not _value_ok(kind, label, text[s:e], text, e, L):
             continue

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -168,10 +169,44 @@ CANDIDATES["knowledgator_base"] = Member(**{**CANDIDATES["knowledgator"].__dict_
 class Combine:
     """The ensemble rule. ``agree``: kinds that count as the same data for a vote (a person read as a company by
     one member and as a person by the other is still one name). ``place_join``: a PLACE find that touches an
-    ADDRESS find (a comma or a space between) joins it."""
+    ADDRESS find (a comma or a space between) joins it. ``id_shape``: a find of any label whose text has the shape
+    of an identity number (``id_shaped``) is read as ID_CODE, with the ID_CODE scores of its member (the models
+    often name the right value with the wrong identifier label: a passport read as a phone number)."""
     agree: tuple = (("PERSON", "ORG"),)
     place_join: bool = True
     min_votes: int = 2
+    id_shape: bool = True
+
+
+_ID_DIGIT_GROUPS_RE = re.compile(r"\d{2,}(?:[ .\-]\d{2,}){0,5}")
+_ID_ALNUM_RE = re.compile(r"[A-Z0-9]{2,}(?:[.\-][A-Z0-9]{1,}){0,4}")
+_DATE_LIKE_RE = re.compile(r"^(\d{1,4})[./\-](\d{1,2})[./\-](\d{1,4})$")
+
+
+def _date_like(v: str) -> bool:
+    m = _DATE_LIKE_RE.match(v)
+    if m is None:
+        return False
+    a, b, c = (int(x) for x in m.groups())
+    if len(m.group(1)) == 4:
+        return 1 <= b <= 12 and 1 <= c <= 31
+    return len(m.group(3)) in (2, 4) and 1 <= a <= 31 and 1 <= b <= 31 and (a <= 12 or b <= 12)
+
+
+def id_shaped(value: str) -> bool:
+    """True when ``value`` looks like an identity, card or account number: 8 to 25 characters of digits in groups
+    (at least 8 digits), or one capital-and-digit code of 6 to 20 characters with at least 2 letters and 2 digits
+    ("GL6436566", "7YKNHT4PDA"). A date or a year never is."""
+    v = value.strip()
+    if not 6 <= len(v) <= 25 or _date_like(v):
+        return False
+    digits = sum(c.isdigit() for c in v)
+    if _ID_DIGIT_GROUPS_RE.fullmatch(v):
+        return digits >= 8
+    if _ID_ALNUM_RE.fullmatch(v) and len(v) <= 20:
+        letters = sum(c.isalpha() for c in v)
+        return letters >= 2 and digits >= 2
+    return False
 
 
 COMBINE = Combine()
@@ -265,6 +300,9 @@ def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, wo
 # ---------------------------------------------------------------------------
 
 
+_NAME_EDGE = " \t\u00a0@#|:;,*•"
+
+
 class GlinerMember:
     """One member run through the ``gliner`` package: its prompt, its windows, one pass per window, in batches."""
 
@@ -314,6 +352,10 @@ class GlinerMember:
         return [len(ids) for ids in enc["input_ids"]]
 
     def predict_windows(self, chunks: list[str]) -> list[list[MemberSpan]]:
+        """The member's finds in each chunk (chunk offsets): the model's raw finds, then the edges of the names."""
+        return [self._post(chunk, found) for chunk, found in zip(chunks, self._raw_windows(chunks))]
+
+    def _raw_windows(self, chunks: list[str]) -> list[list[MemberSpan]]:
         """The model on each chunk at the member's floor: finds in chunk offsets, checked against the chunk."""
         if not chunks:
             return []
@@ -330,6 +372,21 @@ class GlinerMember:
                 if cleaned is None:
                     continue
                 out[i].append(MemberSpan(cleaned[0], cleaned[1], str(v["label"]), float(v.get("score", 0.0) or 0.0)))
+        return out
+
+    def _post(self, chunk: str, found: list[MemberSpan]) -> list[MemberSpan]:
+        """A name ends at the name: "Ziman @", "Kestrel Dunmore:" lose the sign after them."""
+        out: list[MemberSpan] = []
+        for sp in found:
+            cs, ce = sp.start, sp.end
+            if self.kinds.get(sp.label) in ("PERSON", "ORG"):
+                while ce > cs and chunk[ce - 1] in _NAME_EDGE:
+                    ce -= 1
+                while cs < ce and chunk[cs] in _NAME_EDGE:
+                    cs += 1
+                if ce - cs < 2:
+                    continue
+            out.append(sp if (cs, ce) == (sp.start, sp.end) else sp._replace(start=cs, end=ce))
         return out
 
     def spans(self, text: str) -> list[MemberSpan]:
@@ -381,6 +438,10 @@ def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Mem
         kinds = m.label_kinds()
         for sp in spans:
             kind = kinds.get(sp.label) or ""
+            if rule.id_shape and kind not in ("EMAIL", "ID_CODE", "ACCOUNT_NUMBER"):
+                v = text[sp.start:sp.end]
+                if id_shaped(v) and (kind != "PHONE" or sum(c.isalpha() for c in v) >= 2):
+                    kind = "ID_CODE"  # the value looks like an identity number whatever the label says
             if not kind or sp.score < m.vote_min(kind, sp.label):
                 continue
             cands.append((sp.start, sp.end, kind, f"{key}:{sp.label}", sp.score, key,

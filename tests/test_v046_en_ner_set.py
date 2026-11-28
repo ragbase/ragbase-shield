@@ -479,3 +479,66 @@ def test_a_department_of_ordinary_words_is_no_company_of_the_english_set_even_wh
     votes = {(s, e): frozenset({"knowledgator", "urchade"}) for s, e, *_x in spans}
     kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=votes)}
     assert kept == {"Bright Path Foods"}
+
+
+def test_an_address_find_of_the_english_set_takes_the_number_town_and_postcode_that_touch_it():
+    cases = [("Send it to Palmerita Road 8955, Tracy. Thanks.", "Palmerita Road", "Palmerita Road 8955, Tracy"),
+             ("Write to 9 Quarry Wynd, Dunbrook ZZ9 9ZZ today.", "9 Quarry Wynd", "9 Quarry Wynd, Dunbrook ZZ9 9ZZ"),
+             ("We met at 12 Main Street, and then on 3 March 2026 we left.", "12 Main Street", "12 Main Street")]
+    for text, find, want in cases:
+        s, e = _find(text, find)
+        kept = mg.merge_ner(text, [(s, e, "ADDRESS", "urchade:full address", 0.9)], lang="en",
+                            model_kinds=mg.EN_SET_KINDS, en_set=True)
+        assert [text[m.start:m.end] for m in kept] == [want], text
+        old = mg.merge_ner(text, [(s, e, "ADDRESS", "urchade:full address", 0.9)], lang="en",
+                           model_kinds=mg.EN_SET_KINDS)
+        assert [text[m.start:m.end] for m in old] == [find]  # the multilingual model path is unchanged
+
+
+def test_a_sure_two_word_person_of_the_english_set_gets_the_sure_signal():
+    text = "Statement of Oswin Threlkeld, signed."
+    s, e = _find(text, "Oswin Threlkeld")
+    sure = mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.95)], lang="en", en_set=True, sure_min=0.9)
+    unsure = mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.85)], lang="en", en_set=True, sure_min=0.9)
+    assert mg.SIGNAL_SURE in sure[0].signals and mg.SIGNAL_SURE not in unsure[0].signals
+    one = "Signed: Threlkeld"
+    s, e = _find(one, "Threlkeld")
+    found = mg.merge_ner(one, [(s, e, "PERSON", "urchade:person", 0.99)], lang="en", en_set=True, sure_min=0.9)
+    assert all(mg.SIGNAL_SURE not in m.signals for m in found)  # one word is never sure on its own
+
+
+def test_identity_number_shapes():
+    for v in ("GL6436566", "7YKNHT4PDA", "3178283744912837274", "168-487-0957", "046.33.1679", "QX41-7720-55"):
+        assert ne.id_shaped(v), v
+    for v in ("12/03/2026", "2026-11-28", "2026", "ABC", "Smith", "1214", "V3S 6Y8", "CPR 3.4", "1942/08"):
+        assert not ne.id_shaped(v), v
+
+
+def test_a_value_shaped_like_an_identity_number_is_an_identity_number_whatever_the_label():
+    text = "Please bring your KM5285406 and your card."
+    found = {"knowledgator": [], "urchade": [_ms(text, "KM5285406", "phone number", 0.75)]}
+    out = ne.combine(text, found, ne.MEMBERS)
+    assert [(text[o.start:o.end], o.kind) for o in out] == [("KM5285406", "ID_CODE")]
+
+
+def test_postcodes_outward_parts_and_the_zip_word():
+    text = "Postal code: T0J. Also ZIP 246734 and NG22 for the depot; route B12 is closed."
+    spans = [(*_find(text, "T0J"), "ADDRESS", "urchade:postal code", 0.95),
+             (*_find(text, "ZIP 246734"), "ADDRESS", "urchade:postal code", 0.9),
+             (*_find(text, "NG22"), "ADDRESS", "knowledgator:location zip", 0.8)]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS,
+                                                      en_set=True)}
+    assert kept == {"T0J", "246734", "NG22"}
+
+
+def test_a_sure_one_word_person_mid_sentence_passes_only_with_the_option():
+    text = "The parcel reached Ziman yesterday afternoon."
+    s, e = _find(text, "Ziman")
+    spans = [(s, e, "PERSON", "urchade:person", 0.95)]
+    assert mg.merge_ner(text, spans, lang="en", en_set=True) == []
+    kept = mg.merge_ner(text, spans, lang="en", en_set=True, one_word_sure_min=0.9)
+    assert [text[m.start:m.end] for m in kept] == ["Ziman"]
+    head = "Ziman signed for the parcel."
+    s, e = _find(head, "Ziman")
+    assert mg.merge_ner(head, [(s, e, "PERSON", "urchade:person", 0.95)], lang="en", en_set=True,
+                        one_word_sure_min=0.9) == []  # a capital at the start of a sentence says nothing
