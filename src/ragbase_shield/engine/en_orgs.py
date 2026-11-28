@@ -875,7 +875,16 @@ def place_short_form(text: str, s: int, e: int, full: Optional[str], b=None) -> 
         return False
     if fold_word(text[s:e]) not in b.places:
         return False
+    # only an institution named after its town ("Istanbul Technical University", "Lindau City Hospital"): a
+    # company with a legal form keeps its short form masked everywhere ("Spokane Ridge LLC", v0.4 T5)
+    words = [fold_word(w) for w in _WORD_RE.findall(full)]
+    if not words or words[-1] not in _TOWN_INSTITUTION_HEADS:
+        return False
     return _PLACE_PREP_BEFORE_RE.search(text, max(0, s - 12), s) is not None
+
+
+_TOWN_INSTITUTION_HEADS = frozenset({"university", "college", "school", "hospital", "institute", "academy", "clinic",
+                                     "centre", "center", "museum", "library", "polytechnic", "seminary", "infirmary"})
 
 
 def place_after_short_form(text: str, s: int, e: int) -> bool:

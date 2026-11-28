@@ -511,9 +511,17 @@ _LOWER_WORD_RE = re.compile(r"(?<![\w\-'’])[a-z][a-z\-]*(?![\w'’])")
 
 
 def _lower_words(text: str) -> list[tuple[int, int, str]]:
-    """Every word written in small letters, with its place: one scan of the text that several rules share (a set
-    lookup per word is faster than a long alternation of literal words)."""
-    return [(m.start(), m.end(), m.group()) for m in _LOWER_WORD_RE.finditer(text)]
+    """The words in small letters that the rules look for (the person words, the kinds of bodies, the family, firm,
+    group and member words), with their places: one scan of the text that several rules share (a set lookup per
+    word is faster than a long alternation of literal words)."""
+    keys = _index_keys()
+    return [(m.start(), m.end(), w) for m in _LOWER_WORD_RE.finditer(text) if (w := m.group()) in keys]
+
+
+@lru_cache(maxsize=1)
+def _index_keys() -> frozenset:
+    return frozenset(_PERSON_NOUNS | _KIND_WORDS | set(_KIND_PAIRS.values()) | _FAMILY_WORDS | _FIRM_KIND_WORDS
+                     | _COLLECTIVE_WORDS | _MEMBER_WORDS | _KIND_AFTER_WORDS)
 
 
 _NAME_TOK_RE = re.compile(r"(" + _WORD + r")")
@@ -824,6 +832,8 @@ def _composition(text: str, out: list) -> None:
 # The judges of the senior courts of England and Wales, Ireland and the Commonwealth written with their judicial
 # post-nominal ("Auld LJ", "Hardiman J", "Linden JA", "Lord Woolf MR"; Practice Direction on the citation of judges):
 # the surname is a person, the post-nominal stays readable.
+_POST_GATE_RE = re.compile(r"[a-z][ \u00a0](?:LJJ|LJ|JA|JJ|CJ|MR|VC|J)\b")
+_POST_TOKEN_RE = re.compile(r"(?<=[a-z][ \u00a0])(?:LJJ|LJ|JJA|JA|JJ|CJ|MR|VC|J)(?![\w])")
 _POSTNOMINAL_RE = re.compile(
     r"(?<![\w\-'’])(?P<sur>(?:Ma?c|O['’])?[A-Z][a-zà-ÿ'’]+(?:-[A-Z][a-zà-ÿ'’]+)?)" + _SP
     + r"(?P<post>LJJ|LJ|JJA|JA|JJ|CJ|MR|VC|J)(?![\w])(?=[ \u00a0]*(?:,|;|\)|\.|and\b|said|held|stated|noted|"
@@ -847,8 +857,10 @@ _FAMILY_BEFORE_RE = re.compile(
 
 def _judges_roles_families(text: str, out: list, words: list) -> None:
     b = _bundle()
-    if re.search(r"[a-z][ \u00a0](?:LJJ|LJ|JA|JJ|CJ|MR|VC|J)\b", text):
-        for m in _POSTNOMINAL_RE.finditer(text):
+    posts = [p.start() for p in _POST_TOKEN_RE.finditer(text)] if _POST_GATE_RE.search(text) else []
+    for m in (next((x for x in _POSTNOMINAL_RE.finditer(text, max(0, p - 40), p + 40) if x.start("post") == p), None)
+              for p in posts):
+        if m is not None:
             sur = m.group("sur")
             low = _low(sur)
             w, _k = _word_before(text, m.start("sur"))
@@ -1065,7 +1077,7 @@ def _org_kinds(text: str, words: list) -> list:
         if w in _KIND_WORDS:
             need = _KIND_PAIRS.get(w)
             if need is not None:
-                if prev is None or prev[2] != need:
+                if prev is None or prev[2] != need or not text[prev[1]:ws].strip(" \u00a0") == "" or ws - prev[1] > 2:
                     prev = (ws, we, w)
                     continue
                 out.append(_Kind(prev[0], we, need + " " + w))
@@ -1216,6 +1228,7 @@ _EU_COMPANY_RE = re.compile(
     + r"][\w'’\-]{2,})){0,5}?)"
     r"(?P<sep>" + _SP + r"*," + _SP + r"*|" + _SP + r")(?P<form>" + _EU_FORMS + r")(?![\w])"
 )
+_EU_COMPANY_END_RE = re.compile(_EU_COMPANY_RE.pattern + r"$")
 # The forms of one member state only: as the forms of one jurisdiction of the English rules (``en_orgs``
 # COVERED_FORMS), they narrow the company down, so they are masked with the name; the forms of several states
 # (GmbH, AG, SA, NV, BV, SpA, Srl, SAS, SE) and the common English forms stay readable. Keys: the form without
@@ -1242,12 +1255,34 @@ def _alias_of(alias: str, name: str) -> bool:
     return len(a) >= 2 and a.isupper() and (a == initials or initials.startswith(a) or a == initials[:-1] + "")
 
 
+# The cue of an address, found from its key word ("office", "residing", "address"...) in the word index of small
+# letters: a short case-sensitive pattern tried at that place only.
 _ADDRESS_CUE_RE = re.compile(
-    r"(?i:registered" + _SP + r"+office" + _SP + r"+(?:is" + _SP + r"+)?(?:at|in)|head" + _SP + r"+office" + _SP + r"+(?:is" + _SP
+    r"(?:registered" + _SP + r"+office" + _SP + r"+(?:is" + _SP + r"+)?(?:at|in)|head" + _SP + r"+office" + _SP + r"+(?:is" + _SP
     + r"+)?at|residing" + _SP + r"+at|resident" + _SP + r"+at|domiciled" + _SP + r"+at|established" + _SP + r"+at|"
     r"(?:an|its|his|her|their)" + _SP + r"+address" + _SP + r"+(?:for" + _SP + r"+service" + _SP + r"+)?(?:is" + _SP + r"+)?at|"
-    r"based" + _SP + r"+at|located" + _SP + r"+at|living" + _SP + r"+at|who" + _SP + r"+lives" + _SP + r"+at)" + _SP + r"+"
+    r"based" + _SP + r"+at|located" + _SP + r"+at|living" + _SP + r"+at|lives" + _SP + r"+at)" + _SP + r"+"
 )
+_CUE_KEYS = {"registered": 0, "head": 0, "residing": 0, "resident": 0, "domiciled": 0, "established": 0, "address": 1,
+             "based": 0, "located": 0, "living": 0, "lives": 0}
+
+
+def _address_cues(text: str) -> list:
+    """The matches of ``_ADDRESS_CUE_RE``, tried at the cue words of the text (and one word before "address")."""
+    out = []
+    prev_start = None
+    for m in re.finditer(r"(?<![\w\-])(?:registered|head|residing|resident|domiciled|established|address|based|"
+                         r"located|living|lives)(?![\w\-])", text):
+        w = m.group()
+        start = m.start()
+        if _CUE_KEYS.get(w) == 1:
+            k = text.rfind(" ", 0, max(0, start - 1))
+            start = k + 1 if k >= 0 else 0
+        c = _ADDRESS_CUE_RE.match(text, start)
+        if c is not None and c.start() != prev_start:
+            out.append(c)
+            prev_start = c.start()
+    return out
 # One comma-separated part of an address; a full stop only after an abbreviation of one to three letters ("ul.").
 _ADDR_PART_RE = re.compile(r"[^,;()\n.]+(?:(?<=[ \u00a0][A-Za-z])\.[^,;()\n.]*|(?<=[ \u00a0][A-Za-z]{2})\.[^,;()\n.]*|"
                            r"(?<=[ \u00a0][A-Za-z]{3})\.[^,;()\n.]*|(?<=^[A-Za-z])\.[^,;()\n.]*|(?<=^[A-Za-z]{2})\.[^,;()\n.]*)*")
@@ -1256,13 +1291,23 @@ _ADDR_PART_RE = re.compile(r"[^,;()\n.]+(?:(?<=[ \u00a0][A-Za-z])\.[^,;()\n.]*|(
 _STREET_ABBR_RE = re.compile(r"(?:ul|al|pl|os|str|bd|bul|nr)" + _SP + r"?\." + _SP + r"?(?=[A-Z])")
 
 
+# The postcode and the town of a continental address, in this order ("53500 Lappeenranta", "L-1628 Luxembourg",
+# "56-400 Oleśnica", "753 01 Hranice", "3089 KN Rotterdam", "XBX 1020", "Dublin 2"): the form of the EU member
+# states. The UK and US forms ("Leeds LS1 4AB", "Austin, TX 78701") are read by the address rules of the English
+# engine, never here.
+_EU_POSTCODE_TOWN_RE = re.compile(
+    r"(?<![\w\-])(?:(?:[A-Z]{1,2}-)?\d{4,6}|\d{2}-\d{3}|\d{3}" + _SP + r"\d{2}|\d{4}" + _SP + r"[A-Z]{2})" + _SP
+    + r"+[" + _UC + r"][\w'’\-]+|(?<![\w])[A-Z]{3}" + _SP + r"?\d{4}(?![\w])|(?<![\w])Dublin" + _SP + r"\d{1,2}(?![\w])"
+)
+
+
 def _eu_addresses(text: str, out: list) -> None:
     """A street address after a cue of a registered office or a residence ("with its registered office at
     Kuitukatu 4, 53500 Lappeenranta, Finland"): the parts up to the country or to a word in small letters; a
     building name, a street and its number, a postcode and its town, a region, the country in brackets. Only an
     address with a digit (a number or a postcode) is taken."""
     b = _bundle()
-    for m in _ADDRESS_CUE_RE.finditer(text):
+    for m in _address_cues(text):
         pos = m.end()
         lead = _STREET_ABBR_RE.match(text, pos)  # "ul. Spacerowa 27": the street word of Polish addresses
         if lead is not None:
@@ -1270,6 +1315,7 @@ def _eu_addresses(text: str, out: list) -> None:
         end = None
         parts = 0
         digit = False
+        eu_postcode = False
         while parts < 6:
             p = _ADDR_PART_RE.match(text, pos)
             if p is None:
@@ -1281,13 +1327,15 @@ def _eu_addresses(text: str, out: list) -> None:
                                                                                                     "quai", "avenida")):
                 break
             words = seg.split()
-            if len(words) > 7:
+            if len(words) > 7 or not _addr_part_ok(seg):
                 break
             low0 = words[0].lower().rstrip(".")
             if low0 in b.stopwords and low0 not in ("de", "la", "le", "via") and not words[0][:1].isdigit():
                 break
             if any(ch.isdigit() for ch in seg):
                 digit = True
+            if _EU_POSTCODE_TOWN_RE.search(seg):
+                eu_postcode = True
             seg_end = p.start() + len(p.group(0).rstrip(" \u00a0"))
             end = seg_end
             parts += 1
@@ -1304,7 +1352,7 @@ def _eu_addresses(text: str, out: list) -> None:
             if nxt != ",":
                 break
             pos = p.end() + 1
-        if end is not None and digit:
+        if end is not None and digit and eu_postcode:
             out.append((m.end(), end, "ADDRESS", "eu_address"))
 
 
@@ -1316,6 +1364,8 @@ _COUNTRIES = ("Austria|Belgium|Bulgaria|Croatia|Cyprus|Czechia|Czech" + _SP + "R
               "Switzerland|United" + _SP + "Kingdom|Albania|Andorra|Monaco|San" + _SP + "Marino|Serbia|Montenegro|Moldova|"
               "Ukraine|Turkey|Türkiye|Georgia|Armenia|Azerbaijan|North" + _SP + "Macedonia|Bosnia" + _SP + "and" + _SP
               + "Herzegovina")
+_COUNTRY_WORD_RE = re.compile(r"(?<![\w])(?:" + _COUNTRIES + r")(?![\w])")
+_ADDRESS_CUE_GATE_RE = re.compile(r"(?i)office|resid|domicil|address|stablished|based|located|living|lives")
 _COUNTRY_END_RE = re.compile(r"(?:," + _SP + r"*|" + _SP + r"*\(" + _SP + r"*|(?<=\d)" + _SP + r")(?P<c>" + _COUNTRIES
                              + r")(?P<close>" + _SP + r"*\))?(?![\w])")
 # A postcode of the member states (4 to 6 digits, "L-1628", "56-400", "753 01", "XBX 1020", "3089 KN", "Dublin 2").
@@ -1356,9 +1406,18 @@ def eu_address_spans(text: str) -> list[tuple[int, int]]:
     with a postcode and another number (or a building word) is taken; a town with its country alone is a place."""
     out: list[tuple[int, int]] = []
     found: list[tuple[int, int]] = []
-    _eu_addresses(text, found)
+    if _ADDRESS_CUE_GATE_RE.search(text):
+        _eu_addresses(text, found)
     out.extend((s, e) for s, e, _k, _r in found)
-    for m in _COUNTRY_END_RE.finditer(text):
+    for c in (w.start() for w in _COUNTRY_WORD_RE.finditer(text)):
+        m = None
+        for back in (4, 3, 2, 1):  # the separator before the country: ", ", " ( ", "(", a postcode and a space
+            x = _COUNTRY_END_RE.match(text, max(0, c - back))
+            if x is not None and x.start("c") == c:
+                m = x
+                break
+        if m is None:
+            continue
         end = m.end("close") if m.group("close") else m.end("c")
         parts: list[tuple[int, int]] = []
         pos = m.start()
@@ -1385,7 +1444,8 @@ def eu_address_spans(text: str) -> list[tuple[int, int]]:
         # the parts that carry the address: from the farthest part with a digit or a street word
         segs = [text[a:z] for a, z in parts]
         digits = sum(len(re.findall(r"\d+", sg)) for sg in segs)
-        if not any(_POSTCODE_RE.search(sg) for sg in segs) or digits < 2 and not any(
+        seg_text = " , ".join(reversed(segs)) + " " + m.group("c")
+        if not _EU_POSTCODE_TOWN_RE.search(seg_text) or digits < 2 and not any(
                 re.search(r"(?i)\b(?:house|building|park|centre|center|tower|level|unit|floor|block)\b", sg)
                 for sg in segs):
             continue
@@ -1401,10 +1461,29 @@ def eu_address_spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
+def _eu_company_matches(text: str) -> list:
+    """The matches of ``_EU_COMPANY_RE``, found from the legal forms (rare words) back to the name: the same
+    matches as a scan of the whole text, at the cost of the forms only."""
+    out = []
+    last = 0
+    for f in _EU_FORM_GATE_RE.finditer(text):
+        if f.start() < last:
+            continue
+        m = None
+        for x in _EU_COMPANY_END_RE.finditer(text, max(last, f.start() - 160), f.end()):
+            if x.end("form") == f.end():
+                m = x
+                break
+        if m is not None:
+            out.append(m)
+            last = m.end()
+    return out
+
+
 def _eu_companies(text: str, out: list) -> None:
     b = _bundle()
     names: list[tuple[int, int, str]] = []
-    for m in _EU_COMPANY_RE.finditer(text):
+    for m in _eu_company_matches(text):
         # the name starts after the last English word in small letters, operative verb, title or function word
         toks = list(re.finditer(r"[^\W\d_][\w'’\-]*|\d[\w\-]*|&", m.group("name")))
         cut = 0
