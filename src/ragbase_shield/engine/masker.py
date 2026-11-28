@@ -27,7 +27,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, replace as dc_replace
 from functools import lru_cache
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 from . import detectors as det
 from . import directory as dr
@@ -1362,29 +1362,13 @@ class Masker:
                     return ent, pend
             return None
 
-        if sources and "@" in text:
-            for m in _HANDLE_RE.finditer(text):
-                body = re.sub(r"[^a-z0-9]", "", fold_word(m.group("h")))
+        if sources:
+            for s0, e0, body in handle_parts(text):
                 got = hit(body)
                 if got is not None:
                     ent, pend = got
                     kind = ent.kind if ent is not None else pend.kind  # type: ignore[union-attr]
-                    out.append(_Cand(m.start("h"), m.end("h"), kind, "dictionary", 2, entity=ent, pending=pend))
-        if sources and ("://" in text or "www." in text):
-            for m in det._URL_RE.finditer(text):
-                e = det._trim_url(text, m.start(), m.end())
-                url = text[m.start():e]
-                if not det.url_is_public(url):
-                    continue  # a private URL is masked whole by the detector
-                host_end = re.search(r"^(?:[a-z][a-z0-9+.\-]*://)?[^/?#]*", url, re.IGNORECASE).end()
-                for seg in re.finditer(r"[^/?#&=]+", text[m.start() + host_end:e]):
-                    got = hit(re.sub(r"[^a-z0-9]", "", fold_word(seg.group())))
-                    if got is None:
-                        continue
-                    ent, pend = got
-                    kind = ent.kind if ent is not None else pend.kind  # type: ignore[union-attr]
-                    s0 = m.start() + host_end + seg.start()
-                    out.append(_Cand(s0, s0 + len(seg.group()), kind, "dictionary", 2, entity=ent, pending=pend))
+                    out.append(_Cand(s0, e0, kind, "dictionary", 2, entity=ent, pending=pend))
         if orgs and "-" in text:
             acros: dict[str, dict] = {}
             no_code: set[str] = set()
@@ -4206,6 +4190,37 @@ def _code_in_place(text: str, s: int, e: int, code: str) -> str:
     return before + code + after
 
 
+def handle_parts(text: str) -> Iterator[tuple[int, int, str]]:
+    """(start, end, folded letters and digits) of the social handles ("@mkervadec") and of the path segments of the
+    public URLs of ``text``: the places where :meth:`Masker._handles` looks for a known name inside a token."""
+    if "@" in text:
+        for m in _HANDLE_RE.finditer(text):
+            yield m.start("h"), m.end("h"), re.sub(r"[^a-z0-9]", "", fold_word(m.group("h")))
+    if "://" in text or "www." in text:
+        for m in det._URL_RE.finditer(text):
+            e = det._trim_url(text, m.start(), m.end())
+            url = text[m.start():e]
+            if not det.url_is_public(url):
+                continue  # a private URL is masked whole by the detector
+            host_end = re.search(r"^(?:[a-z][a-z0-9+.\-]*://)?[^/?#]*", url, re.IGNORECASE).end()
+            for seg in re.finditer(r"[^/?#&=]+", text[m.start() + host_end:e]):
+                s0 = m.start() + host_end + seg.start()
+                yield s0, s0 + len(seg.group()), re.sub(r"[^a-z0-9]", "", fold_word(seg.group()))
+
+
+def may_dehyphenate(text: str) -> bool:
+    """True when :meth:`Masker._dehyphenate` may join a word broken over two lines for some lexicon (a hyphen at a
+    line end between two letters). The last check of every dossier then reads its own joined text."""
+    if "\n" not in text or "-" not in text:
+        return False
+    for m in _HYPHEN_BREAK_RE.finditer(text):
+        left = re.search(r"[^\W\d_]+$", text[max(0, m.start() - 40):m.start()])
+        right = re.match(r"[^\W\d_]+", text[m.end():m.end() + 40])
+        if left and right:
+            return True
+    return False
+
+
 def _handle_tokens(e: Entity) -> list[str]:
     """Distinctive pieces of a name that a social handle may hold ("kervadec" in "@mkervadec")."""
     if e.kind == "PERSON":
@@ -4260,11 +4275,28 @@ _CONF_CLASS = {"0": "[0Oo]", "1": "[1lIi|]", "o": "[oO0]", "l": "[lL1I|]", "i": 
                "8": "[8B]", "b": "[bB8]"}
 
 
+def lenient_chars(kind: str, value: str) -> list[str]:
+    """The characters of a structured value that :func:`_lenient_body` turns into its pattern, in order."""
+    base = value if kind in ("EMAIL", "ADDRESS", "BIRTHDATE", "CASE_REF") else det.structured_norm(kind, value)
+    return [c for c in fold_word(base) if c.isalnum() or c == "@"]
+
+
+#: The characters that :func:`_lenient_body` accepts, alone, between two characters of a value.
+LENIENT_SEPARATOR_RE = r"[\s.\-/\u00a0]"
+
+
+def lenient_class(c: str) -> str:
+    """The characters that one character of :func:`lenient_chars` matches in :func:`_lenient_body`."""
+    cls = _CONF_CLASS.get(c.lower())
+    if cls is not None:
+        return cls[1:-1]
+    return c.lower() + c.upper() if c.isalpha() else c
+
+
 @lru_cache(maxsize=16384)
 def _lenient_body(kind: str, value: str) -> str:
     """Regex body for a structured value with optional separators and OCR look-alikes (0/O, 1/l/I)."""
-    base = value if kind in ("EMAIL", "ADDRESS", "BIRTHDATE", "CASE_REF") else det.structured_norm(kind, value)
-    chars = [c for c in fold_word(base) if c.isalnum() or c == "@"]
+    chars = lenient_chars(kind, value)
     parts = []
     for c in chars:
         cls = _CONF_CLASS.get(c.lower())
