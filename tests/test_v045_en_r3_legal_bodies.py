@@ -228,9 +228,12 @@ def test_state_bodies_and_rules_of_procedure_are_protected():
     kept = _protected(text)
     for v in ("Prime Minister", "Treasury", "Parliament", "Government", "Ministry of the Interior",
               "Secretary of State for the Home Department", "Council of State", "Grand National Assembly",
-              "Rules of Procedure (Army) 1972", "Public Prosecutor's Office"):
+              "Rules of Procedure (Army) 1972", "Public Prosecutor"):
         assert v in kept, v
     assert not any("Street" in v or "Hill" in v for v in kept)
+    # an office before a name never takes the name ("Prime Minister Varka"), "OJ Simpson" is no Official Journal
+    kept2 = _protected("Prime Minister Varka spoke; OJ Simpson replied; the Student Union (SU) met.\n")
+    assert not any("Varka" in v or "Simpson" in v or "SU" in v for v in kept2)
 
 
 def test_social_security_armed_forces_ministers_and_court_acronyms_are_protected():

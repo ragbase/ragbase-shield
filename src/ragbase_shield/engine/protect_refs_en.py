@@ -505,7 +505,8 @@ _NATIVE_COURT_STEMS = ("sud", "sąd", "soud", "súd", "sodišč", "gericht", "ho
                        "kúria", "naczelny", "okresný", "krajský", "višje", "okrožno", "supremo", "relação",
                        "amtsgericht", "landgericht", "oberlandesgericht", "finanzgericht", "sozialgericht")
 # an acronym of the court in brackets, also in quotes ("the Employment Appeal Tribunal (“EAT”)", "(ECJ)")
-_COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Cassation|Justice|Appeal|State|Tribunal|Union|Rights)[ \u00a0]*\("
+_COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Tribunals?|Cassation|Appeals?|Justice|Council[ \u00a0]+of[ \u00a0]+State|"
+                               r"Court[ \u00a0]+of[ \u00a0]+Human[ \u00a0]+Rights|of[ \u00a0]+the[ \u00a0]+European[ \u00a0]+Union)[ \u00a0]*\("
                                r"[“\"‘']?(?P<n>[A-Z]{2,6})[”\"’']?\)")
 
 
@@ -516,14 +517,16 @@ _COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Cassation|Justice|Appeal|State|Tribu
 _STATE_BODY_RE = re.compile(
     r"(?<![\w])(?:(?:HM[ \u00a0]+)?Treasury|Parliament|Government|Inland[ \u00a0]+Revenue)(?![\w])(?![ \u00a0]+[A-Z])"
     r"|(?<=[Tt]he[ \u00a0])(?:Army|Navy|Air[ \u00a0]+Force|Police|Gendarmerie)(?![\w])(?![ \u00a0]+[A-Z])"
-    r"|(?<![\w])(?:Prime[ \u00a0]+Minister|House[ \u00a0]+of[ \u00a0]+(?:Lords|Commons|Representatives)|"
+    r"|(?<![\w])(?:Prime[ \u00a0]+Minister|(?:Parliamentary[ \u00a0]+)?Ombudsman|(?:Public|Chief|Principal|Military)[ \u00a0]+Prosecutor"
+    r"|Prosecutor[ \u00a0]+General|Secretary[ \u00a0]+of[ \u00a0]+State(?:[ \u00a0]+for[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+"
+    r"(?:[ \u00a0]+(?:and[ \u00a0]+)?[A-Z][a-z]+)?)?)(?![\w])(?![ \u00a0]+[A-Z][a-z])"
+    r"|(?<![\w])(?:House[ \u00a0]+of[ \u00a0]+(?:Lords|Commons|Representatives)|"
     r"Social[ \u00a0]+Security|National[ \u00a0]+Insurance|"
-    r"Minister[ \u00a0]+(?:of|for)[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and|of)[ \u00a0]+[A-Z][a-z]+){0,2}|"
+    r"Minister[ \u00a0]+(?:of|for)[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and|of)[ \u00a0]+[A-Z][a-z]+){0,2}(?![ \u00a0]+[A-Z][a-z])|"
     r"(?:Grand[ \u00a0]+)?National[ \u00a0]+Assembly|Council[ \u00a0]+of[ \u00a0]+(?:State|Ministers)|Constitutional[ \u00a0]+Council|"
-    r"(?:Parliamentary[ \u00a0]+)?Ombudsman|(?:Public|Chief|Principal|Military)[ \u00a0]+Prosecutor(?:'s|’s)?(?:[ \u00a0]+Office)?|"
-    r"Prosecutor[ \u00a0]+General(?:'s|’s)?(?:[ \u00a0]+Office)?|"
+    r"(?:Public|Chief|Principal|Military)[ \u00a0]+Prosecutor(?:'s|’s)[ \u00a0]+Office|"
+    r"Prosecutor[ \u00a0]+General(?:'s|’s)[ \u00a0]+Office|"
     r"Ministry[ \u00a0]+of[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and|of|for)[ \u00a0]+[A-Z][a-z]+){0,2}|"
-    r"Secretary[ \u00a0]+of[ \u00a0]+State(?:[ \u00a0]+for[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and[ \u00a0]+)?[A-Z][a-z]+)?)?|"
     r"Rules[ \u00a0]+of[ \u00a0]+(?:Court|Procedure)(?:[ \u00a0]*\([A-Z][a-z]+(?:[ \u00a0]+[A-Z][a-z]+)?\))?(?:[ \u00a0]+(?:1[6-9]|20)\d{2})?)"
     r"(?![\w])"
 )
@@ -561,7 +564,7 @@ _EU_AGENCY_RE = re.compile(
     r"Eurostat|ENISA|ACER|BEREC|EEA|EASO|EUAA|CdT|EDPS|EDPB|SRB|ERA|EMSA|EFCA|ELA)(?![\w\-])"
     r"|(?<![\w])Directorate[ \u00a0]*-[ \u00a0]*General(?:[ \u00a0]+for[ \u00a0]+[A-Z][a-z]+(?:[ \u00a0]*,?[ \u00a0]+(?:and[ \u00a0]+)?[A-Z][a-z]+){0,3})?"
     r"|(?<![\w])DG[ \u00a0]+[A-Z]{2,6}(?![\w])"
-    r"|(?<![\w])OJ[ \u00a0]+[LCS](?:[ \u00a0]+[I]{1,3})?(?:[ \u00a0]+\d{1,4}[A-Z]?)?(?:[ \u00a0]*,[ \u00a0]*[LC][ \u00a0]*/[ \u00a0]*\d{4}[ \u00a0]*/[ \u00a0]*\d{1,6})?"
+    r"|(?<![\w])OJ[ \u00a0]+[LCS](?![\w])(?:[ \u00a0]+[I]{1,3}(?![\w]))?(?:[ \u00a0]+\d{1,4}[A-Z]?(?![\w]))?(?:[ \u00a0]*,[ \u00a0]*[LC][ \u00a0]*/[ \u00a0]*\d{4}[ \u00a0]*/[ \u00a0]*\d{1,6})?"
 )
 _EU_AGENCY_KEYS = ("EUIPO", "EUAA", "OHIM", "EMA", "ECHA", "EFSA", "EASA", "EBA", "ESMA", "EIOPA", "CPVO", "ECB", "EIB", "EIF", "OLAF",
                    "EPPO", "Europol", "Eurojust", "Frontex", "Eurostat", "ENISA", "ACER", "BEREC", "EEA", "EASO", "CdT",
@@ -701,7 +704,7 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
             low = m.group("n").lower()
             if any(st in low for st in _NATIVE_COURT_STEMS):
                 out.append((m.start("n"), m.end("n")))
-        for m in _at_keys(text, _NATIVE_KEYS + ("Union", "Rights"), _COURT_ACRONYM_RE):
+        for m in _at_keys(text, _NATIVE_KEYS + ("Council", "of the European"), _COURT_ACRONYM_RE):
             out.append((m.start("n"), m.end("n")))
     if " v" not in text:
         return out
