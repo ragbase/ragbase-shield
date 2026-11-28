@@ -33,7 +33,7 @@ from .normalize import fold_word
 
 __all__ = ["short_text_names", "name_like", "id_label_words"]
 
-_SP = "[  ]"
+_SP = "[   ]"
 _L = "A-Za-zÀ-ɏ"
 # one name word: a capital, at least one lower-case letter, inner apostrophes and hyphens ("O'Neil", "Asante-Mensah")
 _WORD = r"[A-ZÀ-Þ][" + _L + r"]*[a-zß-ɏ][" + _L + r"]*(?:(?:-|['’](?![sS](?![" + _L + r"])))[" + _L + r"]+)*"
@@ -336,9 +336,9 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
     return s, e, n
 
 
-_END_RE = re.compile(r"[  ]*(?:$|[,!:;.?)\]\n\r|•<\"”'’]|[  ][–—\-][  ]|[  ]\()")
+_END_RE = re.compile(r"[   ]*(?:$|[,!:;.?)\]\n\r|•<\"”'’]|[   ][–—\-][   ]|[   ]\()")
 _ORG_AFTER_RE = re.compile(
-    r"[  ,]*(?:&|and[  ]+(?:Co|Sons|Partners|Associates)\b|(?:Inc|Ltd|LLC|LLP|PLC|plc|Corp|Co|GmbH|AG|SA|"
+    r"[   ,]*(?:&|and[   ]+(?:Co|Sons|Partners|Associates)\b|(?:Inc|Ltd|LLC|LLP|PLC|plc|Corp|Co|GmbH|AG|SA|"
     r"Group|Holdings|Limited|Company|Corporation|Foundation|Trust|Institute|University|College|School|Hospital|"
     r"Clinic|Centre|Center|Bank|Council|Association|Society|Club|Team|Agency|Services|Solutions|Systems|"
     r"Partners|Associates|Studio|Studios|Labs?|Media|Press|Publishing)\b)")
@@ -349,32 +349,32 @@ def _ends_clean(text: str, e: int) -> bool:
 
 
 _GREET_RE = re.compile(
-    r"(?:(?<=^)|(?<=[\n\r.!?;:\"“(\[|•–—>])|(?<=[\n\r.!?;:\"“(\[|•–—>][  ]))"
-    r"[  \t]*(?P<g>Dear|Dearest|Hello|Hi|Hiya|Hey|Greetings|Good[  ](?:morning|afternoon|evening|day)|"
-    r"Welcome|Congratulations|Congrats|Thanks|Thank[  ]you|Many[  ]thanks)"
-    r"(?:,)?[  ]+(?=[A-Z])")
-_DEAR_ANY_RE = re.compile(r"(?<![\w])Dear[  ]+(?=[A-Z])")
+    r"(?:(?<=^)|(?<=[\n\r.!?;:\"“(\[|•–—>])|(?<=[\n\r.!?;:\"“(\[|•–—>][   ]))"
+    r"[   \t]*(?P<g>Dear|Dearest|Hello|Hi|Hiya|Hey|Greetings|Good[   ](?:morning|afternoon|evening|day)|"
+    r"Welcome|Congratulations|Congrats|Thanks|Thank[   ]you|Many[   ]thanks)"
+    r"(?:,)?[   ]+(?=[A-Z])")
+_DEAR_ANY_RE = re.compile(r"(?<![\w])Dear[   ]+(?=[A-Z])")
 _SIGNOFF_RE = re.compile(
-    r"(?i)(?<![\w])(?P<s>(?:(?:best|kind|kindest|warm|warmest|with[  ](?:kind|warm|best)|many|warm[  ]and)"
-    r"[  ])?(?:regards|wishes)|sincerely|yours[  ](?:sincerely|faithfully|truly|respectfully|cordially)|"
-    r"respectfully|cordially|cheers|thanks|thank[  ]you|many[  ]thanks|best|warmly|love|take[  ]care|"
-    r"with[  ]gratitude|gratefully|all[  ]the[  ]best|until[  ]next[  ]time|signed)"
-    r"(?:[  ]*[,!.])?(?P<nl>[  \t]*(?:\r?\n[  \t]*)+|[  ]+)(?=[A-Z])")
+    r"(?i)(?<![\w])(?P<s>(?:(?:best|kind|kindest|warm|warmest|with[   ](?:kind|warm|best)|many|warm[   ]and)"
+    r"[   ])?(?:regards|wishes)|sincerely|yours[   ](?:sincerely|faithfully|truly|respectfully|cordially)|"
+    r"respectfully|cordially|cheers|thanks|thank[   ]you|many[   ]thanks|best|warmly|love|take[   ]care|"
+    r"with[   ]gratitude|gratefully|all[   ]the[   ]best|until[   ]next[   ]time|signed)"
+    r"(?:[   ]*[,!.])?(?P<nl>[   \t]*(?:\r?\n[   \t]*)+|[   ]+)(?=[A-Z])")
 _LABELS = (
-    r"(?:full|first|given|middle|last|family|maiden|legal|preferred|nick|user)?[  ]?name|surname|forename|"
+    r"(?:full|first|given|middle|last|family|maiden|legal|preferred|nick|user)?[   ]?name|surname|forename|"
     r"(?:patient|customer|client|applicant|employee|student|participant|attendee|guest|member|holder|passenger|"
     r"traveller|traveler|tenant|landlord|owner|buyer|seller|driver|caller|visitor|volunteer|candidate|nominee|"
-    r"contact|beneficiary|recipient|sender|account[  ]holder|card[  ]?holder|policy[  ]holder|"
-    r"emergency[  ]contact|next[  ]of[  ]kin|guardian|parent|spouse|partner)(?:[  ]name)?|"
+    r"contact|beneficiary|recipient|sender|account[   ]holder|card[   ]?holder|policy[   ]holder|"
+    r"emergency[   ]contact|next[   ]of[   ]kin|guardian|parent|spouse|partner)(?:[   ]name)?|"
     r"collector|author|speaker|presenter|host|organi[sz]er|coordinator|supervisor|teacher|instructor|trainer|"
-    r"tutor|mentor|coach|interviewer|interviewee|witness|signatory|signed(?:[  ]by)?|signature|"
+    r"tutor|mentor|coach|interviewer|interviewee|witness|signatory|signed(?:[   ]by)?|signature|"
     r"(?:prepared|submitted|approved|reviewed|requested|reported|completed|recorded|written|issued|checked|"
-    r"verified|authori[sz]ed|attended|conducted|led)[  ]by|issued[  ]to|attn|attention|from|to|cc|"
+    r"verified|authori[sz]ed|attended|conducted|led)[   ]by|issued[   ]to|attn|attention|from|to|cc|"
     r"doctor|physician|nurse|therapist|consultant|counsel(?:l?or)?|referee|assessor|examiner|inspector|"
     r"agent|representative|rep|manager|lead|chair|moderator|reviewer|approver|requester|assignee|reporter")
 _FIELD_RE = re.compile(
-    r"(?i)(?:(?<=^)|(?<=[\n\r|•;,(\[\t])|(?<=[\n\r|•;,(\[\t][  ])|(?<=[  ][–—\-][  ])|"
-    r"(?<=[.!?][  ]))[  ]*(?P<lab>" + _LABELS + r")[  ]*(?:\([^)\n]{1,20}\)[  ]*)?[:=][  ]*"
+    r"(?i)(?:(?<=^)|(?<=[\n\r|•;,(\[\t])|(?<=[\n\r|•;,(\[\t][   ])|(?<=[   ][–—\-][   ])|"
+    r"(?<=[.!?][   ]))[   ]*(?P<lab>" + _LABELS + r")[   ]*(?:\([^)\n]{1,20}\)[   ]*)?[:=][   ]*"
     r"(?=[A-Z])")
 _COLON_RE = re.compile(r"[:=]")
 
@@ -389,7 +389,7 @@ witness signatory signed signature by to attn attention from cc doctor physician
 counsellor counselor referee assessor examiner inspector agent representative rep manager lead chair moderator
 reviewer approver requester assignee reporter issued
 """.split())
-_WORD_BEFORE_COLON_RE = re.compile(r"([A-Za-z]+)[  ]*(?:\([^)\n]{1,20}\)[  ]*)?\Z")
+_WORD_BEFORE_COLON_RE = re.compile(r"([A-Za-z]+)[   ]*(?:\([^)\n]{1,20}\)[   ]*)?\Z")
 
 
 def _field_matches(text: str):
@@ -410,8 +410,8 @@ def _field_matches(text: str):
 
 
 _FIELD_END_RE = re.compile(
-    r"[  ]*(?:$|[\n\r|•;,(<\[]|[  ]?[–—][  ]|[.!?](?:[  ]|$)|[  ]-[  ]|"
-    r"(?<=[  ])(?:[A-Z][a-z]+[  ]?){1,3}:)")
+    r"[   ]*(?:$|[\n\r|•;,(<\[]|[   ]?[–—][   ]|[.!?](?:[   ]|$)|[   ]-[   ]|"
+    r"(?<=[   ])(?:[A-Z][a-z]+[   ]?){1,3}:)")
 _BY_RE = re.compile(
     r"(?i)(?<![\w])(?:led|authored|written|signed|prepared|chaired|submitted|overseen|curated|drafted|presented|"
     r"hosted|organi[sz]ed|moderated|facilitated|coordinated|conducted|reviewed|approved|edited|compiled|issued|"
@@ -419,11 +419,11 @@ _BY_RE = re.compile(
     r"attested|supervised|managed|founded|created|designed|developed|translated|recorded|reported|requested|"
     r"initiated|proposed|nominated|recommended|referred|introduced|invited|contacted|accompanied|assisted|"
     r"represented|sent|shared|posted|uploaded|filed|completed|filled|headed|run|guided|mentored|coached|"
-    r"trained|treated|examined|seen|signed[  ]off|countersigned|co-?authored|co-?signed|spearheaded|"
-    r"championed|inspired|commissioned|sponsored|funded|backed|hand[  ]?written|penned|composed|"
-    r"performed|sung|played|directed|produced|starring)[  ]+by[  ]+(?:(?:myself|me|ourselves)"
-    r"[  ]*,[  ]*)?(?=[A-Z])")
-_BY_AT_RE = re.compile(r"(?i)(?<=[  ])by[  ]+(?=[A-Z(mo])")
+    r"trained|treated|examined|seen|signed[   ]off|countersigned|co-?authored|co-?signed|spearheaded|"
+    r"championed|inspired|commissioned|sponsored|funded|backed|hand[   ]?written|penned|composed|"
+    r"performed|sung|played|directed|produced|starring)[   ]+by[   ]+(?:(?:myself|me|ourselves)"
+    r"[   ]*,[   ]*)?(?=[A-Z])")
+_BY_AT_RE = re.compile(r"(?i)(?<=[   ])by[   ]+(?=[A-Z(mo])")
 
 
 def _by_matches(text: str):
@@ -452,21 +452,21 @@ def _det():
 _SPEECH_NEAR_RE = re.compile(r"[^\n:]{0,70}?(?::|\b(?:wrote|writes|said|says|replied|replies|asked|asks|added|adds|"
                              r"exclaimed|whispered|shouted|joked|laughed|smiled|sighed|nodded|told|tells|emailed|"
                              r"texted|messaged)\b)")
-_SPEAKER_RE = re.compile(r"(?m)^[  \t>*\-•]*(?=[A-Z])")
+_SPEAKER_RE = re.compile(r"(?m)^[   \t>*\-•]*(?=[A-Z])")
 # a line of a dialogue or a chat log: a name of one or two words, then a colon and a message of three words or more
 _DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?[ \t]*:[ \t]*\S+[ \t]+\S+[ \t]+\S+")
-_SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[  ]+(?=[A-Z])")
+_SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[   ]+(?=[A-Z])")
 _SPEECH_AFTER_RE = re.compile(
-    r"(?:[  ]*\([^)\n]{1,30}\))?(?P<at>[  ]*@[  ]*\d{1,2}:\d{2}(?::\d{2})?(?:[  ]?[AaPp][Mm])?)?[  ]*(?:(?P<colon>:)[  ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[  ])(?P<verb>wrote|writes|said|says|"
+    r"(?:[   ]*\([^)\n]{1,30}\))?(?P<at>[   ]*@[   ]*\d{1,2}:\d{2}(?::\d{2})?(?:[   ]?[AaPp][Mm])?)?[   ]*(?:(?P<colon>:)[   ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[   ])(?P<verb>wrote|writes|said|says|"
     r"replied|replies|asked|asks|added|adds|exclaimed|whispered|shouted|joked|laughed|smiled|sighed|"
-    r"nodded|told|tells|emailed|texted|messaged)\b(?P<vcolon>[  ]?:)?)")
+    r"nodded|told|tells|emailed|texted|messaged)\b(?P<vcolon>[   ]?:)?)")
 _SELF_RE = re.compile(
-    r"(?i)(?<![\w])(?:my[  ]+(?:full[  ]+)?name[  ]+is|name['’]s|i[  ]+am|i['’]m|call[  ]+me|"
-    r"this[  ]+is|signed(?:[  ]*,)?|undersigned(?:[  ]*,)?)[  ]+(?=[A-Z])")
-_I_COMMA_RE = re.compile(r"(?:(?<=^)|(?<=[\n\r.!?\"“])|(?<=[\n\r.!?\"“][  ]))[  ]*I,[  ]+(?=[A-Z])")
+    r"(?i)(?<![\w])(?:my[   ]+(?:full[   ]+)?name[   ]+is|name['’]s|i[   ]+am|i['’]m|call[   ]+me|"
+    r"this[   ]+is|signed(?:[   ]*,)?|undersigned(?:[   ]*,)?)[   ]+(?=[A-Z])")
+_I_COMMA_RE = re.compile(r"(?:(?<=^)|(?<=[\n\r.!?\"“])|(?<=[\n\r.!?\"“][   ]))[   ]*I,[   ]+(?=[A-Z])")
 _EMAIL_RE = re.compile(r"(?<![\w.+\-])([\w.+\-]{2,64})@[\w\-]+(?:\.[\w\-]+)+")
 _CONTACT_BRACKET_RE = re.compile(
-    r"(?i)[(,][  ]*(?:e-?mail|phone|tel|mobile|cell|age|aged|dob|d\.o\.b\.|born|id|ssn|contact|"
+    r"(?i)[(,][   ]*(?:e-?mail|phone|tel|mobile|cell|age|aged|dob|d\.o\.b\.|born|id|ssn|contact|"
     r"ext|employee|staff|badge|passport|licen[cs]e)\b")
 
 
@@ -490,12 +490,12 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         same_line = "\n" not in m.group("nl")
         after = text[e:e + 3]
         if same_line:
-            if not re.match(r"[  ]*(?:[.!]?[  ]*(?:\r?\n|$))", text[e:e + 4]):
+            if not re.match(r"[   ]*(?:[.!]?[   ]*(?:\r?\n|$))", text[e:e + 4]):
                 continue
             if m.group("s").lower() in ("best", "love", "signed") and n < 2 and \
                     fold_word(text[s:e]).lower() not in _b().all_first_names:
                 continue
-        elif not re.match(r"[  ]*(?:$|\r?\n|,|[  ][–—\-|][  ]|\|)", after):
+        elif not re.match(r"[   ]*(?:$|\r?\n|,|[   ][–—\-|][   ]|\|)", after):
             continue
         if _ORG_AFTER_RE.match(text, e):
             continue
@@ -536,7 +536,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 rest = text[sp.end():sp.end() + 80].split("\n", 1)[0]
                 quoted = rest[:1] in "'\"“‘"
                 if not quoted and (rx is _SPEAKER_MID_RE or len(rest.split()) < 3
-                                   or not re.search(r"[  ][a-z]", rest)):
+                                   or not re.search(r"[   ][a-z]", rest)):
                     continue  # "Sex: F", "Zip: 99999": a form field, not a speaker
                 if not quoted and r[2] < 2 and not sp.group("at"):
                     word = text[r[0]:r[1]]
@@ -580,7 +580,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 continue  # "Field" of "field.ops@...": an English word, not a name
             if low in pieces or any(len(low) >= 4 and len(j) >= len(low) + 3 and (j.startswith(low) or j.endswith(low))
                                     for j in joined):
-                if hits and re.fullmatch(r"[  ]{1,2}", text[hits[-1][1]:m.start()]):
+                if hits and re.fullmatch(r"[   ]{1,2}", text[hits[-1][1]:m.start()]):
                     hits[-1][1] = m.end()  # "Zarvenka Quillfeather": one name, one code
                 else:
                     hits.append([m.start(), m.end()])
@@ -593,7 +593,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         words = []
         while len(words) < 3:
             j = k
-            while j > 0 and text[j - 1] in "  ":
+            while j > 0 and text[j - 1] in "   ":
                 j -= 1
             wm = re.search(_WORD + r"\Z", text[max(0, j - 40):j])
             if not wm:
@@ -607,10 +607,10 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             yield words[-1][0], words[0][1], "short_contact_name"
 
 
-_RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[  ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
-                     + r")[  ]{1,2})?" + _WORD + r")+")  # never across a table column
-_NUM_BEFORE_RE = re.compile(r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[  ]+\Z|\b\d{1,5}[A-Za-z]?[  ]+\Z")
-_THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[  ]the)[  ]+\Z")
+_RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[   ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
+                     + r")[   ]{1,2})?" + _WORD + r")+")  # never across a table column
+_NUM_BEFORE_RE = re.compile(r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[   ]+\Z|\b\d{1,5}[A-Za-z]?[   ]+\Z")
+_THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[   ]the)[   ]+\Z")
 
 
 def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
@@ -647,7 +647,7 @@ _ID_LABEL_WORDS = frozenset({
     "credit", "debit", "bank", "account", "routing", "sort", "employer", "employee", "student", "member",
     "membership", "customer", "client", "patient", "policy", "unique", "reference", "registration", "government",
 })
-_ID_LABEL_AFTER_RE = re.compile(r"(?i)[ \u00a0]*(?:numbers?|nos?\b\.?|card|ids?\b|#|:|identifiers?|codes?)")
+_ID_LABEL_AFTER_RE = re.compile(r"(?i)[ \u00a0\u202f]*(?:numbers?|nos?\b\.?|card|ids?\b|#|:|identifiers?|codes?)")
 
 
 def id_label_words(text: str, s: int, e: int) -> bool:

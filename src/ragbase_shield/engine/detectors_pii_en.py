@@ -44,7 +44,7 @@ __all__ = ["DETECTORS_PII_EN", "find_digit_chains", "find_code_tokens", "find_cu
 # A find of this module ranks under every other detector of the same span: the specific detectors keep their kind
 # and their code when they read the same characters.
 _PRI = 2
-_SP = "[  ]"
+_SP = "[   ]"
 
 # ---------------------------------------------------------------------------
 # Shared word tests
@@ -52,9 +52,9 @@ _SP = "[  ]"
 
 _CURRENCY_BEFORE_RE = re.compile(
     r"(?:[$£€¥₹₩₽¢]|\b(?:Rs|INR|USD|EUR|GBP|CAD|AUD|NZD|CHF|JPY|CNY|SGD|HKD|ZAR|AED|SAR|dollars?|pounds?|euros?)"
-    r")[  ]?\.?[  ]?\Z", re.IGNORECASE)
+    r")[   ]?\.?[   ]?\Z", re.IGNORECASE)
 _AMOUNT_AFTER_RE = re.compile(
-    r"[  ]?(?:%|percent\b|per[  ]cent\b|dollars?\b|pounds?\b|euros?\b|rupees?\b|cents?\b|pence\b|"
+    r"[   ]?(?:%|percent\b|per[   ]cent\b|dollars?\b|pounds?\b|euros?\b|rupees?\b|cents?\b|pence\b|"
     r"USD\b|EUR\b|GBP\b|CAD\b|AUD\b|INR\b|shares?\b|units?\b|tonnes?\b|tons?\b|kg\b|km\b|mg\b|ml\b|mL\b|"
     r"grams?\b|litres?\b|liters?\b|miles?\b|metres?\b|meters?\b|people\b|users?\b|views?\b|downloads?\b|"
     r"visitors?\b|times\b|years?\b|bytes?\b)")
@@ -105,7 +105,7 @@ def _dictionary_word(low: str) -> bool:
 # 1. Digit chains
 # ---------------------------------------------------------------------------
 
-_SEP = "(?:[  ]?[.\\-\u2011–][  ]?|[  ])"
+_SEP = "(?:[   ]?[.\\-\u2011–][   ]?|[   ])"
 _CHAIN_RE = re.compile(
     r"(?<![\w%/@.,+:\-])"
     r"(?:\+" + _SP + r"?)?"
@@ -125,9 +125,9 @@ def _chain_ok(text: str, m: "re.Match[str]") -> bool:
     digits = sum(len(g) for g in groups)
     if not 9 <= digits <= 20:
         return False
-    body = v.lstrip("+  ")
+    body = v.lstrip("+   ")
     seps = re.findall(r"[^\d()]+", body)
-    spaced = any(sp.strip("  ") == "" for sp in seps)
+    spaced = any(sp.strip("   ") == "" for sp in seps)
     if spaced:
         lead = 1 if v.startswith("+") else 0
         if len(groups) > 6 or any(len(g) < 2 for g in groups[lead:]):
@@ -145,10 +145,10 @@ def _chain_ok(text: str, m: "re.Match[str]") -> bool:
 
 # the number of a customs heading ("TARIC code 8708 70 10 15") or of an entry of a public register ("registered under
 # No 012 345 678", "notice No 2023-123456", "trade mark No ..."): public, not the identifier of a person
-_TARIFF_SHAPE_RE = re.compile(r"[1-9]\d{3}[ \u00a0]\d{2}[ \u00a0]\d{2}(?:[ \u00a0]\d{2})?")
-_TARIFF_NEAR_RE = re.compile(r"(?i)\b(?:taric|cn|combined[ \u00a0]nomenclature|tariffs?|subheadings?|headings?|customs)\b")
-_REGISTER_BEFORE_RE = re.compile(r"(?i)\b(?:under|notices?|trade[ \u00a0]?marks?|patents?|designs?|applications?)[ \u00a0]+"
-                                 r"(?:nos?|numbers?)\.?[ \u00a0]*\Z")
+_TARIFF_SHAPE_RE = re.compile(r"[1-9]\d{3}[ \u00a0\u202f]\d{2}[ \u00a0\u202f]\d{2}(?:[ \u00a0\u202f]\d{2})?")
+_TARIFF_NEAR_RE = re.compile(r"(?i)\b(?:taric|cn|combined[ \u00a0\u202f]nomenclature|tariffs?|subheadings?|headings?|customs)\b")
+_REGISTER_BEFORE_RE = re.compile(r"(?i)\b(?:under|notices?|trade[ \u00a0\u202f]?marks?|patents?|designs?|applications?)[ \u00a0\u202f]+"
+                                 r"(?:nos?|numbers?)\.?[ \u00a0\u202f]*\Z")
 
 
 def _public_number(text: str, s: int, v: str) -> bool:
@@ -172,7 +172,7 @@ def find_digit_chains(text: str) -> Iterator[Candidate]:
                 starts.add(p - 1)
             if p >= 1 and text[p - 1] == "+":
                 starts.add(p - 1)
-            if p >= 2 and text[p - 2] == "+" and text[p - 1] in "  ":
+            if p >= 2 and text[p - 2] == "+" and text[p - 1] in "   ":
                 starts.add(p - 2)
         cands = []
         last = -1
@@ -221,7 +221,7 @@ _BIC_RE = re.compile(r"[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?")
 # the short code of a public form or a model ("IHT400", "SH01", "ET1", "XPS13"): two to four capitals and two or
 # three digits
 _FORM_CODE_RE = re.compile(r"[A-Z]{2,4}\d{2,3}")
-_FORM_BEFORE_RE = re.compile(r"(?i)\b(?:forms?|schedule|model|version|type|series|flight|route|bus|room)[ \u00a0]*\Z")
+_FORM_BEFORE_RE = re.compile(r"(?i)\b(?:forms?|schedule|model|version|type|series|flight|route|bus|room)[ \u00a0\u202f]*\Z")
 
 
 # a product, part or stock code ("Part number QR41C55102 and TB09D77810"), a barcode or a book number: public
@@ -229,10 +229,10 @@ _PRODUCT_CUE_RE = re.compile(
     r"(?i)\b(?:part|parts|product|products|model|models|sku|skus|item|items|catalog|catalogue|stock|"
     r"ean|upc|gtin|barcode|isbn|issn|asin|firmware|software|version|release|build|order|orders|invoice|invoices|"
     r"ticket|tickets|tracking|shipment|shipments|booking|container|containers|campaign|promo|coupon|project|"
-    r"projects|job|jobs|po|purchase[ \u00a0]order|bill[ \u00a0]of[ \u00a0]lading|awb|waybill|flight|vessel|"
+    r"projects|job|jobs|po|purchase[ \u00a0\u202f]order|bill[ \u00a0\u202f]of[ \u00a0\u202f]lading|awb|waybill|flight|vessel|"
     r"voyage|sprint|release|epic|story|issue|build|meeting|conference|webinar|zoom|teams|dial-in|passcode)\b"
-    r"(?:[ \u00a0]*(?:numbers?|nos?\.?|#|codes?|ids?|refs?\.?|:))*[ \u00a0:#]*"
-    r"(?:[A-Z0-9][A-Z0-9\-./]*(?:,|[ \u00a0]+and|[ \u00a0]+or)?[ \u00a0]+){0,3}\Z")
+    r"(?:[ \u00a0\u202f]*(?:numbers?|nos?\.?|#|codes?|ids?|refs?\.?|:))*[ \u00a0\u202f:#]*"
+    r"(?:[A-Z0-9][A-Z0-9\-./]*(?:,|[ \u00a0\u202f]+and|[ \u00a0\u202f]+or)?[ \u00a0\u202f]+){0,3}\Z")
 _DATE_VALUE_RE = re.compile(r"(?:19|20)\d{2}[\-/.]\d{1,2}[\-/.]\d{1,2}|\d{1,2}[\-/.]\d{1,2}[\-/.](?:19|20)?\d{2}\b")
 _LETTER_YEAR_RE = re.compile(r"[A-Z]{1,4}(?:19|20)\d{2}|(?:19|20)\d{2}[A-Z]{1,2}\d?|Q[1-4](?:19|20)\d{2}")
 # "FY2026", "EX2019", "2023Q2", "Q42025": a year or a quarter with letters
@@ -267,7 +267,7 @@ def _code_ok(v: str, text: str = "", start: int = 0) -> bool:
 
 
 _CHAIN_CODE_RE = re.compile(
-    r"(?<![\w\-./@#])(?:[A-ZÀ-Þ]{5}|[A-Z0-9]{0,7}\d[A-Z0-9]{0,7})(?P<sep>[ .\- ]|[  ][\-–][  ])[A-Z0-9]{1,8}(?:(?P=sep)[A-Z0-9]{1,8}){1,4}"
+    r"(?<![\w\-./@#])(?:[A-ZÀ-Þ]{5}|[A-Z0-9]{0,7}\d[A-Z0-9]{0,7})(?P<sep>[ .\-  ]|[   ][\-–][   ])[A-Z0-9]{1,8}(?:(?P=sep)[A-Z0-9]{1,8}){1,4}"
     r"(?![\w@]|[\-.][A-Za-z0-9])")
 
 
@@ -312,22 +312,22 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
 
 _CUE_RE = re.compile(
     r"(?i)(?<![\w])(?:"
-    r"(?P<doc>passports?|driv(?:er|ing|ers|er['’]s)[  \-]?licen[cs]es?|licen[cs]e|(?-i:DL)(?!-)|"
+    r"(?P<doc>passports?|driv(?:er|ing|ers|er['’]s)[   \-]?licen[cs]es?|licen[cs]e|(?-i:DL)(?!-)|"
     r"(?:national|citizen|voter|resident|residence|government|state|personal|student|employee|staff|member|"
-    r"patient|military)[  \-](?:issued[  \-])?(?:id|identity|identification)(?:[  \-]card)?|"
-    r"id(?:entity)?[  \-]card|identification(?:[  \-](?:number|no\.?|card|code))?|"
-    r"(?-i:ID)[  \-]?(?:number|no\.?|#)|aadhaa?r|(?-i:PAN)(?:[  \-]card)?|(?-i:NRIC|CNIC|NIC|DNI|NIE|CURP|RFC)|"
-    r"tax(?:payer)?[  \-]?(?:id(?:entification)?|identifier|number|no\.?|reference|ref\.?|code|file|"
+    r"patient|military)[   \-](?:issued[   \-])?(?:id|identity|identification)(?:[   \-]card)?|"
+    r"id(?:entity)?[   \-]card|identification(?:[   \-](?:number|no\.?|card|code))?|"
+    r"(?-i:ID)[   \-]?(?:number|no\.?|#)|aadhaa?r|(?-i:PAN)(?:[   \-]card)?|(?-i:NRIC|CNIC|NIC|DNI|NIE|CURP|RFC)|"
+    r"tax(?:payer)?[   \-]?(?:id(?:entification)?|identifier|number|no\.?|reference|ref\.?|code|file|"
     r"registration)|(?-i:TIN|TFN|EIN|UTR|NIF|GSTIN|ITIN)|"
-    r"social[  \-](?:security|insurance)|(?-i:SSN|SIN|NIN|NINO)|national[  \-]insurance|"
-    r"medicare|health[  \-](?:card|insurance|number))"
-    r"|(?P<card>(?:credit|debit|bank|payment|visa|master[  \-]?card|amex)[  \-]?card|"
-    r"card[  \-](?:number|no\.?|#|ending)|"
-    r"ending[  \-](?:in|with)|ends[  \-](?:in|with))"
-    r"|(?P<phone>phone|telephone|tel\.?|mobile|cell(?:phone)?|fax|whats[  \-]?app|hotline|helpline|"
-    r"contact[  \-](?:number|no\.?)|call(?:ing)?|reach(?:ed)?(?:[  \-](?:me|us|him|her|them))?"
-    r"[  \-](?:at|on))"
-    r"|(?P<zip>zip(?:[  \-]?code)?|postal[  \-]code|post[  \-]?code|pin[  \-]?code)"
+    r"social[   \-](?:security|insurance)|(?-i:SSN|SIN|NIN|NINO)|national[   \-]insurance|"
+    r"medicare|health[   \-](?:card|insurance|number))"
+    r"|(?P<card>(?:credit|debit|bank|payment|visa|master[   \-]?card|amex)[   \-]?card|"
+    r"card[   \-](?:number|no\.?|#|ending)|"
+    r"ending[   \-](?:in|with)|ends[   \-](?:in|with))"
+    r"|(?P<phone>phone|telephone|tel\.?|mobile|cell(?:phone)?|fax|whats[   \-]?app|hotline|helpline|"
+    r"contact[   \-](?:number|no\.?)|call(?:ing)?|reach(?:ed)?(?:[   \-](?:me|us|him|her|them))?"
+    r"[   \-](?:at|on))"
+    r"|(?P<zip>zip(?:[   \-]?code)?|postal[   \-]code|post[   \-]?code|pin[   \-]?code)"
     r")(?![\w])")
 # the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one)
 _CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter", "resident", "government", "state",
@@ -337,23 +337,28 @@ _CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter",
               "visa", "master", "amex", "card", "ending", "ends", "phone", "tel", "mobile", "cell", "fax", "whats",
               "hotline", "helpline", "contact", "call", "reach", "zip", "postal", "post", "pin")
 _GAP_RE = re.compile(
-    r"(?i)(?:[ \t ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?\.?|num\.?|is|was|of|reads?|reading|ending|in|with|on|"
-    r"file|as|at|provided|given|below|card|details?|records?|reference|ref\.?|area|region)\b)){0,4}[ \t ]*")
-_ID_VALUE_RE = re.compile(r"\+?[A-Z0-9](?:[A-Z0-9]|[ .\-/ ](?=[A-Z0-9])){2,30}")
+    r"(?i)(?:[ \t  ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?\.?|num\.?|is|was|of|reads?|reading|ending|in|with|on|"
+    r"file|as|at|provided|given|below|card|details?|records?|reference|ref\.?|area|region)\b)){0,4}[ \t  ]*")
+# after a post code label also a bracket, a comma and the words of an example or a zone ("Postal code (ZIP): 99999",
+# "the zip code zone 999999", "a postal code, such as 999999")
+_ZIP_GAP_RE = re.compile(
+    r"(?i)(?:[ \t\u00a0\u202f]*(?:[:#=()\-–—,]|\b(?:numbers?|nos?\.?|is|was|of|in|area|zone|district|region|such|as|"
+    r"e\.g\.|like|reads?)\b)){0,4}[ \t\u00a0\u202f]*")
+_ID_VALUE_RE = re.compile(r"\+?[A-Z0-9](?:[A-Z0-9]|[ .\-/  ](?=[A-Z0-9])){2,30}")
 _PHONE_VALUE_RE = re.compile(
-    r"\+?[  ]?(?:\(\d{1,5}\)[ .\- ]?)?\d(?:\d|[ .\- ](?=\d)|[  ]?\(\d{1,5}\)[  ]?){5,22}"
+    r"\+?[   ]?(?:\(\d{1,5}\)[ .\-  ]?)?\d(?:\d|[ .\-  ](?=\d)|[   ]?\(\d{1,5}\)[   ]?){5,22}"
     r"(?![\w])")
 _ZIP_VALUE_RE = re.compile(
-    r"(?:\d{5}(?:[ \-]\d{4})?|\d{6}|\d{3}[  ]\d{3}|\d{4}(?:[  ]?[A-Z]{2})?|"
-    r"[A-Z]{1,2}\d[A-Z\d]?(?:[  ]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \- ]?\d[A-Z]\d)?)(?![\w\-])")
+    r"(?:\d{5}(?:[ \-]\d{4})?|\d{6}|\d{3}[   ]\d{3}|\d{4}(?:[   ]?[A-Z]{2})?|"
+    r"[A-Z]{1,2}\d[A-Z\d]?(?:[   ]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \-  ]?\d[A-Z]\d)?)(?![\w\-])")
 
 
 def _trim_value(v: str) -> str:
     """Drop the trailing groups that are plain capital words ("123-45-6789 DOB" keeps the number)."""
-    parts = re.split(r"([  ]+)", v)
+    parts = re.split(r"([   ]+)", v)
     while len(parts) > 1 and parts[-1].isalpha():
         parts = parts[:-2]
-    return "".join(parts).rstrip(" .-/ ")
+    return "".join(parts).rstrip(" .-/  ")
 
 
 def _id_value(v: str) -> bool:
@@ -381,7 +386,7 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         if v.isdigit() or _code_ok(v, text, m.start()):
             yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
     for m in det._scan_at_stems(_CUE_RE, text, _CUE_STEMS):
-        g = _GAP_RE.match(text, m.end())
+        g = (_ZIP_GAP_RE if m.group("zip") else _GAP_RE).match(text, m.end())
         p = g.end() if g else m.end()
         if p - m.end() > 30:
             continue
@@ -393,7 +398,7 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         if m.group("phone"):
             ph = _PHONE_VALUE_RE.match(text, p)
             if ph:
-                v = ph.group().rstrip(" .- ")
+                v = ph.group().rstrip(" .-  ")
                 if sum(c.isdigit() for c in v) >= 7 and not _amount_at(text, p, p + len(v)):
                     yield Candidate(p, p + len(v), "PHONE", True, _PRI, "pii_phone_cue")
             continue
@@ -401,7 +406,7 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         if not iv:
             continue
         v = _trim_value(iv.group())
-        if not v or not _id_value(v) or re.match(r"OJ(?:[ \u00a0][A-Z])?[ \u00a0]\d", v):
+        if not v or not _id_value(v) or re.match(r"OJ(?:[ \u00a0\u202f][A-Z])?[ \u00a0\u202f]\d", v):
             continue  # "driving licences (OJ L 403, ...)": the reference of the Official Journal
         if m.group("card"):
             if sum(c.isdigit() for c in v) < 4 or any(c.isalpha() for c in v) or re.fullmatch(r"(?:19|20)\d{2}", v):
@@ -418,9 +423,9 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
 # ---------------------------------------------------------------------------
 
 _UK_POSTCODE_RE = re.compile(
-    r"(?<![\w\-/])(?:[A-PR-UWYZ][A-HK-Y]?\d[A-HJKPSTUW\d]?|GIR)[  ]?\d[ABD-HJLNP-UW-Z]{2}(?![\w\-/])")
+    r"(?<![\w\-/])(?:[A-PR-UWYZ][A-HK-Y]?\d[A-HJKPSTUW\d]?|GIR)[   ]?\d[ABD-HJLNP-UW-Z]{2}(?![\w\-/])")
 _CA_POSTCODE_RE = re.compile(
-    r"(?<![\w\-/])[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][  \-]?\d[ABCEGHJ-NPRSTV-Z]\d(?![\w\-/])")
+    r"(?<![\w\-/])[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][   \-]?\d[ABCEGHJ-NPRSTV-Z]\d(?![\w\-/])")
 
 
 def find_postcodes(text: str) -> Iterator[Candidate]:
@@ -493,7 +498,7 @@ _BUILDING_NUM_RE = re.compile(
     + r"*(?P<num>\d{1,6}[A-Za-z]?)(?![\w/.\-]\d|\w)")
 # French, Spanish, Italian and German streets written in English texts, street word first ("Rue des Quillfern 88")
 _TYPE_FIRST_RE = re.compile(
-    r"(?<![\w\-])(?:(?P<pre>\d{1,6}[A-Za-z]?)[  ,]+)?(?P<street>(?:Rue|Chemin|Rang|Allée|Impasse|Côte|Montée|"
+    r"(?<![\w\-])(?:(?P<pre>\d{1,6}[A-Za-z]?)[   ,]+)?(?P<street>(?:Rue|Chemin|Rang|Allée|Impasse|Côte|Montée|"
     r"Ruelle|Sentier|Calle|Avenida|Strada|Viale|Corso|Via)" + _SP + r"+(?:(?:du|de" + _SP + r"la|de" + _SP
     + r"l['’]|des|de|d['’]|di|del|della|le|la|les|el)" + _SP + r"?)?[A-ZÀ-Þ\d][\w'’\-]*(?:" + _SP
     + r"(?:[A-ZÀ-Þ][\w'’\-]*|de|du|des|la|le))" + r"{0,3})(?:" + _SP + r"+(?P<num>\d{1,5}[A-Za-z]?))?(?![\w])")
@@ -518,10 +523,10 @@ _FIELD_RE = re.compile(
     + r"(?:name|address))?|building" + _SP + r"(?:no\.?|number|#))" + _SP + r"*[:\-–]" + _SP + r"*")
 _FIELD_END_RE = re.compile(r"[\n\r|•;]|" + _SP + r"[–—]" + _SP + r"|\.(?:" + _SP + r"|$)|$")
 _FIELD_LABEL_INSIDE_RE = re.compile(
-    r"(?i)[  ,(–—\-]+(?:zip|zip" + _SP + r"?code|postal" + _SP + r"code|post" + _SP + r"?code|pin" + _SP
+    r"(?i)[   ,(–—\-]+(?:zip|zip" + _SP + r"?code|postal" + _SP + r"code|post" + _SP + r"?code|pin" + _SP
     + r"?code|tel|phone|mobile|e-?mail|fax|contact)\b")
 _ABBREV_DOT_RE = re.compile(r"(?:\b(?:St|Rd|Ave|Av|No|Nr|Apt|Dr|Mt|Ft|Blvd|Ln|Cres|Pl|Sq|Hwy|Ste|Bldg|Fl|Rm|[A-Z]))\Z")
-_NOT_POSTAL_BEFORE_RE = re.compile(r"(?i)(?:e-?mail|ip|web|mac|internet|url|wallet|bitcoin|crypto)[ \u00a0\-]?\Z")
+_NOT_POSTAL_BEFORE_RE = re.compile(r"(?i)(?:e-?mail|ip|web|mac|internet|url|wallet|bitcoin|crypto)[ \u00a0\u202f\-]?\Z")
 _STOP_CITY = frozenset({"box", "po", "p.o.", "bag", "postcode", "zip", "zipcode", "postal", "code", "pin", "pincode", "city", "town", "state",
                         "country", "region", "province", "district", "tel", "phone", "email", "e-mail", "contact",
                         "no", "number", "apt", "unit", "suite", "floor", "building", "block", "sector", "phase",
@@ -626,7 +631,7 @@ def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, rout
     if num and det._EN_YEAR_RE.fullmatch(num) and tail_end == end \
             and not _ADDR_CUE_RE.search(text, max(0, start - 30), start):
         return False
-    if route and re.match(r"[ \u00a0]+\d", text[se:se + 3]):
+    if route and re.match(r"[ \u00a0\u202f]+\d", text[se:se + 3]):
         return False
     return True
 
@@ -725,7 +730,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
         cut = _FIELD_LABEL_INSIDE_RE.search(text, p, end)
         if cut:
             end = cut.start()  # "Address: 12 Quillfern Road, Dunbrook - ZIP 99999": the label word stays readable
-        value = text[p:end].rstrip(" ,  –—-")
+        value = text[p:end].rstrip(" ,   –—-")
         if not value or len(value) > 90 or not value[:1].isalnum():
             continue
         label = m.group("label").lower()
@@ -751,22 +756,22 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
 # comma and the country after the town join it. Texts in the tokenised form of some legal corpora (one space around
 # each comma, dot, hyphen and bracket: "Quillfernintie 4 , 99530 Dunvaara , Finland") read the same.
 
-_O = r"[  ]?"
+_O = r"[   ]?"
 # the country letters written before a post code ("L-9999", "D-99999", "CH-9999", "NL-9999 ZZ")
 _EU_PC_PREFIXES = ("A|B|D|E|F|I|L|P|S|AT|BE|BG|CH|CY|CZ|DE|DK|EE|ES|FI|FR|GR|HR|HU|IE|IS|IT|LI|LT|LU|LV|MC|NL|NO|PL|"
                    "PT|RO|SE|SI|SK")
-_EU_PC = (r"(?:(?:" + _EU_PC_PREFIXES + r")" + _O + r"[\-–]" + _O + r")?(?:\d{2}" + _O + r"[\-–]" + _O + r"\d{3}(?!\d)|\d{3}[  ]\d{2}"
-          r"(?!\d)|\d{4,5}(?:" + _O + r"[\-–]" + _O + r"\d{3}(?!\d))?)(?:[  ][A-Z]{2}(?![\w'’\-]))?")
+_EU_PC = (r"(?:(?:" + _EU_PC_PREFIXES + r")" + _O + r"[\-–]" + _O + r")?(?:\d{2}" + _O + r"[\-–]" + _O + r"\d{3}(?!\d)|\d{3}[   ]\d{2}"
+          r"(?!\d)|\d{4,5}(?:" + _O + r"[\-–]" + _O + r"\d{3}(?!\d))?)(?:[   ][A-Z]{2}(?![\w'’\-]))?")
 _EU_TOWN_PARTS = frozenset({"am", "an", "der", "den", "de", "del", "della", "delle", "dei", "di", "da", "do", "la",
                             "le", "les", "sur", "sous", "en", "im", "bei", "ob", "upon", "on", "aan", "op", "ter",
                             "ten", "nad", "pod"})
 _EU_TOWN_WORD = r"(?:[A-ZÀ-Þ][\w'’]*|['’]s[\-–][A-ZÀ-Þ][\w'’]*)"
-_EU_TOWN = (_EU_TOWN_WORD + r"(?:(?:" + _O + r"[\-–]" + _O + r"|[  ](?:(?:"
-            + "|".join(sorted(_EU_TOWN_PARTS, key=len, reverse=True)) + r")[  ]){0,2})" + _EU_TOWN_WORD + r"){0,3}")
-_EU_ANCHOR_RE = re.compile(r"(?P<comma>,|\n)" + _O + r"(?P<pc>" + _EU_PC + r")[  ]+(?P<town>" + _EU_TOWN
+_EU_TOWN = (_EU_TOWN_WORD + r"(?:(?:" + _O + r"[\-–]" + _O + r"|[   ](?:(?:"
+            + "|".join(sorted(_EU_TOWN_PARTS, key=len, reverse=True)) + r")[   ]){0,2})" + _EU_TOWN_WORD + r"){0,3}")
+_EU_ANCHOR_RE = re.compile(r"(?P<comma>,|\n)" + _O + r"(?P<pc>" + _EU_PC + r")[   ]+(?P<town>" + _EU_TOWN
                            + r")(?![\w'’])")
 # the postal districts of Dublin ("Dublin 2", "Dublin 6W")
-_DUBLIN_RE = re.compile(r"(?P<comma>,|\n)" + _O + r"(?P<town>Dublin)[  ](?P<pc>\d{1,2}W?)(?![\w])")
+_DUBLIN_RE = re.compile(r"(?P<comma>,|\n)" + _O + r"(?P<town>Dublin)[   ](?P<pc>\d{1,2}W?)(?![\w])")
 _COUNTRIES = (
     "Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Czechia", "Denmark", "Estonia",
     "Finland", "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg",
@@ -779,13 +784,13 @@ _COUNTRIES = (
     "België", "Belgique", "Suomi", "Sverige", "Danmark", "Norge", "Polska", "Česko", "Magyarország", "Schweiz",
     "Suisse", "Svizzera", "Éire",
 )
-_COUNTRY_ALT = "|".join(sorted((c.replace(" ", r"[  ]") for c in _COUNTRIES), key=len, reverse=True))
+_COUNTRY_ALT = "|".join(sorted((c.replace(" ", r"[   ]") for c in _COUNTRIES), key=len, reverse=True))
 _COUNTRY_SET = frozenset(c.lower() for c in _COUNTRIES)
-_EU_COUNTRY_RE = re.compile(_O + r"(?:,|\n)" + _O + r"(?:the[  ])?(?:" + _COUNTRY_ALT + r")(?![\w'’\-])")
+_EU_COUNTRY_RE = re.compile(_O + r"(?:,|\n)" + _O + r"(?:the[   ])?(?:" + _COUNTRY_ALT + r")(?![\w'’\-])")
 # a region between the town and the country ("..., Dunvaara, Quillfern County, Ireland")
-_EU_REGION_COUNTRY_RE = re.compile(_O + r",(?:" + _O + r"[A-ZÀ-Þ][\w'’\-]*){1,3}" + _O + r",?" + _O + r"(?:the[ \u00a0])?(?:"
+_EU_REGION_COUNTRY_RE = re.compile(_O + r",(?:" + _O + r"[A-ZÀ-Þ][\w'’\-]*){1,3}" + _O + r",?" + _O + r"(?:the[ \u00a0\u202f])?(?:"
                                    + _COUNTRY_ALT + r")(?![\w'’\-])")
-_EU_COUNTRY_PAREN_RE = re.compile(_O + r"\(" + _O + r"(?:the[  ])?(?:" + _COUNTRY_ALT + r")" + _O + r"\)")
+_EU_COUNTRY_PAREN_RE = re.compile(_O + r"\(" + _O + r"(?:the[   ])?(?:" + _COUNTRY_ALT + r")" + _O + r"\)")
 _CITY_STATES = frozenset({"luxembourg", "monaco", "singapore", "andorra", "san marino", "gibraltar"})
 # the street words of continental Europe, written first ("rue des Quillferns", "Via Dunbrova") or at the end of one
 # word ("Quillfernstraße", "Quillferninkatu")
@@ -808,21 +813,21 @@ _EU_W = r"(?:[A-ZÀ-Þ][\w'’]*|[dl]['’][A-ZÀ-Þ][\w'’]*)"
 _EU_ANY = r"(?:" + _EU_W + r"|(?:" + _EU_SWL + r")(?![\w]))"
 _EU_PARTS = (r"(?:de|des|du|la|le|les|di|del|della|delle|dei|degli|da|do|dos|das|van|der|den|von|am|im|auf|zum|"
              r"zur|ter|ten|het|y|i|e|al|el|sul|sur|op|aan)")
-_EU_JOIN = r"(?:" + _O + r"[\-–]" + _O + r"|[  ](?:" + _EU_PARTS + r"[  ]){0,2})"
+_EU_JOIN = r"(?:" + _O + r"[\-–]" + _O + r"|[   ](?:" + _EU_PARTS + r"[   ]){0,2})"
 _EU_STREET_RX = (r"(?:(?:ul|al|pl|os|ulica|aleja|plac|osiedle|str|nám|av|bd)" + _O + r"\." + _O + r")?" + _EU_ANY
                  + r"(?:" + _EU_JOIN + _EU_ANY + r"){0,4}")
 _EU_NUM = r"\d{1,5}[A-Za-z]?(?:" + _O + r"[/\-–]" + _O + r"\d{1,5}[A-Za-z]?)?"
 # the street then the house number ("Quillfernintie 4", "Via Dunbrova 12", "ul. Quillfernska 12/4")
-_EU_SEG_NUM_RE = re.compile(r"(?<![\w'’.])" + _EU_STREET_RX + r"[  ]+(?P<num>" + _EU_NUM + r")\Z")
+_EU_SEG_NUM_RE = re.compile(r"(?<![\w'’.])" + _EU_STREET_RX + r"[   ]+(?P<num>" + _EU_NUM + r")\Z")
 # the street word first and no number ("rue des Quillferns", "avenue Quill-Fern")
-_EU_SEG_FIRST_RE = re.compile(r"(?<![\w'’])(?:\d{1,5}[A-Za-z]?" + _O + r",?[ \u00a0]+)?(?i:" + _EU_SWL
+_EU_SEG_FIRST_RE = re.compile(r"(?<![\w'’])(?:\d{1,5}[A-Za-z]?" + _O + r",?[ \u00a0\u202f]+)?(?i:" + _EU_SWL
                               + r")(?![\w])\.?(?:" + _EU_JOIN + _EU_ANY + r"){1,4}\Z")
 # an English street ("12 Quillfern Square", "Quillfern Business Park")
-_EN_SEG_RE = re.compile(r"(?<![\w'’\-])(?:\d{1,5}[A-Za-z]?[  ]+)?" + _STREET + r"\Z")
+_EN_SEG_RE = re.compile(r"(?<![\w'’\-])(?:\d{1,5}[A-Za-z]?[   ]+)?" + _STREET + r"\Z")
 # a unit, a box or a floor ("Unit 9", "Suite 4", "PO Box 12", "bus 3")
 _EU_UNIT_SEG_RE = re.compile(
     r"(?<![\w'’])(?i:unit|suite|floor|building|block|apartment|apt|flat|office|room|bus|boîte|box|postbus|postfach|"
-    r"po[  ]box|p\.[  ]?o\.[  ]?box|bp|casella[  ]postale|apartado)" + _O + r"\.?" + _O
+    r"po[   ]box|p\.[   ]?o\.[   ]?box|bp|casella[   ]postale|apartado)" + _O + r"\.?" + _O
     + r"\d{1,5}[A-Za-z]?\Z")
 _NUM_SEG_RE = re.compile(r"(?<![\w'’])\d{1,5}[A-Za-z]?\Z")
 # words of references and lists, never the name of a street before a number ("Article 4", "Case 12", "Table 2")
@@ -871,7 +876,7 @@ def _eu_town_end(text: str, m: "re.Match[str]") -> int:
                 return 0
             break
         end = ts + w.end()
-    nxt = re.match(r"[  ]+([A-Z][a-z]+)", text[m.end():m.end() + 16])
+    nxt = re.match(r"[   ]+([A-Z][a-z]+)", text[m.end():m.end() + 16])
     if nxt and nxt.group(1) in _STREET_TYPE_SET:
         return 0
     return end
@@ -894,7 +899,7 @@ def _eu_trim_left(seg: str, s: int, kind: str) -> int:
             return s
         if low not in _town_refused_words() and low not in _EU_REF_WORDS:
             return s
-        nx = re.match(r"[^\W\d_][\w'’]*[  ]+", seg[s:])
+        nx = re.match(r"[^\W\d_][\w'’]*[   ]+", seg[s:])
         if not nx or not re.match(r"[A-ZÀ-Þa-zà-ÿ]", seg[s + nx.end():s + nx.end() + 1]):
             return -1
         s += nx.end()
@@ -923,7 +928,7 @@ def _eu_parts_start(text: str, pos: int) -> tuple[int, str]:
     start, first_kind, prev = pos, "", ""
     for _ in range(3):
         e = pos
-        while e > 0 and text[e - 1] in "  ":
+        while e > 0 and text[e - 1] in "   ":
             e -= 1
         lo = max(0, e - 90)
         cut = max(text.rfind(",", lo, e), text.rfind("\n", lo, e), text.rfind(";", lo, e), text.rfind(":", lo, e),
@@ -975,11 +980,11 @@ def find_continental_lines(text: str) -> Iterator[Candidate]:
             ce = _eu_country_end(text, te)
             comma = m.start("comma")
             st, kind = _eu_parts_start(text, comma)
-            pc = re.sub(r"[  ]", "", m.group("pc"))
+            pc = re.sub(r"[   ]", "", m.group("pc"))
             if not kind:
                 if m.group("comma") != "," or rx is _DUBLIN_RE:
                     continue  # a line that starts with a number is no address without its street line
-                if not re.match(r"[ \u00a0]*(?:[,.;:()\n\r]|\Z)", text[ce:ce + 8]):
+                if not re.match(r"[ \u00a0\u202f]*(?:[,.;:()\n\r]|\Z)", text[ce:ce + 8]):
                     continue  # "..., 25000 Quillfern shares": a town ends the line or the clause
                 town = text[m.start("town"):te]
                 place = " ".join(town.lower().split()) in _town_places()

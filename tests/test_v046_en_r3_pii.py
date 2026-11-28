@@ -146,6 +146,21 @@ def test_value_before_its_label_word_is_masked(text, value):
     assert_gone(value, masked(text))
 
 
+@pytest.mark.parametrize("text,value", [
+    ("We moved to Dunbrook Vale (zip\u202f99999), and it is calm.", "99999"),
+    ("- Postal code (ZIP): 99999", "99999"),
+    ("Rents rose in the zip code zone 999999 last year.", "999999"),
+    ("A postal code, such as 999999, will be listed.", "999999"),
+])
+def test_post_code_after_a_bracket_a_narrow_space_or_an_example_word(text, value):
+    assert_gone(value, masked(text))
+
+
+def test_narrow_no_break_space_is_a_space_of_a_street_line():
+    out = masked("She lives at 12\u202fQuillfern Road, Dunbrook, and walks.")
+    assert "Quillfern" not in out and "Dunbrook" not in out, out
+
+
 def test_zip_code_after_its_label_is_masked():
     """Behaviour change of round 3: 0.4.4 left a ZIP code alone readable (tests/test_v02_en.py guard list); a ZIP
     code after its label word is a post code of a person's address and is masked now."""
