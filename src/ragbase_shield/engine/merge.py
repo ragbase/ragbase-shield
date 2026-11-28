@@ -760,6 +760,10 @@ def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
 
 
 _DIGIT_GROUP_RE = re.compile(r"(?<!\w)\d{1,6}(?!\w)")
+# 0.4.6: initials before a name ("M. ", "É. ", "J.-P. ", "M. A. ")
+_INITIALS_BEFORE_RE = re.compile(r"(?:[A-ZÀ-ÖØ-Þ]\.(?:-[A-ZÀ-ÖØ-Þ]\.)?[ \u00a0]?){1,3}")
+_BUILDING_END_RE = re.compile(r"(?i)(?:house|building|centre|center|tower|court|plaza|park|hall|lodge|mill|works|"
+                              r"chambers|place|quay|wharf|business[ ]centre)$")
 
 
 def _street_misreads(text: str, s: int, e: int, hits) -> bool:
@@ -773,8 +777,11 @@ def _street_misreads(text: str, s: int, e: int, hits) -> bool:
     for hs, he, hk in hits:
         if hk not in NAME_KINDS or hs < s or he > e:
             return False
-        if not re.match(r"[ \t\u00a0]{1,2}\d{1,5}[A-Za-z]?(?![\w])", text[he:e]):
-            return False
+        if re.match(r"[ \t\u00a0]{1,2}\d{1,5}[A-Za-z]?(?![\w])", text[he:e]):
+            continue  # a street name before its house number
+        if _BUILDING_END_RE.search(text[hs:he]) and re.match(r"[ \t\u00a0]{0,2},", text[he:e]):
+            continue  # the name of the building at the head of the address ("Skyway House , ...")
+        return False
     return True
 
 
@@ -1314,7 +1321,10 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
         if not (0 <= s < e <= len(text)) or kind not in want:
             continue
         voted = bool(votes) and len(votes.get((s, e), ())) >= min_votes
+        s0 = s
         s, e = trim_span(text, s, e, kind, lang, lists=L)
+        if en_set and kind == "PERSON" and s > s0 and _INITIALS_BEFORE_RE.fullmatch(text[s0:s]):
+            s = s0  # 0.4.6 (English set): "M. Quintanar": an initial, not the French title M. (Monsieur)
         if e - s < 2:
             continue
         if en_set and kind == "ADDRESS" and not label.endswith(_POSTCODE_LABELS):
@@ -1345,6 +1355,10 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             if len(hits) == 1 and inner and kind in NAME_KINDS and hits[0][2] in NAME_KINDS:
                 rs, re_, rk = hits[0]
                 extra = _words_of(text[s:rs]) + _words_of(text[re_:e])
+                if en_set and rk == "PERSON" and _INITIALS_BEFORE_RE.fullmatch(text[s:rs]):
+                    extra = [w for w in extra if not (len(w) == 1 and w.isupper())] or ["X" + "y"]
+                    # 0.4.6 (English set): "M. Sanchez Ortega", "G. Van Overmeire": the initial before the name
+                    # that the rules read is a part of the name (the placeholder word keeps the test below true)
                 if extra and all(is_name_word(w, lang, rk, lists=L) for w in extra) \
                         and not (rk == "PERSON" and "\n" in text[s:e].strip()):
                     kept.append(MergedSpan(s, e, rk, label, score, "rule+ner", (SIGNAL_RULE,)))

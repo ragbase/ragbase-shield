@@ -177,6 +177,14 @@ CANDIDATES["urchade_card"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": 
                                                   ("passport number", "ID_CODE"), ("Social Security Number", "ID_CODE"),
                                                   ("phone number", "PHONE"))})
 
+# urchade with the example prompt of its card, then "organization" (companies of other kinds, parties, NGOs) and three
+# identity numbers of its training set; no "postal code" or "city" (they cut the continental addresses of EU texts in
+# pieces that the "full address" label reads whole)
+CANDIDATES["urchade_v3"] = Member(**{**CANDIDATES["urchade_card"].__dict__, "key": "urchade_v3",
+                                     "labels": CANDIDATES["urchade_card"].labels + (
+                                         ("organization", "ORG"), ("identity card number", "ID_CODE"),
+                                         ("credit card number", "ID_CODE"), ("tax identification number", "ID_CODE"))})
+
 #: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade.
 #: The large PII model scores 0.3 to 0.9 F1 points more on the development sets but costs several times the time
 #: of the small one per window.

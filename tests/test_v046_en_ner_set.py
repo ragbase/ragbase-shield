@@ -614,3 +614,14 @@ def test_customs_codes_are_no_identity_numbers_of_the_english_set():
     kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS,
                                                       en_set=True)}
     assert kept == {"3178283744912837274"}
+
+
+def test_an_initial_before_a_name_the_rules_read_joins_the_name_of_the_english_set():
+    text = "Agent for the applicant: M. Quintanar Velloso, abogado."
+    s, e = _find(text, "M. Quintanar Velloso")
+    rs, re_ = _find(text, "Quintanar Velloso")
+    kept = mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.95)], rule_spans=[(rs, re_, "PERSON")],
+                        lang="en", en_set=True)
+    assert [text[m.start:m.end] for m in kept] == ["M. Quintanar Velloso"]
+    assert mg.merge_ner(text, [(s, e, "PERSON", "urchade:person", 0.95)], rule_spans=[(rs, re_, "PERSON")],
+                        lang="en") == []  # the multilingual path keeps the rule span alone
