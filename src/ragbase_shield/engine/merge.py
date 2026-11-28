@@ -44,6 +44,7 @@ from typing import Iterable, NamedTuple, Optional, Sequence
 from . import lexicon as lx
 from . import names as nm
 from . import ner as nr
+from . import detectors as _det
 from .detectors import IntervalSet
 from .normalize import fold, fold_word, tokens
 
@@ -829,6 +830,10 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
             v = v[pw.end():] if pw else v
             return bool(_POSTCODE_RE.match(v)) and not _YEAR_RE.match(v) and not _AMOUNT_AFTER_RE.match(text[e:e + 8])
         words = _folded_words(v)
+        if L.dict_vocab and any(w in _ROOM_WORDS for w in words) \
+                and not (any(w in _STREET_WORDS for w in words) or _ADDR_POSTCODE_RE.search(v)
+                         or _HOUSE_NUMBER_RE.search(v)):
+            return False  # 0.4.6 (English set): "NY office, conference room 9B": a room, no postal address
         return len(v) >= 8 and (digits > 0 or any(w in _STREET_WORDS for w in words))
     if kind == "BIRTHDATE":
         words = _folded_words(v)
@@ -847,14 +852,48 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
         return False  # 0.4.6 (English set): a document, ticket or fiscal-year reference ("AUD-CRM-2025-0022")
     if L.dict_vocab and _COMMODITY_CUE_RE.search(text[max(0, e - len(value) - 40):e - len(value)]):
         return False  # 0.4.6 (English set): a customs or product code ("CN code 8708 70 10", "subheading 8539")
+    if L.dict_vocab:
+        # 0.4.6 (English set): a value with the shape of a US Social Security number or of a UK National Insurance
+        # number is one only when the rules of that number accept it (reserved and invalid ranges stay clear, as
+        # the rules keep them); a short code with three digits is no identity number ("401(k)")
+        if _SSN_SHAPE_RE.fullmatch(v) and not (_det.ssn_valid(v) or _det.itin_valid(v)):
+            return False
+        nino = _NINO_SHAPE_RE.fullmatch(v)
+        if nino and not _det.nino_valid(v if nino.group(1) else v + "A"):
+            return False  # a reserved prefix ("TN 47 19 82 B", "BG 38 72 15"), also without its suffix letter
+        if _SECTION_REF_RE.match(v):
+            return False  # a section of a statute or of a contract ("s.47B ERA 1996", "s 213.758 Fla Stat")
+        if _EIN_SHAPE_RE.fullmatch(v) and v[:2] in _EIN_UNUSED_PREFIXES:
+            return False  # a US employer number with a prefix the IRS never gives ("08-2219047")
+        return digits >= 4 or (letters >= 2 and digits >= 2)
     return digits >= 3 or (letters >= 2 and digits >= 2)
 
+
+# 0.4.6 (English set): the marks of a postal address in a model address find: a US state and ZIP code, a UK postcode,
+# a post-office box, or a house number before a capitalised street name (no room, floor or office of a building)
+_ADDR_POSTCODE_RE = re.compile(r"\b[A-Z]{2}[ \u00a0]+\d{5}(?:-\d{4})?\b|\b[A-Z]{1,2}\d[A-Z\d]?[ \u00a0]?\d[A-Z]{2}\b"
+                               r"|\b[A-Z]\d[\dW][ \u00a0]?[A-Z0-9]{4}\b|\b[A-Z]\d[A-Z][ \u00a0]?\d[A-Z]\d\b"
+                               r"|\b\d{4,5}[ \u00a0]+[A-Z][a-z]|(?i:\bp\.?[ ]?o\.?[ ]?box\b)")
+_HOUSE_NUMBER_RE = re.compile(r"\b\d{1,6}[A-Za-z]?[ \u00a0]*,?[ \u00a0]+(?!(?:Room|Floor|Office|Conference|Desk|Suite|"
+                              r"Level|Building|Unit|Apartment|Apt|Flat)\b)(?:[A-Z][a-z]|\d+(?:st|nd|rd|th)\b)")
+_ROOM_WORDS = frozenset({"room", "rooms", "conference", "office", "offices", "floor", "desk", "boardroom", "meeting",
+                         "reception", "lobby", "cubicle", "booth"})
+_COUNTRY_TAIL_RE = re.compile(r"(?i)[ \u00a0]*,?[ \u00a0]*(?:usa|u\.s\.a\.?|us|united states(?: of america)?|uk|u\.k\.|"
+                              r"united kingdom|england|scotland|wales|ireland|northern ireland)[ \u00a0.]*$")
+_YEAR_BEFORE_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}[ \t\u00a0]+$")
+_SSN_SHAPE_RE = re.compile(r"\d{3}[- ]\d{2}[- ]\d{4}")
+_NINO_SHAPE_RE = re.compile(r"[A-Za-z]{2}[ \-]?\d{2}[ \-]?\d{2}[ \-]?\d{2}(?:[ \-]?([A-Za-z]))?")
+_SECTION_REF_RE = re.compile(r"(?i)(?:ss?|sec|secs|section|art|arts|reg|regs|para|paras|r|rr|cl|sch|pt|ch|bk|book|"
+                             r"vol|vols|pg|pp|page|pages)(?:\.[ \u00a0]?|[ \u00a0])\d")
+_EIN_SHAPE_RE = re.compile(r"\d{2}-\d{7}")
+_EIN_UNUSED_PREFIXES = frozenset({"00", "07", "08", "09", "17", "18", "19", "28", "29", "49", "69", "70", "78", "79",
+                                  "89", "96", "97"})
 
 # 0.4.6 (English set): the reference of a record of a workspace (an audit, a ticket, a plan): two groups of capital
 # letters or more, then a year ("AUD-CRM-2025-002214"), or a fiscal-year or quarter mark ("FY25-IF-019"). Such a code
 # names a record, not a person: the identity labels of the models fire on them in workspace exports. A claim or
 # invoice reference of one letter group ("KB-2026-999999") is left to the rules of references.
-_REFERENCE_CODE_RE = re.compile(r"^(?:[A-Z]{2,5}[\-/](?:[A-Z]{2,5}[\-/])+(?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*"
+_REFERENCE_CODE_RE = re.compile(r"^(?:[A-Z]{2,5}[\-/](?:[A-Z]{2,5}[\-/])+(?:(?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*|\d{3,})"
                                 r"|FY\d{2}(?:[\-/][A-Z0-9]+)+|Q[1-4][\-/](?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*)$")
 
 
@@ -930,11 +969,16 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
         if f in L.org_generic or L.org_vocabulary(f):
             if L.dict_vocab and f != "chambers":
                 # 0.4.6: an ordinary English word as a company ("Sales", "Operations": a team of the text) needs a
-                # company word before it or a legal form after it; a bare preposition ("from Sales") is no cue.
+                # company word before it or a legal form after it; a bare preposition ("from Sales") is no cue, and
+                # a possessive is one only without a determiner before the word ("Conduit's", not "the
+                # Partnership's": a defined term).
                 # "Chambers" alone is the head of a barristers' set that the legal filter of the model finds
                 # extends over the name before it (en_model_legal.filter_model_cands, round 2 repair B1)
-                return _strong_cue(text, s, e, kind, L) or _cue_after(text, e, kind, L)
+                return _strong_cue(text, s, e, kind, L) or (_cue_after(text, e, kind, L)
+                                                            and not _determiner_before(text, s))
             return _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
+        if L.dict_vocab and _YEAR_BEFORE_RE.search(text[max(0, s - 8):s]) and not _cue_after(text, e, kind, L):
+            return False  # 0.4.6 (English set): "a 2019 Subaru": a make or a product after its year, no company
         if L.dict_vocab and SIGNAL_VOTE in signals and score >= vote_one_word_min:
             return True  # 0.4.6: two models of the English set read this word (no word of the dictionary) as a company
         if w.isupper() and len(w) > 5:
@@ -996,6 +1040,33 @@ _EXTRA_FORMS = frozenset({"as", "sro", "spzoo", "doo", "dd", "kft", "zrt", "nyrt
 
 
 _FORM_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]{1,4}\.?")
+
+
+_ZIP_OR_POSTCODE_RE = re.compile(r"\b[A-Z]{2}[ \u00a0]+\d{5}(?:-\d{4})?\b|\b[A-Z]{1,2}\d[A-Z\d]?[ \u00a0]?\d[A-Z]{2}\b")
+
+
+def _cut_after_postcode(text: str, s: int, e: int) -> int:
+    """0.4.6 (English set): a model address ends at its US state and ZIP code or its UK postcode; a country may
+    follow, other words (a parcel number, a label) are cut."""
+    last = None
+    for m in _ZIP_OR_POSTCODE_RE.finditer(text, s, e):
+        last = m
+    if last is None or last.end() >= e:
+        return e
+    if _COUNTRY_TAIL_RE.fullmatch(text, last.end(), e):
+        return e
+    return last.end()
+
+
+def _skip_label_words(text: str, s: int, e: int) -> int:
+    """0.4.6 (English set): the start of a model identifier after the words of its label that the model took in:
+    leading tokens with no digit and a lower-case letter ("driver license no."). A code in capitals ("AB 123456")
+    keeps its letters."""
+    for m in re.finditer(r"\S+", text[s:e]):
+        tok = m.group()
+        if any(c.isdigit() for c in tok) or not any(c.islower() for c in tok):
+            return s + m.start()
+    return s  # no digit at all: the find stays as it is
 
 
 def _form_tail_start(text: str, s: int, e: int, L: Lists) -> Optional[int]:
@@ -1063,6 +1134,9 @@ security facilities logistics communications comms research development product 
 recruitment recruiting talent people resources administration admin service services success analytics data
 quality safety maintenance planning relations desk team teams unit division department dept enablement
 onboarding billing collections claims fulfilment fulfillment merchandising sourcing distribution ventures
+estates estate agriculture land property litigation employment commercial corporate tax disputes banking insolvency
+restructuring regulatory construction projects energy infrastructure trusts probate conveyancing client clients
+immigration pensions
 """.split())
 
 
@@ -1103,6 +1177,14 @@ _EN_PUBLIC_BODY_HEADS = frozenset({"office", "ministry", "department", "agency",
                                    "registry", "parliament", "assembly", "government", "executive", "police",
                                    "secretariat", "ombudsman", "commissioner", "treasury", "exchequer"})
 _PREV_WORD_RE = re.compile(r"([^\W\d_]+)[ \t\u00a0]+$")
+# 0.4.6 (English set): words of public institutions inside a company name made of ordinary words
+_EN_PUBLIC_INSTITUTION_WORDS = _EN_PUBLIC_BODY_HEADS | frozenset({"hospital", "university", "school", "college",
+                                                                  "infirmary", "prison", "constabulary"})
+
+
+def _determiner_before(text: str, s: int) -> bool:
+    m = _PREV_WORD_RE.search(text[max(0, s - 24):s])
+    return bool(m and fold_word(m.group(1)) in _EN_DETERMINERS)
 
 
 def _rare_head_org(words: list[str], folded: list[str], L: Lists, signals: tuple, text: str, s: int, e: int) -> bool:
@@ -1115,8 +1197,7 @@ def _rare_head_org(words: list[str], folded: list[str], L: Lists, signals: tuple
     f0 = folded[0]
     if L.vocabulary(f0) or L.alone_excluded(f0) or f0 in L.places or f0 in L.org_generic or f0 in L.connect:
         return False
-    m = _PREV_WORD_RE.search(text[max(0, s - 24):s]) if text else None
-    if m and fold_word(m.group(1)) in _EN_DETERMINERS:
+    if text and _determiner_before(text, s):
         return False
     core = _words_of(text[s:e].split(",")[0]) if text else words
     return not (core and fold_word(core[-1]) in _EN_PUBLIC_BODY_HEADS)
@@ -1144,6 +1225,11 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
         # 0.4.6: a team of ordinary words needs the rules, the dossier or an e-mail domain (a vote, a repeat or a
         # bare cue of the model is no evidence that it is a company)
         return bool(set(signals) & {"rule", "known", "domain"})
+    if L.dict_vocab and text and (_determiner_before(text, s) or folded[0] in _EN_DETERMINERS
+                                  or any(f in _EN_PUBLIC_INSTITUTION_WORDS for f in folded)):
+        # 0.4.6 (English set): "the Freehold Field", "The Partnership Agreement" (defined terms), "University
+        # Hospital Galway" (a public institution): ordinary words after a determiner need the rules or a domain
+        return bool(set(signals) & {"rule", "domain"})
     if set(signals) & _VOCAB_ORG_SIGNALS:
         return True
     return strong_repeat and score >= STRONG_REPEAT_MIN
@@ -1456,7 +1542,12 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             s = s0  # 0.4.6 (English set): "M. Quintanar": an initial, not the French title M. (Monsieur)
         if e - s < 2:
             continue
+        if en_set and kind in ("ID_CODE", "ACCOUNT_NUMBER", "EMPLOYEE_ID"):
+            if _SECTION_REF_RE.match(text, s):
+                continue  # 0.4.6: a section of a statute or a contract ("s 213.758 Fla Stat"), no identifier
+            s = _skip_label_words(text, s, e)  # 0.4.6: "New York driver license no. 418 227 093": the number only
         if en_set and kind == "ADDRESS" and not label.endswith(_POSTCODE_LABELS):
+            e = _cut_after_postcode(text, s, e)  # 0.4.6: "..., CA 95602, Assessor's Parcel No": the address only
             s, e = _grow_address(text, s, e)  # 0.4.6: the number, the town and the postcode that touch it
         elif en_set and kind == "ADDRESS":
             pw = _POSTCODE_WORD_RE.match(text, s, e)

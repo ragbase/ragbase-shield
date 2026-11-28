@@ -328,17 +328,19 @@ def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, wo
 
 
 _NAME_EDGE = " \t\u00a0@#|:;,*•"
-# A find never crosses a table cell ("617.555.0153 | 9825070395": a telephone and an account number of two cells),
-# nor a line break unless it is an address (a postal address often takes two or three lines)
-_CELL_RE = re.compile(r"[ \t\u00a0]*\|[ \t\u00a0|]*")
-_CELL_OR_LINE_RE = re.compile(r"[ \t\u00a0]*(?:\||\n)[ \t\u00a0|\n]*")
+# A find never crosses a table cell ("617.555.0153 | 9825070395": a telephone and an account number of two cells; a
+# tab or three spaces between two columns), nor a line break unless it is an address (a postal address often takes
+# two or three lines)
+_CELL_RE = re.compile(r"[ \t\u00a0]*(?:\||\t|[ \u00a0]{3,})[ \t\u00a0|]*")
+_CELL_OR_LINE_RE = re.compile(r"[ \t\u00a0]*(?:\||\n|\t|[ \u00a0]{3,})[ \t\u00a0|\n]*")
 
 
 def _pieces(chunk: str, s: int, e: int, kind: str) -> list[tuple[int, int]]:
     """The parts of a find between table cell signs (and line breaks, an address apart), spaces cut."""
     rx = _CELL_RE if kind in ("ADDRESS", "PLACE") else _CELL_OR_LINE_RE
     seg = chunk[s:e]
-    if "|" not in seg and ("\n" not in seg or rx is _CELL_RE):
+    if "|" not in seg and "\t" not in seg and "   " not in seg.replace("\u00a0", " ") \
+            and ("\n" not in seg or rx is _CELL_RE):
         return [(s, e)]
     out: list[tuple[int, int]] = []
     pos = s

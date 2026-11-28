@@ -397,6 +397,24 @@ def public_or_court_body(surface: str) -> bool:
     return any(w in _MS_BODY_WORDS for w in words)
 
 
+# 0.4.6 (round 3): a model name find that is only the name of a legal document ("Codicil", "Schedule") or that
+# opens with a division of a statute or of a document and its number ("Subchapter V", "Chapter 11", "Title VII")
+_DOC_WORDS = frozenset("""
+codicil deed affidavit schedule annex annexe exhibit appendix memorandum agreement contract lease addendum recital
+recitals indenture testament conveyance declaration
+""".split())
+_DIVISION_RE = re.compile(r"(?i)(?:sub)?(?:chapter|title|part|section|article|schedule|rule|regulation|paragraph|"
+                          r"clause|division|subpart|subparagraph|subsection)s?[ \u00a0]+(?:[IVXLCDM]+|\d+[A-Za-z]?)\b")
+
+
+def document_or_division(surface: str) -> bool:
+    """0.4.6: a legal document word alone, or a division of a statute with its number, read as a name."""
+    v = surface.strip(" \t\u00a0\"'“”‘’()[].,;:")
+    if _DIVISION_RE.match(v):
+        return True
+    return " " not in v and v.lower() in _DOC_WORDS
+
+
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
     """True when a model name find (PERSON or ORG) of English text is law, not a name: a role label, a find over
     a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), a name made only of
@@ -408,7 +426,7 @@ def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[
         return True
     surface = text[s:e]
     if role_label(surface) or court_formation(surface) or court_acronym(text, s, e) \
-            or (kind == "ORG" and public_or_court_body(surface)):
+            or (kind == "ORG" and public_or_court_body(surface)) or document_or_division(surface):
         return True
     # "the Respondents": the model span may leave "the" outside; the label alone is checked above
     return court_words_only(surface) or public_body_words(surface)

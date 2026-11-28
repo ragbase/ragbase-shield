@@ -761,3 +761,96 @@ def test_a_team_before_a_rule_company_does_not_extend_it():
     kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, rules, lang="en", en_set=True)}
     assert "Payments Partnerships, Quillstone" not in kept
     assert "Quillstone Logistics" not in kept  # "Logistics" is a department word: the rule company stays alone
+
+
+def _two(*spans):
+    return {(a, b): frozenset({"knowledgator_base", "urchade_v3"}) for a, b, *_x in spans}
+
+
+def test_defined_terms_and_public_institutions_of_ordinary_words_are_no_company_of_the_english_set():
+    text = ("The farm belongs to the Partnership. The Partnership's land includes the Freehold Field. "
+            "She was seen at University Hospital Leeds. Copy Harrowgate Freight on it.")
+    spans = []
+    for needle, nth in (("Partnership", 0), ("Partnership", 1), ("Freehold Field", 0),
+                        ("University Hospital Leeds", 0), ("Harrowgate Freight", 0)):
+        a, b = _find(text, needle, nth)
+        spans.append((a, b, "ORG", "urchade:organization", 0.9))
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans),
+                                                      model_kinds=mg.EN_SET_KINDS)}
+    assert kept == {"Harrowgate Freight"}
+
+
+def test_a_practice_group_of_a_law_firm_is_a_department():
+    text = "Our Agriculture & Estates team will advise. Private Client will draft the will."
+    spans = [(*_find(text, "Agriculture & Estates"), "ORG", "urchade:organization", 0.9),
+             (*_find(text, "Private Client"), "ORG", "urchade:organization", 0.9)]
+    assert mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans), model_kinds=mg.EN_SET_KINDS) == []
+
+
+def test_identity_numbers_of_the_english_set_follow_the_rules_of_the_number():
+    text = ("SSN 943-07-2618 and SSN 512-48-3317; NI QF 41 77 08 D and NI AB 12 34 56 C; plan 401(k); "
+            "New York driver license no. 418 227 093.")
+    spans = [(*_find(text, v), "ID_CODE", "urchade:identity card number", 0.9)
+             for v in ("943-07-2618", "512-48-3317", "QF 41 77 08 D", "AB 12 34 56 C", "401(k",
+                       "New York driver license no. 418 227 093")]
+    kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans),
+                                                      model_kinds=mg.EN_SET_KINDS)]
+    assert kept == ["512-48-3317", "AB 12 34 56 C", "418 227 093"]
+
+
+def test_a_make_after_its_year_is_no_company_of_the_english_set():
+    text = "She drove a 2019 Quarvelle to the depot; Quarvelle wrote back."
+    a = _find(text, "Quarvelle")
+    b = _find(text, "Quarvelle", 1)
+    spans = [(*a, "ORG", "urchade:organization", 0.9), (*b, "ORG", "urchade:organization", 0.9)]
+    kept = [(m.start, m.end) for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans),
+                                                   vote_one_word_min=0.6)]
+    assert kept == [b]
+
+
+def test_a_possessive_confirms_a_one_word_company_without_a_determiner_before_it():
+    text = "Conduit's platform failed. The Partnership's land was sold."
+    a = _find(text, "Conduit")
+    b = _find(text, "Partnership")
+    spans = [(*a, "ORG", "urchade:organization", 0.9), (*b, "ORG", "urchade:organization", 0.9)]
+    kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans))]
+    assert kept == ["Conduit"]
+
+
+def test_reserved_insurance_prefixes_sections_and_references_are_no_identity_numbers_of_the_english_set():
+    text = ("NI TN 47 19 82 B, NI BG 38 72 15, NI AB 12 34 56; claim under s.47B ERA 1996 and s 213.758; "
+            "file CR-INV-5521; passport R1234567.")
+    vals = ("TN 47 19 82 B", "BG 38 72 15", "AB 12 34 56", "s.47B ERA 1996", "s 213.758", "CR-INV-5521", "R1234567")
+    spans = [(*_find(text, v), "ID_CODE", "urchade:identity card number", 0.9) for v in vals]
+    kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans),
+                                                      model_kinds=mg.EN_SET_KINDS)]
+    assert kept == ["AB 12 34 56", "R1234567"]
+
+
+def test_a_member_find_stops_at_a_column_gap():
+    post = _PostOnly(U)._post
+    person = next(label for label, kind in U.labels if kind == "PERSON")
+    row = "Codicil     Orla Penvarrow"
+    s, e = 0, len(row)
+    assert [row[g.start:g.end] for g in post(row, [ne.MemberSpan(s, e, person, 0.9)])] == ["Codicil",
+                                                                                          "Orla Penvarrow"]
+
+
+def test_legal_documents_divisions_rooms_and_parcel_labels_are_no_names_or_addresses_of_the_english_set(fake_set):
+    fake_set([("Codicil", "PERSON", "urchade:person", 0.96, ("knowledgator_base", "urchade_v3")),
+              ("Subchapter V", "ORG", "urchade:organization", 0.8, ("knowledgator_base", "urchade_v3")),
+              ("Quillan Brevard", "PERSON", "urchade:person", 0.99, ("knowledgator_base", "urchade_v3"))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask("The Codicil was signed by Quillan Brevard. The debtor elected Subchapter V of chapter 11.")
+    assert "Codicil" in r.text and "Subchapter V" in r.text and "Brevard" not in r.text, r.text
+    text = "Meet at the NY office, conference room 9B. Ship to 13870 Quarry Hollow Road, Auburn, CA 95602, parcel 22."
+    a = _find(text, "NY office, conference room 9B")
+    b = _find(text, "13870 Quarry Hollow Road, Auburn, CA 95602, parcel 22")
+    spans = [(*a, "ADDRESS", "urchade:full address", 0.8), (*b, "ADDRESS", "urchade:full address", 0.9)]
+    kept = [text[x.start:x.end] for x in mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans),
+                                                      model_kinds=mg.EN_SET_KINDS)]
+    assert kept == ["13870 Quarry Hollow Road, Auburn, CA 95602"]
+    ein = "EIN 08-2219047 and EIN 46-2219047."
+    spans = [(*_find(ein, v), "ID_CODE", "knowledgator:tax number", 0.9) for v in ("08-2219047", "46-2219047")]
+    assert [ein[x.start:x.end] for x in mg.merge_ner(ein, spans, lang="en", en_set=True, votes=_two(*spans),
+                                                     model_kinds=mg.EN_SET_KINDS)] == ["46-2219047"]
