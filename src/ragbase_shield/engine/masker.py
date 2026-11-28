@@ -1708,7 +1708,13 @@ class Masker:
                 for c in regex:
                     if c.kind == "ADDRESS" and m.start <= c.start and c.end <= m.end:
                         c.start, c.end = min(c.start, m.start), max(c.end, m.end)
-        merged = [m for m in merged if m.origin != "extend"]
+        # 0.4.6 (English set): a model address replaces the rule names read on its street name
+        drop = {(m.start, m.end, m.kind) for m in merged if m.origin == "supersede"}
+        if drop:
+            for c in rules:
+                if (c.start, c.end, c.kind) in drop:
+                    c.dropped = True
+        merged = [m for m in merged if m.origin not in ("extend", "supersede")]
         out = [_Cand(m.start, m.end, m.kind, "ner", 1, signals=tuple(getattr(m, "signals", ()) or ()))
                for m in merged]
         if lang != "en":
@@ -1875,6 +1881,10 @@ class Masker:
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
+        if lang == "en" and any(c.dropped for c in rule_cands):
+            # 0.4.6 (English set): rule names that a model address replaced (a street read as a name) are gone
+            rule_cands = [c for c in rule_cands if not c.dropped]
+            cands = [c for c in cands if not (c.source == "rule" and c.dropped)]
         en_terms = en_orgs.defined_terms(text, lc.bundle("en")) if lang == "en" else None
         if en_terms is not None:
             # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name

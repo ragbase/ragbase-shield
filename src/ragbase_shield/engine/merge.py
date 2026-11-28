@@ -759,6 +759,25 @@ def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
     return s, e
 
 
+_DIGIT_GROUP_RE = re.compile(r"(?<!\w)\d{1,6}(?!\w)")
+
+
+def _street_misreads(text: str, s: int, e: int, hits) -> bool:
+    """0.4.6: True when every rule span inside a model address ``[s, e)`` is a name span read on a street name: it
+    lies inside the address, a house number follows it ("Kuitukatu 4"), and the address holds a second number
+    group (a postcode): "Kuitukatu 4 , 53500 Lappeenranta"."""
+    if not hits or "\n" in text[s:e]:
+        return False
+    if len(_DIGIT_GROUP_RE.findall(text[s:e])) < 2:
+        return False
+    for hs, he, hk in hits:
+        if hk not in NAME_KINDS or hs < s or he > e:
+            return False
+        if not re.match(r"[ \t\u00a0]{1,2}\d{1,5}[A-Za-z]?(?![\w])", text[he:e]):
+            return False
+    return True
+
+
 _EXT_WORD_RE = re.compile(r"[^\W\d_][\w'’\-]*")
 _EXT_LOWER_OK = frozenset({"de", "du", "la", "le", "upon", "on", "in", "of", "the", "and"})
 
@@ -1282,6 +1301,7 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             per[ci] = max(per.get(ci, 0.0), float(score))
 
     kept: list[MergedSpan] = []
+    superseded: list[tuple[int, int, str]] = []  # 0.4.6: rule spans that a model address replaces
     for s, e, kind, label, score in ner_spans:
         if not (0 <= s < e <= len(text)) or kind not in want:
             continue
@@ -1303,6 +1323,12 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
         if _overlapping(struct, s, e) or (kind != "BIRTHDATE" and protected.overlaps(s, e)):
             continue  # a date is made of a month word, which the whitelist keeps clear
         hits = _overlapping(rules, s, e)
+        if hits and en_set and kind == "ADDRESS" and _street_misreads(text, s, e, hits):
+            # 0.4.6: the rules read the street of this address as a name ("Ankerplaatsstraat 61 , 2030 Antwerp"):
+            # the model's address wins over those rule spans (the masker drops them)
+            superseded.extend((h[0], h[1], h[2]) for h in hits)
+            kept.append(MergedSpan(s, e, kind, label, score, "ner", ()))
+            continue
         if hits:
             exact = [h for h in hits if h[0] == s and h[1] == e]
             if exact:
@@ -1354,6 +1380,9 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
         taken.add(m.start, m.end)
         out.append(m)
     out.sort(key=lambda m: (m.start, m.end))
+    for rs, re_, rk in superseded:
+        if any(m.origin != "extend" and m.kind == "ADDRESS" and m.start <= rs and re_ <= m.end for m in out):
+            out.append(MergedSpan(rs, re_, rk, "", 0.0, "supersede", ()))
     return out
 
 

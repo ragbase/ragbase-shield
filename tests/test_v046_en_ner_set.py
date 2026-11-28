@@ -571,3 +571,19 @@ def test_eu_act_numbers_and_ecli_found_by_the_set_stay_readable(fake_set):
                "was renewed by the authority.")
     assert "Directive 2006/126/EC" in r.text, r.text  # (the ECLI is the rules' business: their detector masks it)
     assert "Harvane" not in r.text, r.text
+
+
+def test_a_model_address_replaces_a_street_name_the_rules_read_as_a_name(fake_set):
+    text = "The registered office is at Quillmerestraat 61 , 2030 Antwerp , Belgium and it trades there."
+    fake_set([("Quillmerestraat 61 , 2030 Antwerp , Belgium", "ADDRESS", "urchade:full address", 0.7,
+               ("urchade",))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask(text)
+    assert "Quillmerestraat" not in r.text and "2030" not in r.text and "Antwerp" not in r.text, r.text
+    assert "PERSON_" not in r.text and "COMPANY_" not in r.text, r.text
+    # a person before an address keeps its own code (a comma, no house number after the name)
+    text2 = "Write to Oswin Threlkeld, 12 Quarry Wynd, 99999 Dunbrook today."
+    fake_set([("Oswin Threlkeld, 12 Quarry Wynd, 99999 Dunbrook", "ADDRESS", "urchade:full address", 0.7,
+               ("urchade",))])
+    r2 = Masker(MemoryStore(locale="en"), locale="en", language="en").mask(text2)
+    assert "PERSON_A" in r2.text and "Threlkeld" not in r2.text, r2.text
