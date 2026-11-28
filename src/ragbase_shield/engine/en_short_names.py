@@ -84,6 +84,28 @@ _BRANDS = frozenset({
     "citibank", "citigroup", "goldman", "sachs", "jpmorgan", "monzo", "revolut", "halifax", "nationwide",
     "rabobank", "deutsche", "paribas", "generale", "suisse", "mercatoria",
 })
+# words of the names of public bodies, courts and official journals in the languages of Europe ("Comune di ...",
+# "Belgisch Staatsblad", "Dyrektor Izby Administracji Skarbowej"): never a word of a person's name
+_PUBLIC_BODY = frozenset("""
+    comune regione provincia ministero agenzia tribunale consiglio autorità garante ufficio prefettura
+    questura entrate dogane gazzetta ufficiale ayuntamiento ministerio juzgado audiencia agencia consejería junta
+    generalitat diputación tesorería hacienda tributaria boletín oficial ministère préfecture préfet direction
+    douanes impôts moniteur officiel caisse commune mairie région département bundesamt bundesministerium
+    finanzamt hauptzollamt zollamt landgericht amtsgericht oberlandesgericht bundesgerichtshof bundesfinanzhof
+    bundesverwaltungsgericht verwaltungsgericht finanzgericht sozialgericht arbeitsgericht bundesarbeitsgericht
+    bundessozialgericht bundesverfassungsgericht bundeskartellamt bundesanstalt bundesagentur landkreis gemeinde
+    freistaat bezirksregierung bundesrepublik bundesgesetzblatt amtsblatt staatssecretaris ministerie gemeente
+    rechtbank gerechtshof belastingdienst inspecteur staatsblad staatscourant belgisch vlaamse gewest provincie
+    waterschap autoriteit autoridade tributária aduaneira ministério câmara municipal supremo administrativo
+    fazenda diário república instituto segurança dyrektor dyrektora izba izby izbie administracji skarbowej
+    skarbowa skarbowy skarbowego urząd urzędu celno celny celnej prezes prezesa naczelny wojewódzki
+    wojewódzkiego administracyjny najwyższy rzecznik krajowa krajowej ministerstwo finansów gmina gminy powiat
+    ministerstvo úřad finanční ředitelství soud nejvyšší krajský městský správa nemzeti adó vámhivatal hivatal
+    bíróság kúria fővárosi törvényszék igazgatóság agenția națională administrare fiscală direcția generală
+    tribunalul curtea ministerul primăria skatteverket förvaltningsrätten kammarrätten högsta tullverket kommun
+    verohallinto korkein hallinto-oikeus kaupunki ministeriö skatteministeriet højesteret landsret
+    kommune juzgado primera instancia première instance prima istanza erste instanz
+""".split())
 # legal Latin of English legal writing (the list of bench/tools/build_en_first_names_broad.py, LEGAL_LATIN)
 _LATIN = frozenset("""
     ab actus ad alia amicus animus anno bene bona capax causa caveat certiorari cetera conveniens contra corpus
@@ -181,11 +203,19 @@ _MODERN = frozenset({
 })
 
 
+_PUBLIC_BODY_FOLDED = frozenset(fold_word(w).lower() for w in _PUBLIC_BODY)
+
+
+@lru_cache(maxsize=8192)
+def _public_body_word(word: str) -> bool:
+    return fold_word(word).lower() in _PUBLIC_BODY_FOLDED
+
+
 @lru_cache(maxsize=4096)
 def _coined(word: str) -> bool:
     """``word`` is a brand of the list or an English word with a prefix: no name for the name-pair rule."""
     low = fold_word(word).lower()
-    if low in _BRANDS or low in _MODERN or low in _LATIN or low in _POSTNOMINALS:
+    if low in _BRANDS or low in _MODERN or low in _LATIN or low in _POSTNOMINALS or low in _PUBLIC_BODY_FOLDED:
         return True
     m = _PREFIX_RE.fullmatch(low)
     return m is not None and low not in _b().all_first_names and _dict_word(m.group("rest"))
@@ -588,6 +618,8 @@ def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
     with no cue. Not after an article ("the Quillfern Marsh"), not before a company word."""
     for m in _RUN_RE.finditer(text):
         words = list(_WORD_RE.finditer(text, m.start(), m.end()))
+        if any(_public_body_word(w.group()) for w in words):
+            continue  # "Juzgado de Primera Instancia": the name of a court or a public body
         k = 0
         while k < len(words):
             j = k

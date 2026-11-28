@@ -224,6 +224,70 @@ def test_email_address_field_is_no_postal_address():
     assert not any(d == "pii_field_address" for d, _v in pii_finds("E-mail address: z99@example.test (work)"))
 
 
+def test_town_after_a_space_and_a_comma_joins_the_street_line():
+    out = masked("They live at 4821 Quillfern Road , Dunbrook , and work nearby.")
+    assert "Quillfern" not in out and "Dunbrook" not in out, out
+
+
+# ---------------------------------------------------------------------------------------------- 5b. continental lines
+
+@pytest.mark.parametrize("text,value", [
+    ("The registered office is at Quillfernintie 4, 99999 Dunvaara, Finland, and it trades.",
+     "Quillfernintie 4, 99999 Dunvaara, Finland"),
+    ("office at Quillfernintie 4 , 99999 Dunvaara , Finland , which", "Quillfernintie 4 , 99999 Dunvaara , Finland"),
+    ("seat at ul . Quillfernska 12 , 99 - 999 Dunbrovo , Poland .", "ul . Quillfernska 12 , 99 - 999 Dunbrovo , Poland"),
+    ("established at 12 , rue des Quillferns , L - 9999 Dunbourg ( Luxembourg ) , in",
+     "12 , rue des Quillferns , L - 9999 Dunbourg ( Luxembourg )"),
+    ("Kaverion Ltd , Unit 9 , Quillfern Business Park , Dublin 24 , Ireland , the applicant",
+     "Unit 9 , Quillfern Business Park , Dublin 24 , Ireland"),
+    ("Zarvenka SA , avenue Quillfern 9 , 9999 Dunbrook , Belgium , represented",
+     "avenue Quillfern 9 , 9999 Dunbrook , Belgium"),
+    ("office at Quillfernská 1511 / 230 , 999 99 Dunbrava , Czechia .", "Quillfernská 1511 / 230 , 999 99 Dunbrava , Czechia"),
+    ("at 12 Quillfern Square , Dublin 2 , Ireland , and", "12 Quillfern Square , Dublin 2 , Ireland"),
+    ("office at 9 quai Quill - Fern , 9999 Dunbourg ( Luxembourg ) , in", "9 quai Quill - Fern , 9999 Dunbourg ( Luxembourg )"),
+    ("Write to:\nQuillfernstraße 12\n99999 Dunburg\nGermany", "Quillfernstraße 12\n99999 Dunburg\nGermany"),
+])
+def test_continental_street_lines_are_one_address(text, value):
+    assert ("pii_eu_line", value) in pii_finds(text)
+    assert_gone(value, masked(text))
+
+
+def test_post_code_and_town_after_a_company_are_an_address():
+    assert ("pii_eu_line", "99999 Dunvaara, Finland") in pii_finds("Lumivaara Oyj, 99999 Dunvaara, Finland")
+
+
+def test_region_before_the_country_joins_the_line():
+    text = "office at Quillfern Road 9 , 99999 Dunvaara , Brackenmoor County , Ireland , the"
+    assert ("pii_eu_line", "Quillfern Road 9 , 99999 Dunvaara , Brackenmoor County , Ireland") in pii_finds(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Article 4, 2019 Commission decided.",
+    "Phase 2, 12345 Quillfern shares were sold.",
+    "On June 4, 2019 Kaverion Thistlewood signed.",
+    "Suite 4, 1200 Quillfern Road, Dunbrook",
+    "Items 4, 1250 Units, 2000 Boxes",
+    "see points 12, 2015 Guidelines",
+    "Kaverion has 10,000, 15000 Quillfern votes",
+    "In Dunvaara 4 people came, Dublin 4 people stayed.",
+])
+def test_numbers_before_a_comma_are_no_continental_line(text):
+    assert not [v for d, v in pii_finds(text) if d == "pii_eu_line"], pii_finds(text)
+
+
+# ---------------------------------------------------------------------------------------------- 5c. public numbers
+
+@pytest.mark.parametrize("text,kept", [
+    ("goods of TARIC codes 9999 70 10 15 and 9999 70 10 50 , from", "9999 70 10 15"),
+    ("the mark registered on 9 January 2015 under No 012 345 678 for olive oil", "012 345 678"),
+    ("( OJ S 186/2023 , notice No 999999-9999 ) , the Commission", "999999-9999"),
+    ("dihydroxypropyl dodecanoate , C17H26O4 , CAS No 999-99-9", "C17H26O4"),
+    ("Directive 2006/126/EC on driving licences ( OJ L 403 , 30.12.2006 , p. 18 )", "OJ L 403"),
+])
+def test_customs_register_and_journal_numbers_stay(text, kept):
+    assert_kept(kept, masked(text))
+
+
 # ---------------------------------------------------------------------------------------------- 6. names
 
 @pytest.mark.parametrize("text,name", [
@@ -285,6 +349,15 @@ def test_name_pair_never_crosses_a_table_column():
     text = "Owner: Lowry                       Drumquill Farm; 07700 900526"
     assert not any(r == "short_pair" and "Drumquill" in text[s:e] and "Lowry" in text[s:e]
                    for s, e, r in ens.short_text_names(text))
+
+
+@pytest.mark.parametrize("text", [
+    "the Comune di Dunbrova and the Dyrektor Izby Administracji Skarbowej w Dunbrovie",
+    "published in the Belgisch Staatsblad of 4 May",
+    "before the Juzgado de Primera Instancia of Dunbrova",
+])
+def test_public_bodies_of_europe_are_no_name_pair(text):
+    assert not any(r == "short_pair" for _s, _e, r in ens.short_text_names(text))
 
 
 def test_pair_needs_one_word_that_is_no_english_word():
