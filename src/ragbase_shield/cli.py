@@ -1537,7 +1537,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("ner", help="modèle NER optionnel (v0.2) : status, download, install")
     s.add_argument("action", choices=("status", "download", "install"))
-    s.add_argument("--model", choices=("fastino", "urchade", "all"), default="fastino")
+    s.add_argument("--model", choices=("precis", "english", "all", "fastino", "urchade", "knowledgator"),
+                   default="precis", help="precis (défaut) : tous les modèles de Précis, dont le jeu anglais")
     s.add_argument("--dir", default=None, help="dossier des modèles (défaut : RAGBASE_SHIELD_MODELS_DIR ou <home>/models)")
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--force", action="store_true")

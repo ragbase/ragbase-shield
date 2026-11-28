@@ -80,6 +80,13 @@ class ModelSpec:
     config: tuple[str, ...]           # one of these files must exist in the snapshot
     extra_repos: tuple[tuple[str, tuple[str, ...]], ...] = ()   # (repo, allow_patterns) also needed at run time
     ignore_patterns: tuple[str, ...] = ("*.png", "*.jpg", "*.md", "*.gif", ".gitattributes")
+    # 0.4.6 (English Précis): the pinned commit of the repository and of each extra repository (None = the head
+    # of the main branch, as before), the files to fetch (empty = everything but ``ignore_patterns``), and the
+    # page of the licence as read before use
+    revision: Optional[str] = None
+    extra_revisions: tuple[Optional[str], ...] = ()
+    allow_patterns: tuple[str, ...] = ()
+    licence_page: str = ""
 
 
 MODELS: dict[str, ModelSpec] = {
@@ -87,15 +94,32 @@ MODELS: dict[str, ModelSpec] = {
         key="fastino", repo="fastino/gliner2-privacy-filter-PII-multi", package="gliner2", licence="Apache-2.0",
         size_mb=1250, weights=("model.safetensors", "pytorch_model.bin"), config=("config.json",),
     ),
+    # 0.4.6: the English set of Précis (engine/ner_en.py) runs these two at the pinned revisions of the bare rival
+    # runs of the English bench (harness_c, AMENDMENT_02); "urchade" stays the alternative model for every language
     "urchade": ModelSpec(
         key="urchade", repo="urchade/gliner_multi_pii-v1", package="gliner", licence="Apache-2.0",
         size_mb=1160, weights=("pytorch_model.bin", "model.safetensors"), config=("gliner_config.json",),
         # the encoder tokenizer is loaded by name from the GLiNER config (MIT licence, 4 MB of tokenizer files)
-        extra_repos=(("microsoft/mdeberta-v3-base", ("*.json", "spm.model", "*.model", "tokenizer*")),),
+        extra_repos=(("microsoft/mdeberta-v3-base", ("config.json", "tokenizer*.json", "special_tokens_map.json",
+                                                     "spm.model")),),
+        revision="1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d",
+        extra_revisions=("a0484667b22365f84929a935b5e50a51f71f159d",),
+        allow_patterns=("gliner_config.json", "pytorch_model.bin"),
+        licence_page="https://huggingface.co/urchade/gliner_multi_pii-v1 (license: apache-2.0); "
+                     "https://huggingface.co/microsoft/mdeberta-v3-base (license: mit)",
+    ),
+    "knowledgator": ModelSpec(
+        key="knowledgator", repo="knowledgator/gliner-pii-large-v1.0", package="gliner", licence="Apache-2.0",
+        size_mb=1690, weights=("pytorch_model.bin",), config=("gliner_config.json",),
+        revision="f847f54fbc97ad6e78bfa20ed9c5e5d5c43327b9",
+        allow_patterns=("gliner_config.json", "pytorch_model.bin", "tokenizer*.json", "special_tokens_map.json"),
+        licence_page="https://huggingface.co/knowledgator/gliner-pii-large-v1.0 (license: apache-2.0)",
     ),
 }
 _SPACY_MODELS = ("fr_core_news_lg", "fr_core_news_md", "fr_core_news_sm")
 _ORDER = ("fastino", "urchade", "spacy")
+#: What ``ner download`` fetches by default (0.4.6): the multilingual model of Précis and the English set.
+PRECIS_KEYS = ("fastino", "knowledgator", "urchade")
 
 # Shield kind <- model label. Labels not listed are ignored (cities, dates, card fields: the rules own them).
 KIND_FASTINO: dict[str, str] = {
@@ -282,11 +306,21 @@ def _cache_roots() -> list[Path]:
     return out
 
 
-def snapshot_dir(spec: ModelSpec, roots: Optional[Iterable[Path]] = None) -> Optional[Path]:
-    """The snapshot directory of a cached model (weights + config present), or None. Never loads anything."""
+def snapshot_dir(spec: ModelSpec, roots: Optional[Iterable[Path]] = None, *,
+                 pinned_only: bool = False) -> Optional[Path]:
+    """The snapshot directory of a cached model (weights + config present), or None. Never loads anything.
+
+    A spec with a pinned ``revision`` looks at that snapshot first; ``pinned_only`` (0.4.6, the English set)
+    accepts no other one."""
     for root in (list(roots) if roots is not None else _cache_roots()):
         base = root / ("models--" + spec.repo.replace("/", "--"))
         snaps = base / "snapshots"
+        if spec.revision:
+            pinned = snaps / spec.revision
+            if _complete(pinned, spec):
+                return pinned
+        if pinned_only:
+            continue
         candidates: list[Path] = []
         ref = base / "refs" / "main"
         if ref.is_file():
@@ -839,25 +873,53 @@ def as_hook(backend: Optional[NerBackend], *, kinds: Iterable[str] = ("PERSON", 
 # ---------------------------------------------------------------------------
 
 
-def download_model(model: str = "fastino", *, models_dir_path: Optional[Path] = None, dry_run: bool = False,
-                   force: bool = False, log_fn: Callable[[str], None] = print) -> list[Path]:
-    """Download a model into the models directory (Hugging Face hub cache layout) and verify its files.
+#: ``ner download --model``: one model, the English set of Précis, or every model of Précis (the default).
+DOWNLOAD_CHOICES = ("precis", "english", "all", "fastino", "urchade", "knowledgator")
 
-    ``model``: "fastino", "urchade" or "all". ``dry_run`` prints the plan and returns without any network call.
-    A model already present is kept unless ``force``. Needs the ``ner`` extra (``pip install "ragbase-shield[ner]"``).
-    Returns the snapshot directories.
+
+def _download_keys(model: str) -> tuple[str, ...]:
+    if model in ("all", "precis"):
+        return PRECIS_KEYS
+    if model == "english":
+        return tuple(k for k in PRECIS_KEYS if k != "fastino")
+    if model in MODELS:
+        return (model,)
+    raise ValueError(f"unknown model {model!r}; choose " + ", ".join(DOWNLOAD_CHOICES))
+
+
+def _write_main_ref(target: Path, repo: str, revision: Optional[str]) -> None:
+    """After a download at a pinned commit: ``refs/main`` names that commit when the cache has no other main, so
+    a library that resolves the repository by name offline (the GLiNER encoder tokenizer) finds it."""
+    if not revision:
+        return
+    ref = target / ("models--" + repo.replace("/", "--")) / "refs" / "main"
+    try:
+        if not ref.is_file():
+            ref.parent.mkdir(parents=True, exist_ok=True)
+            ref.write_text(revision, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def download_model(model: str = "precis", *, models_dir_path: Optional[Path] = None, dry_run: bool = False,
+                   force: bool = False, log_fn: Callable[[str], None] = print) -> list[Path]:
+    """Download models into the models directory (Hugging Face hub cache layout) and verify their files.
+
+    ``model``: "precis" (default: every model of Précis, the multilingual one and the English set), "english" (the
+    English set), "all" (= "precis"), or one key of ``MODELS``. A model with a pinned revision is fetched at that
+    commit. ``dry_run`` prints the plan and returns without any network call. A model already present is kept
+    unless ``force``. Needs the ``ner`` extra (``pip install "ragbase-shield[ner]"``). Returns the snapshot
+    directories.
     """
-    keys = tuple(MODELS) if model == "all" else (model,)
-    for k in keys:
-        if k not in MODELS:
-            raise ValueError(f"unknown model {k!r}; choose fastino, urchade or all")
+    keys = _download_keys(model)
     target = Path(models_dir_path) if models_dir_path is not None else models_dir()
     out: list[Path] = []
     for k in keys:
         spec = MODELS[k]
-        have = snapshot_dir(spec, roots=[target])
+        have = snapshot_dir(spec, roots=[target], pinned_only=bool(spec.revision))
         extras = ", ".join(r for r, _p in spec.extra_repos)
-        log_fn(f"{spec.repo} ({spec.licence}, about {spec.size_mb} MB{', + ' + extras if extras else ''})"
+        pin = f", revision {spec.revision[:8]}" if spec.revision else ""
+        log_fn(f"{spec.repo} ({spec.licence}, about {spec.size_mb} MB{pin}{', + ' + extras if extras else ''})"
                f" -> {target}" + (" [already present]" if have else ""))
         if dry_run:
             continue
@@ -870,13 +932,23 @@ def download_model(model: str = "fastino", *, models_dir_path: Optional[Path] = 
             os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
             try:
                 target.mkdir(parents=True, exist_ok=True)
-                snapshot_download(spec.repo, cache_dir=str(target), ignore_patterns=list(spec.ignore_patterns))
-                for repo, patterns in spec.extra_repos:
-                    snapshot_download(repo, cache_dir=str(target), allow_patterns=list(patterns))
+                kw: dict = {"cache_dir": str(target)}
+                if spec.revision:
+                    kw["revision"] = spec.revision
+                if spec.allow_patterns:
+                    kw["allow_patterns"] = list(spec.allow_patterns)
+                else:
+                    kw["ignore_patterns"] = list(spec.ignore_patterns)
+                snapshot_download(spec.repo, **kw)
+                for i, (repo, patterns) in enumerate(spec.extra_repos):
+                    rev = spec.extra_revisions[i] if i < len(spec.extra_revisions) else None
+                    snapshot_download(repo, cache_dir=str(target), allow_patterns=list(patterns),
+                                      **({"revision": rev} if rev else {}))
+                    _write_main_ref(target, repo, rev)
             finally:
                 if offline is not None:
                     os.environ["HF_HUB_OFFLINE"] = offline
-        snap = snapshot_dir(spec, roots=[target])
+        snap = snapshot_dir(spec, roots=[target], pinned_only=bool(spec.revision))
         if snap is None:
             raise RuntimeError(f"{spec.repo}: download finished but the model files are incomplete in {target}")
         log_fn(f"  ok: {snap} ({_dir_size_mb(snap)} MB on disk)")
@@ -930,4 +1002,8 @@ def status_lines(lang: str = "fr") -> list[tuple[str, str, str]]:
         size = f" ({m['size_mb']} MB)" if m.get("size_mb") else ""
         out.append(("INFO", f"  modèle {key}" if fr else f"  model {key}", f"{state}{size}{pkg}"))
     out.append(("INFO", "  dossier des modèles" if fr else "  models directory", st["models_dir"]))
+    if st["setting"] != "off":
+        from . import ner_en  # local: ner_en imports this module
+
+        out.extend(ner_en.status_lines(lang))  # 0.4.6: the English set of Précis
     return out

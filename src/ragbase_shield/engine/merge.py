@@ -49,7 +49,7 @@ from .normalize import fold, fold_word, tokens
 
 __all__ = ["MergedSpan", "WatchSpan", "merge_ner", "guard_ner_spans", "watch_ner", "is_name_word", "trim_span",
            "lists_for", "ner_stoplist", "vocab", "spelled_forms", "places", "NAME_KINDS", "VALUE_KINDS",
-           "MODEL_KINDS", "ALL_MODEL_KINDS", "SIGNALS"]
+           "MODEL_KINDS", "ALL_MODEL_KINDS", "EN_SET_KINDS", "SIGNALS", "SIGNAL_VOTE", "EN_SIGNALS"]
 
 NAME_KINDS = ("PERSON", "ORG")
 VALUE_KINDS = ("EMAIL", "PHONE", "ADDRESS", "BIRTHDATE", "USERNAME", "EMPLOYEE_ID", "ACCOUNT_NUMBER", "ID_CODE")
@@ -60,6 +60,10 @@ NAMED_ASSET_LABELS = frozenset({"vessel", "building", "school", "vessel name", "
 #: assets) go to the watch list (:func:`watch_ner`), never to a mask without a person's decision.
 MODEL_KINDS = frozenset({"PERSON", "ORG", "ADDRESS", "USERNAME", "EMPLOYEE_ID", "ACCOUNT_NUMBER"})
 ALL_MODEL_KINDS = frozenset(NAME_KINDS) | frozenset(VALUE_KINDS)
+#: 0.4.6 (English Précis): the kinds a find of the English model set may add on its own (``ner_en``). On top of
+#: ``MODEL_KINDS``: the identity numbers, phone numbers and e-mail addresses that the rules did not find (the value
+#: shape checks of ``_value_ok`` still apply, and a find over a rule or a structured span is still dropped).
+EN_SET_KINDS = MODEL_KINDS | frozenset({"ID_CODE", "PHONE", "EMAIL"})
 #: The second signals that confirm a model find (``MergedSpan.signals``).
 SIGNAL_CUE = "cue"          # a context cue at the mention (title, greeting, role word, "at X", legal form, label)
 SIGNAL_RULE = "rule"        # the same value, its surname, its first name or its head word found by the rules here
@@ -67,6 +71,10 @@ SIGNAL_REPEAT = "repeat"    # the model found the same value in two different ch
 SIGNAL_DOMAIN = "domain"    # the organisation is a label of an e-mail domain or a URL host of this text
 SIGNAL_KNOWN = "known"      # the value is a registered entity of the dossier (rules or user), from ``known_values``
 SIGNALS = (SIGNAL_CUE, SIGNAL_RULE, SIGNAL_REPEAT, SIGNAL_DOMAIN, SIGNAL_KNOWN)
+#: 0.4.6 (English Précis): two models of the English set found it (``ner_en``, the ``votes`` of merge_ner). Only
+#: the English model set gives it, so it is kept apart from ``SIGNALS`` (the signals of every model).
+SIGNAL_VOTE = "vote"
+EN_SIGNALS = SIGNALS + (SIGNAL_VOTE,)
 
 
 class MergedSpan(NamedTuple):
@@ -779,7 +787,7 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
 #: A company name made of vocabulary words only ("General Harvest", "Simple Path Foods") is accepted from the
 #: model when a second signal confirms it; the model alone confirms it only at this score in two chunks.
 STRONG_REPEAT_MIN = 0.85
-_VOCAB_ORG_SIGNALS = frozenset({"cue", "rule", "known", "domain"})
+_VOCAB_ORG_SIGNALS = frozenset({"cue", "rule", "known", "domain", "vote"})
 
 
 def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple, score: float,
@@ -1029,7 +1037,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
               kinds: Optional[Iterable[str]] = None, org_acronyms: Iterable[str] = (),
               one_word_person_min: float = 0.50, one_word_org_min: float = 0.70,
               lenient_first_names: bool = False, known_values: Iterable[tuple[str, str]] = (),
-              model_kinds: Optional[Iterable[str]] = None, repeat_min: float = 0.60) -> list[MergedSpan]:
+              model_kinds: Optional[Iterable[str]] = None, repeat_min: float = 0.60,
+              votes: Optional[dict] = None, min_votes: int = 2) -> list[MergedSpan]:
     """Merge the NER output into candidates for the masker (rules 1 to 8 of the module docstring).
 
     ``ner_spans``: ``run_ner`` output. ``rule_spans`` / ``structured``: the masker's rule and regex candidates
@@ -1039,7 +1048,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
     (an explicit list replaces the policy). ``model_kinds``: the kinds a model find may add on its own when
     ``kinds`` is None (default ``MODEL_KINDS``). ``known_values``: ``(kind, value)`` of the entities the dossier
     already holds from the rules or the user (the "known" signal). ``repeat_min``: score two sightings of one value
-    in two different chunks must both reach for the "repeat" signal.
+    in two different chunks must both reach for the "repeat" signal. ``votes`` (0.4.6, the English model set):
+    ``{(start, end): members}`` of the spans as given; ``min_votes`` members or more give the "vote" signal.
     """
     if not text:
         return []
@@ -1090,6 +1100,7 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
     for s, e, kind, label, score in ner_spans:
         if not (0 <= s < e <= len(text)) or kind not in want:
             continue
+        voted = bool(votes) and len(votes.get((s, e), ())) >= min_votes
         s, e = trim_span(text, s, e, kind, lang, lists=L)
         if e - s < 2:
             continue
@@ -1110,6 +1121,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             continue  # a rule span inside, partly overlapping or covering it: the rule stays
         if kind in NAME_KINDS:
             signals = _name_signals(text, s, e, kind, L, idx, domains, sightings)
+            if voted:
+                signals += (SIGNAL_VOTE,)
             strong = sum(1 for v in sightings.get((kind, " ".join(_folded_words(text[s:e]))), {}).values()
                          if v >= STRONG_REPEAT_MIN) >= 2
             if not _guard_name(text, s, e, kind, score, L, org_initials=org_initials,
@@ -1129,6 +1142,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 signals += (SIGNAL_CUE,)
             if (kind, _value_key(text[s:e])) in known_vals:
                 signals += (SIGNAL_KNOWN,)
+            if voted:
+                signals += (SIGNAL_VOTE,)
         kept.append(MergedSpan(s, e, kind, label, score, "ner", signals))
     # collapse nested and overlapping spans: the longest wins, then the best score
     kept.sort(key=lambda m: (-(m.end - m.start), -m.score, m.start))

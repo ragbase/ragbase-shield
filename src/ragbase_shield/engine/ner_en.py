@@ -1,0 +1,512 @@
+"""The English model layer of Précis (0.4.6, round 3 of the English engine, lane "ner").
+
+On an English text (the masker's language decision), Précis runs a small set of GLiNER models chosen for English
+personal data, the *members*, next to the rules:
+
+- ``knowledgator``: ``knowledgator/gliner-pii-large-v1.0`` at revision f847f54f (Apache-2.0; GLiNER token level,
+  DeBERTa-v3-large encoder);
+- ``urchade``: ``urchade/gliner_multi_pii-v1`` at revision 1fcf13e8 (Apache-2.0; GLiNER span level, mDeBERTa-v3-base
+  encoder, its tokenizer from ``microsoft/mdeberta-v3-base`` at a0484667, MIT).
+
+These are the weights of the bare rival runs of the English bench (same repositories, same pinned revisions). Each
+member has its own label prompt (model label -> Shield kind), its own minimum scores per kind, and reads the text
+in word windows that fit the encoder (256 words, 48 words of overlap, shortened when the prompt and the words need
+more than 512 encoder tokens), in batches, one pass per window. A find is kept once: from the window whose middle
+part holds its start.
+
+The ensemble rule (:class:`Combine`): finds of the members that overlap and name the same kind of data are one
+candidate. A candidate is kept when one member is sure enough alone (its "solo" score) or when two members find it
+(each at least its "vote" score). The kept span is the one of the member with the best score. Every candidate
+carries its votes: the merge (``merge.merge_ner``) turns two votes into the second signal ``vote``, so a name two
+models agree on is a confirmed find, masked at every mention (the masker's variants), and the guards of the merge
+(protected legal text, courts and public bodies, rules win on kind, one-word names) run on top as for every model
+find.
+
+Everything stays local and optional: no model files, or ``RAGBASE_SHIELD_NER_EN=off``, gives ``load_ensemble() is
+None`` and the English text gets the multilingual model of Précis (``ner.load_backend``) as before. French text
+never reaches this module (the masker calls it under ``lang == "en"`` only), so French output does not change.
+No text is logged here: log lines carry counts and member names only.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable, NamedTuple, Optional, Sequence
+
+from . import ner as nr
+
+log = logging.getLogger(__name__)
+
+__all__ = ["MemberSpan", "EnSpan", "Member", "Combine", "MEMBERS", "COMBINE", "english_setting", "member_keys",
+           "installed", "load_ensemble", "unload", "Ensemble", "GlinerMember", "word_windows", "combine",
+           "status_lines"]
+
+
+class MemberSpan(NamedTuple):
+    """One find of one member in text offsets: the model's label and score."""
+    start: int
+    end: int
+    label: str
+    score: float
+
+
+class EnSpan(NamedTuple):
+    """One kept candidate of the ensemble: ``votes`` = the members that found it."""
+    start: int
+    end: int
+    kind: str
+    label: str
+    score: float
+    votes: frozenset
+
+
+# ---------------------------------------------------------------------------
+# Members: prompts, kinds, scores
+# ---------------------------------------------------------------------------
+
+#: Kinds a member label may name. ``PLACE`` (a town, a region, a country alone) is never masked by itself: it only
+#: lets an address of another member or of the rules grow over the town that touches it (``Combine.place_join``).
+EN_KINDS = ("PERSON", "ORG", "ADDRESS", "EMAIL", "PHONE", "ID_CODE", "ACCOUNT_NUMBER", "USERNAME", "BIRTHDATE",
+            "PLACE")
+
+
+@dataclass(frozen=True)
+class Member:
+    """One model of the English set. ``labels``: prompt label -> Shield kind (``""`` = asked, never kept), in prompt
+    order. ``solo`` / ``vote``: per kind, the minimum score of a find kept by this member alone, and of a find that
+    counts as a vote with another member. ``floor`` is the threshold given to the model (at most the smallest of
+    the scores above)."""
+    key: str
+    labels: tuple
+    solo: tuple
+    vote: tuple
+    floor: float = 0.3
+    words: int = 256
+    overlap: int = 48
+    max_tokens: int = 512
+    batch: int = 8
+
+    def label_kinds(self) -> dict[str, str]:
+        return dict(self.labels)
+
+    def solo_min(self, kind: str) -> float:
+        return dict(self.solo).get(kind, 2.0)
+
+    def vote_min(self, kind: str) -> float:
+        return dict(self.vote).get(kind, 2.0)
+
+
+# knowledgator/gliner-pii-large-v1.0: the card's "Comprehensive PII Detection" lists, in card order (the bare
+# rival's prompt), plus "organization" (the card lists only medical facilities; the base model was trained on a
+# general label set, unie_ner1). Labels of health data, money, age, gender and marital status are asked so that
+# they compete with the personal-data labels, and dropped ("").
+_K_LABELS = (
+    ("name", "PERSON"), ("first name", "PERSON"), ("last name", "PERSON"), ("name medical professional", "PERSON"),
+    ("dob", "BIRTHDATE"), ("age", ""), ("gender", ""), ("marital status", ""),
+    ("email address", "EMAIL"), ("phone number", "PHONE"), ("ip address", "ID_CODE"), ("url", ""),
+    ("location address", "ADDRESS"), ("location street", "ADDRESS"), ("location city", "PLACE"),
+    ("location state", "PLACE"), ("location country", "PLACE"), ("location zip", "ADDRESS"),
+    ("account number", "ACCOUNT_NUMBER"), ("bank account", "ACCOUNT_NUMBER"), ("routing number", "ACCOUNT_NUMBER"),
+    ("credit card", "ID_CODE"), ("credit card expiration", ""), ("cvv", ""), ("ssn", "ID_CODE"), ("money", ""),
+    ("condition", ""), ("medical process", ""), ("drug", ""), ("dose", ""), ("blood type", ""), ("injury", ""),
+    ("organization medical facility", "ORG"), ("healthcare number", "ID_CODE"), ("medical code", ""),
+    ("passport number", "ID_CODE"), ("driver license", "ID_CODE"), ("username", "USERNAME"), ("password", ""),
+    ("vehicle id", "ID_CODE"), ("organization", "ORG"),
+)
+# urchade/gliner_multi_pii-v1: the card's example list, in card order (the bare rival's prompt), plus
+# "organization" and the identity numbers Shield masks.
+_U_LABELS = (
+    ("work", ""), ("booking number", "ID_CODE"), ("personally identifiable information", ""),
+    ("driver licence", "ID_CODE"), ("person", "PERSON"), ("book", ""), ("full address", "ADDRESS"),
+    ("company", "ORG"), ("actor", "PERSON"), ("character", "PERSON"), ("email", "EMAIL"),
+    ("passport number", "ID_CODE"), ("Social Security Number", "ID_CODE"), ("phone number", "PHONE"),
+    ("organization", "ORG"),
+)
+
+MEMBERS: tuple[Member, ...] = (
+    Member(
+        key="knowledgator", labels=_K_LABELS, floor=0.3,
+        solo=(("PERSON", 0.5), ("ORG", 0.6), ("ADDRESS", 0.5), ("EMAIL", 0.5), ("PHONE", 0.5), ("ID_CODE", 0.6),
+              ("ACCOUNT_NUMBER", 0.6), ("USERNAME", 0.6), ("BIRTHDATE", 0.6), ("PLACE", 0.5)),
+        vote=(("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
+              ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3)),
+    ),
+    Member(
+        key="urchade", labels=_U_LABELS, floor=0.3,
+        solo=(("PERSON", 0.6), ("ORG", 0.6), ("ADDRESS", 0.6), ("EMAIL", 0.6), ("PHONE", 0.6), ("ID_CODE", 0.7),
+              ("ACCOUNT_NUMBER", 0.7), ("USERNAME", 0.7), ("BIRTHDATE", 0.7)),
+        vote=(("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
+              ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4)),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Combine:
+    """The ensemble rule. ``agree``: kinds that count as the same data for a vote (a person read as a company by
+    one member and as a person by the other is still one name). ``place_join``: a PLACE find that touches an
+    ADDRESS find (a comma or a space between) joins it."""
+    agree: tuple = (("PERSON", "ORG"),)
+    place_join: bool = True
+    min_votes: int = 2
+
+
+COMBINE = Combine()
+
+
+# ---------------------------------------------------------------------------
+# Settings and installed check (cheap: nothing imported or loaded)
+# ---------------------------------------------------------------------------
+
+
+def english_setting() -> str:
+    """RAGBASE_SHIELD_NER_EN: "auto" (default: the English set when its models are cached) or "off" (the
+    multilingual model of Précis reads English text too)."""
+    v = os.environ.get("RAGBASE_SHIELD_NER_EN", "auto").strip().lower()
+    return "off" if v in ("0", "off", "false", "no") else "auto"
+
+
+def member_keys() -> tuple[str, ...]:
+    return tuple(m.key for m in MEMBERS)
+
+
+def _snapshot(key: str) -> Optional[Path]:
+    """The cached snapshot of a member at its pinned revision (another revision is not used: the English set runs
+    the weights that were measured)."""
+    spec = nr.MODELS.get(key)
+    if spec is None:
+        return None
+    return nr.snapshot_dir(spec, pinned_only=True)
+
+
+def installed() -> bool:
+    """True when English Précis can run its set: NER not off, the English set not off, the ``gliner`` package
+    importable and every member cached at its pinned revision."""
+    if nr.ner_setting() == "off" or english_setting() == "off" or not MEMBERS:
+        return False
+    if not nr._importable("gliner"):
+        return False
+    return all(_snapshot(m.key) is not None for m in MEMBERS)
+
+
+# ---------------------------------------------------------------------------
+# Word windows
+# ---------------------------------------------------------------------------
+
+
+def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, words: int, overlap: int,
+                 budget: int) -> list[tuple[int, int, int, int]]:
+    """Windows over a text's words: ``[(first_word, last_word_excl, core_first, core_last_excl)]``.
+
+    ``offsets``: (start, end) of each word; ``costs``: encoder tokens of each word; ``budget``: tokens left for the
+    words once the prompt is in. A window takes at most ``words`` words and is cut shorter when its words need more
+    than ``budget`` tokens (one word always fits: a word longer than the budget is a window of its own). The next
+    window starts ``overlap`` words before the end (at most half of the window). The core of a window runs from the
+    middle of the overlap with the previous window to the middle of the overlap with the next one: the cores split
+    the words without a gap, so each find is read from exactly one window."""
+    n = len(offsets)
+    out: list[list[int]] = []
+    first = 0
+    while first < n:
+        last = first
+        used = 0
+        while last < n and last - first < words:
+            c = max(1, costs[last])
+            if last > first and used + c > budget:
+                break
+            used += c
+            last += 1
+        out.append([first, last, first, last])
+        if last >= n:
+            break
+        back = min(overlap, (last - first) // 2)
+        nxt = max(1, costs[last])
+        while back > 0 and sum(max(1, c) for c in costs[last - back:last]) + nxt > budget:
+            back -= 1  # the overlap leaves room for at least the next new word: every window moves on
+        first = last - back
+    for i in range(1, len(out)):
+        prev, cur = out[i - 1], out[i]
+        mid = (cur[0] + prev[1] + 1) // 2  # middle of the overlap [cur.first, prev.last)
+        prev[3] = max(prev[2], mid)
+        cur[2] = prev[3]
+    return [tuple(w) for w in out]
+
+
+# ---------------------------------------------------------------------------
+# A GLiNER (v1 package) member
+# ---------------------------------------------------------------------------
+
+
+class GlinerMember:
+    """One member run through the ``gliner`` package: its prompt, its windows, one pass per window, in batches."""
+
+    def __init__(self, member: Member, model_dir: Path, *, cache_root: Optional[Path] = None):
+        from gliner import GLiNER  # type: ignore  # lazy: never at import of the engine
+
+        self.member = member
+        self.key = member.key
+        self.name = "gliner:" + member.key
+        self.labels = [label for label, _k in member.labels]
+        self.kinds = member.label_kinds()
+        kw: dict = {"local_files_only": True}
+        if cache_root is not None:
+            kw["cache_dir"] = str(cache_root)  # urchade: its encoder tokenizer comes from this cache, offline
+        try:
+            model = GLiNER.from_pretrained(str(model_dir), map_location="cpu", low_cpu_mem_usage=True, **kw)
+        except TypeError:  # an older gliner without low_cpu_mem_usage
+            model = GLiNER.from_pretrained(str(model_dir), **kw)
+        self._model = nr._to_device(model)
+        try:
+            self._model.eval()
+        except Exception:  # noqa: BLE001
+            pass
+        self._proc = self._model.data_processor
+        self._tok = self._proc.transformer_tokenizer
+        limit = getattr(self._tok, "model_max_length", None) or member.max_tokens
+        self._limit = min(member.max_tokens, int(limit)) if limit and limit < 10**6 else member.max_tokens
+        self._prompt_tokens = self._count_prompt()
+
+    def _count_prompt(self) -> int:
+        """Encoder tokens of the prompt: one entity token and the words of each label, the separator token, and
+        the special tokens of the encoder."""
+        n = 0
+        enc = self._tok([w for label in self.labels for w in label.split()], add_special_tokens=False)
+        n += sum(len(ids) for ids in enc["input_ids"])
+        n += len(self.labels) + 1  # <<ENT>> per label, <<SEP>>
+        n += 2  # [CLS], [SEP]
+        return n
+
+    def word_offsets(self, text: str) -> list[tuple[int, int]]:
+        return [(int(s), int(e)) for _w, s, e in self._proc.words_splitter(text)]
+
+    def word_costs(self, text: str, offsets: Sequence[tuple[int, int]]) -> list[int]:
+        if not offsets:
+            return []
+        enc = self._tok([text[s:e] for s, e in offsets], add_special_tokens=False)
+        return [len(ids) for ids in enc["input_ids"]]
+
+    def predict_windows(self, chunks: list[str]) -> list[list[MemberSpan]]:
+        """The model on each chunk at the member's floor: finds in chunk offsets, checked against the chunk."""
+        if not chunks:
+            return []
+        order = sorted(range(len(chunks)), key=lambda i: len(chunks[i]))  # similar lengths in one batch: less padding
+        res = self._model.inference([chunks[i] for i in order], self.labels, threshold=self.member.floor,
+                                    flat_ner=True, batch_size=self.member.batch)
+        out: list[list[MemberSpan]] = [[] for _ in chunks]
+        for i, ents in zip(order, res):
+            chunk = chunks[i]
+            for v in ents or []:
+                if not isinstance(v, dict) or v.get("label") not in self.kinds:
+                    continue
+                cleaned = nr._clean_span(chunk, v.get("start"), v.get("end"), v.get("text"))
+                if cleaned is None:
+                    continue
+                out[i].append(MemberSpan(cleaned[0], cleaned[1], str(v["label"]), float(v.get("score", 0.0) or 0.0)))
+        return out
+
+    def spans(self, text: str) -> list[MemberSpan]:
+        """Every find of this member in ``text`` (text offsets), each read from the window whose core holds its
+        start."""
+        offsets = self.word_offsets(text)
+        if not offsets:
+            return []
+        costs = self.word_costs(text, offsets)
+        budget = max(8, self._limit - self._prompt_tokens)
+        wins = word_windows(offsets, costs, words=self.member.words, overlap=self.member.overlap, budget=budget)
+        chunks = [text[offsets[a][0]:offsets[b - 1][1]] for a, b, _ca, _cb in wins]
+        preds = self.predict_windows(chunks)
+        out: list[MemberSpan] = []
+        for (a, b, ca, cb), chunk, found in zip(wins, chunks, preds):
+            base = offsets[a][0]
+            lo = offsets[ca][0] if ca < len(offsets) else len(text)
+            hi = offsets[cb][0] if cb < len(offsets) else len(text) + 1
+            for sp in found:
+                s, e = base + sp.start, base + sp.end
+                if not (lo <= s < hi) or text[s:e] != chunk[sp.start:sp.end]:
+                    continue
+                out.append(MemberSpan(s, e, sp.label, sp.score))
+        out.sort()
+        return out
+
+
+# ---------------------------------------------------------------------------
+# The ensemble rule
+# ---------------------------------------------------------------------------
+
+
+def _agree(k1: str, k2: str, rule: Combine) -> bool:
+    if k1 == k2:
+        return True
+    return any({k1, k2} == set(pair) for pair in rule.agree)
+
+
+def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Member],
+            rule: Combine = COMBINE) -> list[EnSpan]:
+    """The ensemble rule over the finds of each member (see the module docstring). Returns the kept candidates,
+    sorted, without overlaps."""
+    by_key = {m.key: m for m in members}
+    cands: list[tuple[int, int, str, str, float, str, bool]] = []  # s, e, kind, label, score, member, solo
+    for key, spans in found.items():
+        m = by_key.get(key)
+        if m is None:
+            continue
+        kinds = m.label_kinds()
+        for sp in spans:
+            kind = kinds.get(sp.label) or ""
+            if not kind or sp.score < m.vote_min(kind):
+                continue
+            cands.append((sp.start, sp.end, kind, f"{key}:{sp.label}", sp.score, key, sp.score >= m.solo_min(kind)))
+    if not cands:
+        return []
+    cands.sort(key=lambda c: (c[0], -c[1]))
+    # clusters: finds that overlap (directly or through another find) and agree on the kind
+    groups: list[list[tuple]] = []
+    for c in cands:
+        placed = None
+        for g in groups[-8:]:  # the clusters near this find (sorted by start)
+            if any(o[0] < c[1] and c[0] < o[1] and _agree(o[2], c[2], rule) for o in g):
+                placed = g
+                break
+        if placed is None:
+            groups.append([c])
+        else:
+            placed.append(c)
+    kept: list[EnSpan] = []
+    for g in groups:
+        votes = frozenset(c[5] for c in g)
+        sure = [c for c in g if c[6]]
+        if not sure and len(votes) < rule.min_votes:
+            continue
+        pool = [c for c in g if c[2] != "PLACE"]
+        if not pool:
+            continue  # a town alone is never masked by the model
+        best = max(sure or pool, key=lambda c: (c[4], c[1] - c[0]))
+        s, e = best[0], best[1]
+        grown = True
+        while grown:  # the finds of the same kind that overlap the best one: one mention ("John" + "John Smith")
+            grown = False
+            for c in pool:
+                if c[2] == best[2] and c[0] < e and s < c[1] and (c[0] < s or c[1] > e):
+                    s, e, grown = min(s, c[0]), max(e, c[1]), True
+        kept.append(EnSpan(s, e, best[2], best[3], best[4], votes))
+    kept.sort(key=lambda k: (k.start, k.end))
+    if rule.place_join:
+        kept = _join_places(text, kept, cands)
+    # no overlaps: the longest, then the best score
+    kept.sort(key=lambda k: (-(k.end - k.start), -k.score, k.start))
+    taken: list[tuple[int, int]] = []
+    out: list[EnSpan] = []
+    for k in kept:
+        if any(a < k.end and k.start < b for a, b in taken):
+            continue
+        taken.append((k.start, k.end))
+        out.append(k)
+    out.sort(key=lambda k: (k.start, k.end))
+    return out
+
+
+def _join_places(text: str, kept: list[EnSpan], cands: Sequence[tuple]) -> list[EnSpan]:
+    """An ADDRESS candidate grows over a PLACE find (any member) that touches it: "12 Quarry Wynd" + ", Dunbrook"."""
+    places = sorted((c[0], c[1]) for c in cands if c[2] == "PLACE")
+    if not places:
+        return kept
+    out: list[EnSpan] = []
+    for k in kept:
+        if k.kind != "ADDRESS":
+            out.append(k)
+            continue
+        s, e = k.start, k.end
+        changed = True
+        while changed:
+            changed = False
+            for ps, pe in places:
+                if 0 <= ps - e <= 2 and text[e:ps].strip(" ,") == "" and "\n" not in text[e:ps]:
+                    e, changed = pe, True
+                elif 0 <= s - pe <= 2 and text[pe:s].strip(" ,") == "" and "\n" not in text[pe:s]:
+                    s, changed = ps, True
+        out.append(k._replace(start=s, end=e) if (s, e) != (k.start, k.end) else k)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The loaded set
+# ---------------------------------------------------------------------------
+
+
+class Ensemble:
+    """The loaded members of the English set and the ensemble rule."""
+
+    def __init__(self, loaded: Sequence[GlinerMember], members: Sequence[Member], rule: Combine):
+        self.loaded = list(loaded)
+        self.members = list(members)
+        self.rule = rule
+        self.name = "en:" + "+".join(m.key for m in self.members)
+
+    def run(self, text: str) -> list[EnSpan]:
+        found = {lm.key: lm.spans(text) for lm in self.loaded}
+        return combine(text, found, self.members, self.rule)
+
+
+_LOCK = threading.RLock()
+_LOADED: dict[tuple, Optional[Ensemble]] = {}
+
+
+def _member_cache_root(snap: Path) -> Optional[Path]:
+    return snap.parents[2] if snap.parent.name == "snapshots" else None
+
+
+def load_ensemble() -> Optional[Ensemble]:
+    """The loaded English set (thread-safe singleton), or None when it is not installed or a member fails to load
+    (logged once, without text): English text then gets the multilingual model, as before."""
+    if not installed():
+        return None
+    key = tuple((m.key, str(_snapshot(m.key))) for m in MEMBERS) + (id(MEMBERS), id(COMBINE))
+    with _LOCK:
+        if key in _LOADED:
+            return _LOADED[key]
+        ens: Optional[Ensemble] = None
+        had_cache = "HF_HUB_CACHE" in os.environ
+        try:
+            loaded = []
+            for m in MEMBERS:
+                snap = _snapshot(m.key)
+                root = _member_cache_root(snap)
+                nr._offline_env(root)
+                nr._set_threads()
+                loaded.append(GlinerMember(m, snap, cache_root=root))
+                if not had_cache:
+                    os.environ.pop("HF_HUB_CACHE", None)
+            ens = Ensemble(loaded, MEMBERS, COMBINE)
+            log.info("RAGbase Shield: English model set %s loaded", ens.name)
+        except Exception as exc:  # noqa: BLE001 - optional component: never fail the masking
+            log.warning("RAGbase Shield: English model set could not be loaded (%s); multilingual model",
+                        type(exc).__name__)
+            ens = None
+        finally:
+            if not had_cache:
+                os.environ.pop("HF_HUB_CACHE", None)
+        _LOADED[key] = ens
+        return ens
+
+
+def unload() -> None:
+    """Forget the loaded English set (tests; a process that wants the memory back)."""
+    with _LOCK:
+        _LOADED.clear()
+
+
+def status_lines(lang: str = "fr") -> list[tuple[str, str, str]]:
+    """Lines for ``ragbase-shield doctor`` and ``ner status``: the English set of Précis."""
+    fr = lang == "fr"
+    label = "Modèles anglais (Précis)" if fr else "English models (Précis)"
+    if english_setting() == "off":
+        return [("INFO", label, "désactivés (RAGBASE_SHIELD_NER_EN=off)" if fr else "off (RAGBASE_SHIELD_NER_EN=off)")]
+    missing = [m.key for m in MEMBERS if _snapshot(m.key) is None]
+    if not missing and nr._importable("gliner"):
+        return [("OK", label, "+".join(m.key for m in MEMBERS))]
+    what = ", ".join(missing) if missing else "gliner"
+    return [("INFO", label, (f"absents ({what}) : ragbase-shield ner download" if fr
+                             else f"missing ({what}): ragbase-shield ner download"))]

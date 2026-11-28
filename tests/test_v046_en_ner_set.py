@@ -1,0 +1,395 @@
+"""0.4.6 (round 3, lane "ner"): the English model set of Précis (engine/ner_en.py), its windows, its ensemble rule,
+the "vote" signal of the merge, the masker path for English text and the download of the pinned models.
+
+No model is loaded: fake members stand in for GLiNER. French text never reaches the English set. Invented data only
+(invented people, firms, streets; .test domains; Ofcom drama phone ranges).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ragbase_shield.engine import Masker, MemoryStore
+from ragbase_shield.engine import merge as mg
+from ragbase_shield.engine import ner as nr
+from ragbase_shield.engine import ner_en as ne
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+K = ne.MEMBERS[0]
+U = ne.MEMBERS[1]
+
+
+def _find(text: str, needle: str, nth: int = 0) -> tuple[int, int]:
+    i = -1
+    for _ in range(nth + 1):
+        i = text.index(needle, i + 1)
+    return i, i + len(needle)
+
+
+def _ms(text, needle, label, score, nth=0):
+    s, e = _find(text, needle, nth)
+    return ne.MemberSpan(s, e, label, score)
+
+
+class _FakeEnsemble:
+    """Stands in for the loaded English set: fixed finds per text, and a record of the texts it read."""
+
+    name = "en:fake"
+
+    def __init__(self, finds):
+        self.finds = finds  # [(surface, kind, label, score, votes)]
+        self.calls: list[str] = []
+
+    def run(self, text):
+        self.calls.append(text)
+        out = []
+        for surface, kind, label, score, votes in self.finds:
+            i = text.find(surface)
+            while i >= 0:
+                out.append(ne.EnSpan(i, i + len(surface), kind, label, score, frozenset(votes)))
+                i = text.find(surface, i + 1)
+        out.sort(key=lambda f: (f.start, f.end))
+        return out
+
+
+@pytest.fixture
+def fake_set(monkeypatch):
+    def install(finds):
+        ens = _FakeEnsemble(finds)
+        monkeypatch.setattr(ne, "installed", lambda: True)
+        monkeypatch.setattr(ne, "load_ensemble", lambda: ens)
+        return ens
+
+    return install
+
+
+# ---------------------------------------------------------------------------
+# Word windows
+# ---------------------------------------------------------------------------
+
+
+def _offsets(n):
+    return [(i * 6, i * 6 + 5) for i in range(n)]
+
+
+def test_windows_cover_every_word_and_cores_split_them_without_gap():
+    n = 1000
+    wins = ne.word_windows(_offsets(n), [1] * n, words=256, overlap=48, budget=400)
+    assert wins[0][0] == 0 and wins[-1][1] == n
+    assert all(b - a <= 256 for a, b, _ca, _cb in wins)
+    cores = [(ca, cb) for _a, _b, ca, cb in wins]
+    assert cores[0][0] == 0 and cores[-1][1] == n
+    assert all(cores[i][1] == cores[i + 1][0] for i in range(len(cores) - 1))
+    # a window overlaps the next one by the overlap (at most half the window), and its core is inside it
+    for (a, b, ca, cb), nxt in zip(wins, wins[1:]):
+        assert b - nxt[0] == 48 and a <= ca <= cb <= b
+
+
+def test_windows_respect_the_token_budget_and_one_long_word_is_a_window():
+    costs = [3] * 50 + [500] + [3] * 50
+    wins = ne.word_windows(_offsets(101), costs, words=256, overlap=10, budget=60)
+    assert any(a == 50 and b == 51 for a, b, _ca, _cb in wins)  # the long word alone
+    for a, b, _ca, _cb in wins:
+        if b - a > 1:
+            assert sum(costs[a:b]) <= 60
+    covered = set()
+    for a, b, ca, cb in wins:
+        covered.update(range(ca, cb))
+    assert covered == set(range(101))
+
+
+def test_windows_of_a_short_text_and_of_no_text():
+    assert ne.word_windows(_offsets(5), [1] * 5, words=256, overlap=48, budget=400) == [(0, 5, 0, 5)]
+    assert ne.word_windows([], [], words=256, overlap=48, budget=400) == []
+
+
+class _FakeModel:
+    """A fake GLiNER: every window, the finds of fixed surfaces, with the window offsets."""
+
+    def __init__(self, finds):
+        self.finds = finds
+        self.windows: list[str] = []
+
+    def inference(self, texts, labels, threshold=0.5, flat_ner=True, batch_size=8):
+        self.windows.extend(texts)
+        out = []
+        for t in texts:
+            ents = []
+            for surface, label, score in self.finds:
+                i = t.find(surface)
+                while i >= 0:
+                    ents.append({"start": i, "end": i + len(surface), "text": surface, "label": label,
+                                 "score": score})
+                    i = t.find(surface, i + 1)
+            out.append(ents)
+        return out
+
+
+def _member_with(model, member, words=8, overlap=4):
+    gm = ne.GlinerMember.__new__(ne.GlinerMember)
+    gm.member = ne.Member(**{**member.__dict__, "words": words, "overlap": overlap})
+    gm.key = member.key
+    gm.name = "gliner:" + member.key
+    gm.labels = [label for label, _k in member.labels]
+    gm.kinds = member.label_kinds()
+    gm._model = model
+    gm._limit = 512
+    gm._prompt_tokens = 10
+    gm.word_offsets = lambda text: [(m.start(), m.end()) for m in __import__("re").finditer(r"\S+", text)]
+    gm.word_costs = lambda text, offs: [1] * len(offs)
+    return gm
+
+
+def test_member_reads_each_find_once_from_the_window_that_holds_its_start():
+    text = "one two three four Velloway Quist five six seven eight nine ten eleven Velloway Quist twelve"
+    model = _FakeModel([("Velloway Quist", "name", 0.9)])
+    gm = _member_with(model, K, words=8, overlap=4)
+    spans = gm.spans(text)
+    starts = [text[s.start:s.end] for s in spans]
+    assert starts == ["Velloway Quist", "Velloway Quist"]  # two mentions, each read once (windows overlap)
+    assert len(model.windows) > 2
+    assert all(text[s.start:s.end] == "Velloway Quist" for s in spans)
+
+
+def test_member_drops_a_find_whose_text_is_not_at_its_offsets():
+    class Liar(_FakeModel):
+        def inference(self, texts, labels, **kw):
+            return [[{"start": 0, "end": 4, "text": "nope", "label": "name", "score": 0.9}] for _t in texts]
+
+    gm = _member_with(Liar([]), K)
+    assert gm.spans("Halbrook wrote today.") == []
+
+
+# ---------------------------------------------------------------------------
+# The ensemble rule
+# ---------------------------------------------------------------------------
+
+
+def test_one_sure_member_keeps_a_find_alone():
+    text = "Mr Oswin Threlkeld signed."
+    found = {"knowledgator": [_ms(text, "Oswin Threlkeld", "name", 0.9)], "urchade": []}
+    out = ne.combine(text, found, ne.MEMBERS)
+    assert [(text[o.start:o.end], o.kind, sorted(o.votes)) for o in out] == [("Oswin Threlkeld", "PERSON",
+                                                                              ["knowledgator"])]
+
+
+def test_two_unsure_members_keep_a_find_together_and_one_does_not():
+    text = "Report by Tamsin Okonkwo-Frey."
+    weak_k = _ms(text, "Tamsin Okonkwo-Frey", "name", 0.35)
+    weak_u = _ms(text, "Tamsin Okonkwo-Frey", "person", 0.35)
+    assert ne.combine(text, {"knowledgator": [weak_k], "urchade": []}, ne.MEMBERS) == []
+    out = ne.combine(text, {"knowledgator": [weak_k], "urchade": [weak_u]}, ne.MEMBERS)
+    assert len(out) == 1 and out[0].votes == frozenset({"knowledgator", "urchade"})
+
+
+def test_a_find_under_the_vote_score_is_no_vote():
+    text = "Report by Tamsin Okonkwo-Frey."
+    found = {"knowledgator": [_ms(text, "Tamsin Okonkwo-Frey", "name", 0.1)],
+             "urchade": [_ms(text, "Tamsin Okonkwo-Frey", "person", 0.35)]}
+    assert ne.combine(text, found, ne.MEMBERS) == []
+
+
+def test_a_person_read_as_a_company_by_the_other_member_is_still_a_vote():
+    text = "Letter from Quenby Halloran today."
+    found = {"knowledgator": [_ms(text, "Quenby Halloran", "name", 0.35)],
+             "urchade": [_ms(text, "Quenby Halloran", "company", 0.45)]}
+    out = ne.combine(text, found, ne.MEMBERS)
+    assert len(out) == 1 and len(out[0].votes) == 2
+
+
+def test_overlapping_finds_of_one_kind_are_one_mention():
+    text = "Witness: Mr Oswin Threlkeld of Dunbrook."
+    found = {"knowledgator": [_ms(text, "Oswin", "first name", 0.9), _ms(text, "Threlkeld", "last name", 0.9)],
+             "urchade": [_ms(text, "Mr Oswin Threlkeld", "person", 0.95)]}
+    out = ne.combine(text, found, ne.MEMBERS)
+    assert [text[o.start:o.end] for o in out] == ["Mr Oswin Threlkeld"]
+
+
+def test_a_town_alone_is_never_kept_and_joins_an_address_it_touches():
+    text = "Send it to 12 Quarry Wynd, Dunbrook today. Dunbrook is quiet."
+    found = {"knowledgator": [_ms(text, "12 Quarry Wynd", "location street", 0.8),
+                              _ms(text, "Dunbrook", "location city", 0.9, nth=0),
+                              _ms(text, "Dunbrook", "location city", 0.9, nth=1)],
+             "urchade": []}
+    out = ne.combine(text, found, ne.MEMBERS)
+    assert [(text[o.start:o.end], o.kind) for o in out] == [("12 Quarry Wynd, Dunbrook", "ADDRESS")]
+
+
+def test_a_dropped_label_is_never_a_candidate():
+    text = "He paid 1,250 pounds for the drug."
+    found = {"knowledgator": [_ms(text, "1,250 pounds", "money", 0.99), _ms(text, "drug", "drug", 0.99)],
+             "urchade": []}
+    assert ne.combine(text, found, ne.MEMBERS) == []
+
+
+def test_combined_candidates_never_overlap():
+    text = "Brackwater Thorne Analytics LLP of Kettlewick Lane"
+    found = {"knowledgator": [_ms(text, "Brackwater Thorne Analytics LLP", "organization", 0.9),
+                              _ms(text, "Brackwater Thorne", "name", 0.9)],
+             "urchade": [_ms(text, "Kettlewick Lane", "full address", 0.9)]}
+    out = ne.combine(text, found, ne.MEMBERS)
+    for a, b in zip(out, out[1:]):
+        assert a.end <= b.start
+
+
+# ---------------------------------------------------------------------------
+# The merge: the "vote" signal
+# ---------------------------------------------------------------------------
+
+
+def test_two_votes_give_the_vote_signal_and_one_does_not():
+    text = "Minutes signed by Quenby Halloran."
+    s, e = _find(text, "Quenby Halloran")
+    spans = [(s, e, "PERSON", "knowledgator:name", 0.9)]
+    two = mg.merge_ner(text, spans, lang="en", votes={(s, e): frozenset({"knowledgator", "urchade"})})
+    one = mg.merge_ner(text, spans, lang="en", votes={(s, e): frozenset({"knowledgator"})})
+    none = mg.merge_ner(text, spans, lang="en")
+    assert mg.SIGNAL_VOTE in two[0].signals
+    assert mg.SIGNAL_VOTE not in one[0].signals and mg.SIGNAL_VOTE not in none[0].signals
+
+
+def test_a_company_of_ordinary_words_passes_with_two_votes():
+    text = "The contract with Bright Path Foods was renewed."
+    s, e = _find(text, "Bright Path Foods")
+    spans = [(s, e, "ORG", "urchade:company", 0.7)]
+    assert mg.merge_ner(text, spans, lang="en") == []
+    kept = mg.merge_ner(text, spans, lang="en", votes={(s, e): frozenset({"knowledgator", "urchade"})})
+    assert [text[m.start:m.end] for m in kept] == ["Bright Path Foods"]
+
+
+def test_identity_numbers_of_the_english_set_are_candidates_with_their_shape():
+    text = "Passport number 999000123 and tax number QX41-7720-55."
+    a = _find(text, "999000123")
+    b = _find(text, "QX41-7720-55")
+    spans = [(a[0], a[1], "ID_CODE", "knowledgator:passport number", 0.9),
+             (b[0], b[1], "ID_CODE", "urchade:tax number", 0.9)]
+    assert mg.merge_ner(text, spans, lang="en") == []  # the default policy: the review list only
+    kept = mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS)
+    assert {text[m.start:m.end] for m in kept} == {"999000123", "QX41-7720-55"}
+    assert mg.merge_ner("In 2026 it ended.", [(3, 7, "ID_CODE", "x", 0.9)], lang="en",
+                        model_kinds=mg.EN_SET_KINDS) == []  # a year is no identity number
+
+
+# ---------------------------------------------------------------------------
+# The masker: English text gets the set, French text never does
+# ---------------------------------------------------------------------------
+
+
+def test_english_text_is_masked_with_the_set_and_a_voted_name_at_every_mention(fake_set):
+    ens = fake_set([("Oswin Threlkeld", "PERSON", "knowledgator:name", 0.95, ("knowledgator", "urchade"))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask("The claimant Oswin Threlkeld wrote to the court. Later, Threlkeld asked for costs.")
+    assert "Oswin" not in r.text and "Threlkeld" not in r.text, r.text
+    assert ens.calls and r.ner == "en:fake"
+
+
+def test_french_text_never_reaches_the_english_set(fake_set, monkeypatch):
+    ens = fake_set([("Clotilde Berrivan", "PERSON", "knowledgator:name", 0.95, ("knowledgator", "urchade"))])
+    m = Masker(MemoryStore(locale="fr"), locale="fr", language="fr", use_ner=False)
+    m.use_ner = True
+    m._backend = None
+    m._backend_tried = True
+    r = m.mask("Le dossier de Mme Clotilde Berrivan est prêt pour l'audience.")
+    assert ens.calls == []
+    assert r.ner == ""
+
+
+def test_court_names_and_rule_citations_stay_readable_with_the_set(fake_set):
+    fake_set([("High Court", "ORG", "urchade:organization", 0.9, ("urchade",)),
+              ("Civil Procedure Rules", "ORG", "urchade:organization", 0.9, ("knowledgator", "urchade")),
+              ("Briony Pemberly", "PERSON", "knowledgator:name", 0.95, ("knowledgator", "urchade"))])
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask("Briony Pemberly applied to the High Court under rule 3.4 of the Civil Procedure Rules.")
+    assert "High Court" in r.text and "Civil Procedure Rules" in r.text, r.text
+    assert "Briony" not in r.text, r.text
+
+
+def test_the_set_failing_never_breaks_the_masking(fake_set):
+    ens = fake_set([])
+
+    def boom(text):
+        raise RuntimeError("model crashed")
+
+    ens.run = boom
+    m = Masker(MemoryStore(locale="en"), locale="en", language="en")
+    r = m.mask("Mr Oswin Threlkeld wrote on 3 June.")
+    assert "Threlkeld" not in r.text  # the rules still work
+
+
+# ---------------------------------------------------------------------------
+# Settings, installed check, download
+# ---------------------------------------------------------------------------
+
+
+def _fake_snapshot(root: Path, spec: nr.ModelSpec, rev: str | None = None) -> Path:
+    snap = root / ("models--" + spec.repo.replace("/", "--")) / "snapshots" / (rev or spec.revision or "abc")
+    snap.mkdir(parents=True)
+    (snap / spec.config[0]).write_text("{}", encoding="utf-8")
+    (snap / spec.weights[0]).write_bytes(b"\0")
+    return snap
+
+
+def test_the_english_set_is_off_without_its_pinned_snapshots(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_SHIELD_MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(nr, "_importable", lambda name: True)
+    assert not ne.installed()
+    _fake_snapshot(tmp_path, nr.MODELS["knowledgator"])
+    _fake_snapshot(tmp_path, nr.MODELS["urchade"], rev="0000other")  # another revision is not used
+    assert not ne.installed()
+    _fake_snapshot(tmp_path, nr.MODELS["urchade"])
+    assert ne.installed()
+    monkeypatch.setenv("RAGBASE_SHIELD_NER_EN", "off")
+    assert not ne.installed()
+    monkeypatch.setenv("RAGBASE_SHIELD_NER_EN", "auto")
+    monkeypatch.setenv("RAGBASE_SHIELD_NER", "off")
+    assert not ne.installed()
+
+
+def test_pinned_snapshot_is_preferred_and_pinned_only_refuses_others(tmp_path):
+    spec = nr.MODELS["urchade"]
+    other = _fake_snapshot(tmp_path, spec, rev="0000other")
+    assert nr.snapshot_dir(spec, roots=[tmp_path]) == other
+    assert nr.snapshot_dir(spec, roots=[tmp_path], pinned_only=True) is None
+    pinned = _fake_snapshot(tmp_path, spec)
+    assert nr.snapshot_dir(spec, roots=[tmp_path]) == pinned
+    assert nr.snapshot_dir(spec, roots=[tmp_path], pinned_only=True) == pinned
+
+
+def test_download_plan_of_precis_names_every_model_and_its_revision(tmp_path, capsys):
+    assert nr.download_model(models_dir_path=tmp_path / "dl", dry_run=True) == []
+    text = capsys.readouterr().out
+    for key in nr.PRECIS_KEYS:
+        assert nr.MODELS[key].repo in text
+    assert "revision f847f54f" in text and "revision 1fcf13e8" in text
+    assert nr._download_keys("english") == ("knowledgator", "urchade")
+    assert nr._download_keys("all") == nr.PRECIS_KEYS
+    with pytest.raises(ValueError):
+        nr._download_keys("nope")
+
+
+def test_main_ref_names_the_pinned_commit_once(tmp_path):
+    nr._write_main_ref(tmp_path, "microsoft/mdeberta-v3-base", "a0484667")
+    ref = tmp_path / "models--microsoft--mdeberta-v3-base" / "refs" / "main"
+    assert ref.read_text(encoding="utf-8") == "a0484667"
+    nr._write_main_ref(tmp_path, "microsoft/mdeberta-v3-base", "ffffffff")
+    assert ref.read_text(encoding="utf-8") == "a0484667"
+
+
+def test_status_lines_show_the_english_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_SHIELD_MODELS_DIR", str(tmp_path / "empty"))
+    lines = nr.status_lines("en")
+    assert any(label.startswith("English models") and "ner download" in value for _l, label, value in lines)
+
+
+def test_member_thresholds_are_at_least_the_floor():
+    for m in ne.MEMBERS:
+        for _kind, v in m.vote:
+            assert v >= m.floor
+        for kind, v in m.solo:
+            assert v >= m.vote_min(kind)
+        assert {k for _l, k in m.labels} <= set(ne.EN_KINDS) | {""}

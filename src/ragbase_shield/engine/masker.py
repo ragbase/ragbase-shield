@@ -40,6 +40,7 @@ from . import locale as lc
 from . import merge as mg
 from . import names as nm
 from . import ner as nr
+from . import ner_en
 from . import synthetic as syn
 from .normalize import Folded, PhraseMatcher, fold, fold_word, normalize, phrase_tokens, split_windows, tokens
 from .types import (CODE_RE, MAX_DIGITS, MAX_LETTERS, PREFIXES, SHAPE_KINDS, Entity, EntityStore, MaskResult, Span,
@@ -664,6 +665,7 @@ class Masker:
         self._backend: Optional[nr.NerBackend] = None
         self._backend_tried = False
         self._ner_skipped = False
+        self._ner_name = ""  # 0.4.6: the backend or English model set of the last NER call
         self._watch: list[tuple[int, int, str, str]] = []  # v0.3 (S7): review-step finds of the last mask call
         if replacement not in ("codes", "synthetic"):
             raise ValueError("replacement must be 'codes' or 'synthetic'")
@@ -682,7 +684,8 @@ class Masker:
         elif use_ner is False:
             self.use_ner = False
         else:
-            installed = ner_installed(self.ner_model)
+            # 0.4.6: the English model set of Précis counts too (it reads English text only)
+            installed = ner_installed(self.ner_model) or ner_en.installed()
             if use_ner and not installed:
                 log.warning("RAGbase Shield: NER requested but no model is installed; rules only "
                             "(run: ragbase-shield ner download)")
@@ -743,7 +746,7 @@ class Masker:
         if self._backend is None and not self._backend_tried:
             self._backend_tried = True
             self._backend = nr.load_backend(self.ner_model)
-            if self._backend is None:
+            if self._backend is None and not ner_en.installed():
                 self.use_ner = False
         return self._backend
 
@@ -1646,17 +1649,32 @@ class Masker:
     def _backend_candidates(self, text: str, protected: det.IntervalSet, rules: list[_Cand], regex: list[_Cand],
                             lang: str, ents: list[Entity]) -> list[_Cand]:
         self._ner_skipped = False
-        backend = self._ner_backend()
-        if backend is None:
-            return []
+        self._ner_name = ""
+        # 0.4.6 (English Précis): an English text gets the English model set when it is installed (ner_en.py);
+        # every other text, and English text without the set, gets the multilingual model as before
+        ens = ner_en.load_ensemble() if lang == "en" else None
+        backend = None
+        if ens is None:
+            backend = self._ner_backend()
+            if backend is None:
+                return []
         limit = nr.ner_max_chars()
         if limit and len(text) > limit:
             self._ner_skipped = True  # rules only on a very long paste: the result says so
             return []
+        votes: Optional[dict] = None
         try:
-            spans = nr.run_ner(text, backend)
+            if ens is not None:
+                found = ens.run(text)
+                spans = [(f.start, f.end, f.kind, f.label, f.score) for f in found]
+                votes = {(f.start, f.end): f.votes for f in found}
+                self._ner_name = ens.name
+            else:
+                spans = nr.run_ner(text, backend)
+                self._ner_name = backend.name
         except Exception as exc:  # noqa: BLE001 - NER is optional: never fail the masking because of it
-            log.warning("RAGbase Shield: NER backend %s failed (%s); rules only", backend.name, type(exc).__name__)
+            name = ens.name if ens is not None else backend.name
+            log.warning("RAGbase Shield: NER backend %s failed (%s); rules only", name, type(exc).__name__)
             return []
         if not spans:
             return []
@@ -1668,14 +1686,19 @@ class Masker:
             if e.source != "ner":
                 known_values.append((e.kind, e.value))
         try:
-            merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
-                                  known_values=known_values)
+            if votes is not None:  # 0.4.6: the English set (its votes, its kinds)
+                merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
+                                      known_values=known_values, votes=votes, model_kinds=mg.EN_SET_KINDS)
+            else:
+                merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
+                                      known_values=known_values)
         except Exception as exc:  # noqa: BLE001
             log.warning("RAGbase Shield: NER merge failed (%s); rules only", type(exc).__name__)
             return []
         try:  # v0.3 (S7): the model finds the merge never masks on its own, for the review step
             self._watch = [(w.start, w.end, w.kind, w.label)
-                           for w in mg.watch_ner(text, spans, rules, protected, lang=lang)]
+                           for w in mg.watch_ner(text, spans, rules, protected, lang=lang,
+                                                 model_kinds=mg.EN_SET_KINDS if votes is not None else None)]
         except Exception:  # noqa: BLE001 - the watch list is an aid, never a masking failure
             self._watch = []
         out = [_Cand(m.start, m.end, m.kind, "ner", 1, signals=tuple(getattr(m, "signals", ()) or ()))
@@ -1782,7 +1805,7 @@ class Masker:
         elif self._ner_skipped:
             res.ner = "skipped: text too long"
         else:
-            res.ner = self._backend.name if self._backend is not None else ""
+            res.ner = self._ner_name or (self._backend.name if self._backend is not None else "")
         return res
 
     def _detect(self, text: str, ents: list[Entity], idx: dict[tuple[str, str], Entity],
