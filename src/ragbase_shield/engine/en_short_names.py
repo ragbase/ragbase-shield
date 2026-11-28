@@ -80,7 +80,66 @@ _BRANDS = frozenset({
     "amazon", "kindle", "alexa", "netflix", "spotify", "youtube", "facebook", "instagram", "whatsapp", "tiktok",
     "linkedin", "twitter", "zoom", "slack", "dropbox", "salesforce", "oracle", "cisco", "intel", "nvidia", "ibm",
     "adobe", "uber", "airbnb", "paypal", "visa", "mastercard", "nike", "adidas", "puma", "reebok", "ikea", "lego",
-    "starbucks", "pepsi", "coca", "cola", "nestle", "unilever",
+    "starbucks", "pepsi", "coca", "cola", "nestle", "unilever", "fargo", "barclays", "santander", "natwest",
+    "citibank", "citigroup", "goldman", "sachs", "jpmorgan", "monzo", "revolut", "halifax", "nationwide",
+    "rabobank", "deutsche", "paribas", "generale", "suisse", "mercatoria",
+})
+# legal Latin of English legal writing (the list of bench/tools/build_en_first_names_broad.py, LEGAL_LATIN)
+_LATIN = frozenset("""
+    ab actus ad alia amicus animus anno bene bona capax causa caveat certiorari cetera conveniens contra corpus
+    culpa curiae curiam dat decisis delegatus delicti dicta die doli dolus domini durante ejusdem emptor erga esse
+    expressio facie facto ferenda fide fit forum functus generis gestionis gratis habeas habet hoc ibid imperii
+    incapax infra initio injuria inter interveniens ipso ius jure jus lata lege lex lis litem loci locus major
+    materiae mens meruit minima mutandis mutatis nemo nisi nocendi non noscitur novus nunc officio omnes pacta
+    parte pendens per personae possidendi prima pro proferentem quantum qua quo quod rata ratio ratione rea res
+    servanda sic sine situs sociis standi stare sui sunt supra temporis testandi tunc ultra unius versus vide vires
+    vis viz volenti absentia mercatoria
+""".split())
+# letters after a name (degrees, fellowships, honours, offices): never a word of the name
+_POSTNOMINALS = frozenset({
+    "phd", "dphil", "mba", "bsc", "msc", "llb", "llm", "lld", "ba", "ma", "bcl", "frcpath", "mrcp", "frcp", "frcs",
+    "mrcs", "frcog", "mrcog", "frcpsych", "mrcpsych", "frcgp", "mrcgp", "fca", "aca", "acca", "fcca", "cima", "cfa",
+    "mrics", "frics", "ceng", "ieng", "fimeche", "fice", "miet", "fiet", "cbe", "obe", "mbe", "kbe", "dbe", "kc", "qc",
+    "jp", "mp", "msp", "frsa", "fsa", "frs", "freng", "fmedsci", "frcvs", "mrcvs", "bds", "mbbs", "mbchb", "md",
+})
+# words that start the name of a place ("San Jose", "Los Angeles", "New Minas", "Port Hope", "Fort Erie")
+_PLACE_FIRST = frozenset({"san", "santa", "santo", "sao", "los", "las", "el", "la", "le", "new", "port", "fort",
+                          "saint", "st", "ste", "sainte", "lake", "mount", "mt", "cape", "camp", "point", "north",
+                          "south", "east", "west", "upper", "lower", "great", "little", "old", "royal", "grand",
+                          "bad", "den", "des", "del", "di", "da", "rio", "porto", "puerto", "costa", "ciudad"})
+# cities of two or three words that read as a name pair ("Ho Chi Minh", "Kuala Lumpur")
+_CITIES = frozenset({"ho chi minh", "kuala lumpur", "tel aviv", "buenos aires", "hong kong", "abu dhabi",
+                     "addis ababa", "dar es salaam", "phnom penh", "sri lanka", "costa rica", "baton rouge",
+                     "des moines", "santa fe", "la paz", "rio de janeiro", "sao paulo", "salt lake", "palo alto",
+                     "boca raton", "milton keynes", "stoke on trent", "newcastle upon tyne"})
+# the local parts of the shared e-mail addresses of a team or a role ("field.ops@", "price-desk@", "hr@")
+_ROLE_LOCALS = frozenset({
+    "info", "contact", "contacts", "hello", "hi", "support", "help", "helpdesk", "desk", "service", "services",
+    "sales", "admin", "administrator", "office", "team", "teams", "ops", "operations", "hr", "jobs", "careers",
+    "billing", "accounts", "accounting", "finance", "invoices", "payments", "legal", "compliance", "privacy",
+    "security", "noreply", "no", "reply", "donotreply", "newsletter", "news", "media", "press", "marketing",
+    "events", "bookings", "booking", "reservations", "orders", "order", "shop", "store", "returns", "feedback",
+    "enquiries", "inquiries", "general", "mail", "post", "webmaster", "postmaster", "it", "tech", "dev", "devops",
+    "engineering", "data", "analytics", "research", "partners", "partnerships", "vendor", "vendors", "suppliers",
+    "procurement", "purchasing", "logistics", "shipping", "dispatch", "field", "pricing", "price", "escalation",
+    "escalations", "alerts", "notifications", "updates", "pilot", "quick", "intake", "reception", "frontdesk",
+})
+
+
+# ranks and offices that stand before a name (en_people_r2 ranks): never the first word of a name pair
+_RANK_WORDS = frozenset({"deputy", "trooper", "inspector", "chief", "superintendent", "constable", "commander",
+                         "sheriff", "undersheriff", "marshal", "investigator", "special", "police", "detective",
+                         "sergeant", "officer", "agent", "warden", "ranger", "governor", "senator", "mayor"})
+# words that end the name of a building or a place ("Greywell Tower", "Rhosyn Cottage", "Clifford Castle")
+_PLACE_END = frozenset(lc._PLACE_END_EN | {
+    "tower", "towers", "cottage", "cottages", "house", "lodge", "hall", "court", "mill", "mills", "barn", "grange",
+    "villa", "villas", "mansion", "mansions", "building", "buildings", "centre", "center", "plaza", "park",
+    "estate", "estates", "close", "lane", "street", "drive", "way", "place", "row", "mews", "walk", "rise", "hill",
+    "view", "green", "wood", "woods", "field", "fields", "point", "bay", "creek", "river", "lake", "mount",
+    "mountain", "ridge", "glen", "dale", "port", "haven", "end", "cross", "marsh", "heath", "grove", "orchard",
+    "works", "yard", "wharf", "dock", "docks", "arcade", "gallery", "museum", "theatre", "theater", "arena",
+    "stadium", "church", "temple", "mosque", "hotel", "inn", "tavern", "pub", "bistro", "cafe", "restaurant",
+    "clinic", "surgery", "pharmacy", "library", "academy", "institute", "foundation", "trust", "fund", "group",
 })
 # a word made of an English prefix and an English word ("Subprocessor", "Coauthor", "Prepayment")
 _PREFIX_RE = re.compile(r"(?:sub|co|re|pre|non|inter|multi|over|under|self|super|anti|counter|cross|post|semi|"
@@ -91,7 +150,7 @@ _PREFIX_RE = re.compile(r"(?:sub|co|re|pre|non|inter|multi|over|under|self|super
 def _plain(word: str) -> bool:
     """``word`` is also an English word ("Rose", "Pet", "Hill"): a name pair needs one word that is no word at all."""
     low = fold_word(word).lower()
-    return low in _b().vocab or _dict_word(low) or low in _b().common_words or low in _MODERN
+    return low in _b().vocab or _dict_word(low) or low in _b().common_words or low in _MODERN or low in _LATIN
 
 
 # English words of today that the public dictionary (1934) does not hold
@@ -119,7 +178,7 @@ _MODERN = frozenset({
 def _coined(word: str) -> bool:
     """``word`` is a brand of the list or an English word with a prefix: no name for the name-pair rule."""
     low = fold_word(word).lower()
-    if low in _BRANDS or low in _MODERN:
+    if low in _BRANDS or low in _MODERN or low in _LATIN or low in _POSTNOMINALS:
         return True
     m = _PREFIX_RE.fullmatch(low)
     return m is not None and low not in _b().all_first_names and _dict_word(m.group("rest"))
@@ -134,7 +193,8 @@ def _b() -> lc.Bundle:
 def _never() -> frozenset:
     b = _b()
     return frozenset(b.stopwords | b.months_days | b.greetings | b.titles | b.legal_terms | b.roles | b.org_suffixes
-                     | b.org_generic | frozenset(b.legal_forms) | b.org_triggers | b.acronyms | _NOT_NAME)
+                     | b.org_generic | frozenset(b.legal_forms) | b.org_triggers | b.acronyms | _NOT_NAME
+                     | _POSTNOMINALS)
 
 
 @lru_cache(maxsize=8192)
@@ -261,7 +321,7 @@ _SIGNOFF_RE = re.compile(
     r"[  ])?(?:regards|wishes)|sincerely|yours[  ](?:sincerely|faithfully|truly|respectfully|cordially)|"
     r"respectfully|cordially|cheers|thanks|thank[  ]you|many[  ]thanks|best|warmly|love|take[  ]care|"
     r"with[  ]gratitude|gratefully|all[  ]the[  ]best|until[  ]next[  ]time|signed)"
-    r"[  ]*[,!.]?[  ]*(?P<nl>(?:\r?\n[  \t]*)+|[  ]+)(?=[A-Z])")
+    r"(?:[  ]*[,!.])?(?P<nl>[  \t]*(?:\r?\n[  \t]*)+|[  ]+)(?=[A-Z])")
 _LABELS = (
     r"(?:full|first|given|middle|last|family|maiden|legal|preferred|nick|user)?[  ]?name|surname|forename|"
     r"(?:patient|customer|client|applicant|employee|student|participant|attendee|guest|member|holder|passenger|"
@@ -280,7 +340,7 @@ _FIELD_RE = re.compile(
     r"(?=[A-Z])")
 _FIELD_END_RE = re.compile(
     r"[  ]*(?:$|[\n\r|•;,(<\[]|[  ]?[–—][  ]|[.!?](?:[  ]|$)|[  ]-[  ]|"
-    r"[  ]+(?:[A-Z][a-z]+[  ]?){1,3}:)")
+    r"(?<=[  ])(?:[A-Z][a-z]+[  ]?){1,3}:)")
 _BY_RE = re.compile(
     r"(?i)(?<![\w])(?:led|authored|written|signed|prepared|chaired|submitted|overseen|curated|drafted|presented|"
     r"hosted|organi[sz]ed|moderated|facilitated|coordinated|conducted|reviewed|approved|edited|compiled|issued|"
@@ -295,19 +355,16 @@ _BY_RE = re.compile(
 _SPEAKER_RE = re.compile(r"(?m)^[  \t>*\-•]*(?=[A-Z])")
 _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[  ]+(?=[A-Z])")
 _SPEECH_AFTER_RE = re.compile(
-    r"(?:[  ]*\([^)\n]{1,30}\))?(?:[  ]*@[  ]*\d{1,2}:\d{2}(?::\d{2})?(?:[  ]?[AaPp][Mm])?)?[  ]*(?:(?P<colon>:)[  ]*(?=['\"“‘A-Za-z(\[])|[  ]+(?:wrote|writes|said|says|"
-    r"replied|replies|asked|asks|added|adds|noted|notes|explained|explains|commented|comments|responded|"
-    r"responds|stated|states|remarked|answered|answers|shared|shares|posted|posts|mentioned|mentions|reported|"
-    r"reports|confirmed|confirms|suggested|suggests|argued|argues|insisted|insists|invites|invited|announced|"
-    r"announces|recalled|recalls|exclaimed|whispered|shouted|joked|laughed|smiled|sighed|nodded|agreed|agrees|"
-    r"disagreed|warned|warns|told|tells|emailed|texted|messaged|called)\b)")
+    r"(?:[  ]*\([^)\n]{1,30}\))?(?P<at>[  ]*@[  ]*\d{1,2}:\d{2}(?::\d{2})?(?:[  ]?[AaPp][Mm])?)?[  ]*(?:(?P<colon>:)[  ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[  ])(?P<verb>wrote|writes|said|says|"
+    r"replied|replies|asked|asks|added|adds|exclaimed|whispered|shouted|joked|laughed|smiled|sighed|"
+    r"nodded|told|tells|emailed|texted|messaged)\b(?P<vcolon>[  ]?:)?)")
 _SELF_RE = re.compile(
     r"(?i)(?<![\w])(?:my[  ]+(?:full[  ]+)?name[  ]+is|name['’]s|i[  ]+am|i['’]m|call[  ]+me|"
-    r"this[  ]+is|signed[  ]*,?|undersigned[  ]*,?)[  ]+(?=[A-Z])")
+    r"this[  ]+is|signed(?:[  ]*,)?|undersigned(?:[  ]*,)?)[  ]+(?=[A-Z])")
 _I_COMMA_RE = re.compile(r"(?:(?<=^)|(?<=[\n\r.!?\"“])|(?<=[\n\r.!?\"“][  ]))[  ]*I,[  ]+(?=[A-Z])")
 _EMAIL_RE = re.compile(r"(?<![\w.+\-])([\w.+\-]{2,64})@[\w\-]+(?:\.[\w\-]+)+")
 _CONTACT_BRACKET_RE = re.compile(
-    r"(?i)[  ]*[(,][  ]*(?:e-?mail|phone|tel|mobile|cell|age|aged|dob|d\.o\.b\.|born|id|ssn|contact|"
+    r"(?i)[(,][  ]*(?:e-?mail|phone|tel|mobile|cell|age|aged|dob|d\.o\.b\.|born|id|ssn|contact|"
     r"ext|employee|staff|badge|passport|licen[cs]e)\b")
 
 
@@ -376,8 +433,17 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 if not quoted and (rx is _SPEAKER_MID_RE or len(rest.split()) < 3
                                    or not re.search(r"[  ][a-z]", rest)):
                     continue  # "Sex: F", "Zip: 99999": a form field, not a speaker
+                if not quoted and r[2] < 2 and not sp.group("at"):
+                    word = text[r[0]:r[1]]
+                    if (_plain(word) or _coined(word)) and fold_word(word).lower() not in _b().all_first_names:
+                        continue  # "Escalation: we ...": a heading word
+                    if fold_word(word).lower() not in _b().all_first_names and \
+                            len(re.findall(r"(?m)^[ \t>*\-•]*" + re.escape(word) + r"[ \t]*(?:@[^\n:]{1,20})?:", text)) < 2:
+                        continue  # one unknown word before a colon names a speaker when it starts two lines
             elif rx is _SPEAKER_MID_RE:
                 continue
+            elif r[2] < 2 and not sp.group("vcolon") and fold_word(text[r[0]:r[1]]).lower() not in _b().all_first_names:
+                continue  # "Northvale said": one unknown word before a verb may be a company ("X wrote:" is a writer)
             yield r[0], r[1], "short_speaker"
     # 6. self-introductions
     for rx in (_SELF_RE, _I_COMMA_RE):
@@ -394,14 +460,15 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 7. e-mail local parts, and a full name before a contact bracket
     locals_ = [m.group(1).lower() for m in _EMAIL_RE.finditer(text)] if "@" in text else []
     if locals_:
+        locals_ = [loc for loc in locals_ if not any(p in _ROLE_LOCALS for p in re.split(r"[._\-+\d]+", loc))]
         pieces = {p for loc in locals_ for p in re.split(r"[._\-+\d]+", loc) if len(p) >= 3}
         joined = [re.sub(r"[._\-+\d]+", "", loc) for loc in locals_]
         hits: list[list[int]] = []
         for m in _WORD_RE.finditer(text):
             w = m.group()
             low = fold_word(w).lower()
-            if len(low) < 3 or not name_like(w):
-                continue
+            if len(low) < 3 or not name_like(w) or (_plain(w) and low not in _b().all_first_names):
+                continue  # "Field" of "field.ops@...": an English word, not a name
             if low in pieces or any(len(low) >= 4 and (j.startswith(low) or j.endswith(low)) for j in joined):
                 if hits and re.fullmatch(r"[  ]{1,2}", text[hits[-1][1]:m.start()]):
                     hits[-1][1] = m.end()  # "Zarvenka Quillfeather": one name, one code
@@ -430,8 +497,9 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             yield words[-1][0], words[0][1], "short_contact_name"
 
 
-_RUN_RE = re.compile(_WORD + r"(?:[  ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
+_RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[  ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
                      + r")[  ]{1,2})?" + _WORD + r")+")  # never across a table column
+_NUM_BEFORE_RE = re.compile(r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[  ]+\Z|\b\d{1,5}[A-Za-z]?[  ]+\Z")
 _THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[  ]the)[  ]+\Z")
 
 
@@ -448,8 +516,14 @@ def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
                 if _POSS_RE.match(text, words[j - 1].end()):
                     break  # "Larchmont Vale's Head": the possessive ends the name
             if j - k >= 2 and any(not _plain(w.group()) for w in words[k:j]):
-                s, e = words[k].start(), words[min(j, k + 5) - 1].end()
-                if not _THE_BEFORE_RE.search(text, max(0, s - 12), s) and _ORG_AFTER_RE.match(text, e) is None:
+                last = min(j, k + 5) - 1
+                s, e = words[k].start(), words[last].end()
+                first_low = fold_word(words[k].group()).lower()
+                last_low = fold_word(words[last].group()).lower()
+                if not _THE_BEFORE_RE.search(text, max(0, s - 12), s) and _ORG_AFTER_RE.match(text, e) is None \
+                        and first_low not in _RANK_WORDS and last_low not in _PLACE_END \
+                        and first_low not in _PLACE_FIRST and fold_word(text[s:e]).lower() not in _CITIES \
+                        and not _NUM_BEFORE_RE.search(text, max(0, s - 10), s):
                     yield s, e, "short_pair"
             k = j + 1 if j == k else j
 

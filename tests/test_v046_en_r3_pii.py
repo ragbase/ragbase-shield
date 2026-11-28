@@ -94,6 +94,19 @@ def test_public_and_technical_codes_are_no_identifier(code):
     assert pii._code_ok(code) is False
 
 
+@pytest.mark.parametrize("text,kept", [
+    ("The spot OOH-SPOT-Q1-2025-01 runs in spring.", "OOH-SPOT-Q1-2025-01"),
+    ("Part number QR41C55102 and TB09D77810 were shipped.", "QR41C55102"),
+    ("Title: FY2026 Budget Review", "FY2026"),
+    ("The exhibit is at folio AB4412 of the bundle.", "AB4412"),
+    ("The product barcode EAN No. 5012345678900 is on the label.", "5012345678900"),
+    ("Enter your PIN 1234 at the till.", "1234"),
+    ("Her visa ending in 2027 allows her to remain.", "2027"),
+])
+def test_business_codes_and_public_numbers_stay(text, kept):
+    assert_kept(kept, masked(text))
+
+
 def test_hex_colour_stays():
     assert ("pii_code", "FF5733") not in pii_finds("The brand colour is #FF5733 on every page.")
 
@@ -133,6 +146,13 @@ def test_value_before_its_label_word_is_masked(text, value):
     assert_gone(value, masked(text))
 
 
+def test_zip_code_after_its_label_is_masked():
+    """Behaviour change of round 3: 0.4.4 left a ZIP code alone readable (tests/test_v02_en.py guard list); a ZIP
+    code after its label word is a post code of a person's address and is masked now."""
+    assert ("pii_zip", "62704") in pii_finds("zip 62704 alone")
+    assert_gone("62704", masked("Her zip 62704 is on the form."))
+
+
 def test_label_word_needs_a_value_shape():
     out = masked("The licence fee of 500 is due in 2026.")
     assert_kept("licence fee of 500", out)
@@ -162,13 +182,18 @@ def test_full_post_codes_alone_are_masked(text, value):
     ("The workshop is at Larkspur Lane #742, Fairhollow.", "Larkspur Lane #742, Fairhollow"),
     ("Residential address: 77 Thistlecombe Drive, Quarrendon, ZZ9 9ZZ.", "77 Thistlecombe Drive, Quarrendon, ZZ9 9ZZ"),
     ("The venue is at Range Road 274 in Fairhollow.", "Range Road 274"),
-    ("Our office: Larkspur Avenue 274, Fairhollow, Quillshire.", "Larkspur Avenue 274, Fairhollow, Quillshire"),
+    ("Our office: Larkspur Avenue 274, Fairhollow, Ontario.", "Larkspur Avenue 274, Fairhollow, Ontario"),
     ("Venue: 88 Rue Sainte-Quillfern, Brackenmoor, K9Z 9Z9.", "88 Rue Sainte-Quillfern, Brackenmoor, K9Z 9Z9"),
     ("Meet me on Quillfern Road near the gate.", "Quillfern Road"),
     ("Deliver to Kettlewick Drive 12, Brackenmoor.", "Kettlewick Drive 12, Brackenmoor"),
 ])
 def test_street_lines_are_masked(text, value):
     assert_gone(value, masked(text))
+
+
+def test_second_locality_must_be_a_region():
+    out = masked("He lives at 9 Ferry Road, Leeds, Morley Estates, the landlord.")
+    assert "Morley Estates" in out and "Ferry" not in out, out
 
 
 def test_street_number_word_stays_readable():
@@ -182,8 +207,12 @@ def test_building_and_street_fields():
 
 
 def test_building_number_after_its_word():
-    out = masked("Meet me near building 12 at noon.")
-    assert "12" not in out and "building" in out, out
+    out = masked("Meet me near building number 12 at noon.")
+    assert "12" not in out and "building number" in out, out
+
+
+def test_unit_word_alone_is_no_address():
+    assert_kept("Suite 6C", masked("The Infusion Suite 6C opens on Monday."))
 
 
 def test_address_field_keeps_the_post_code_label():
@@ -231,6 +260,9 @@ def test_email_name_is_one_code():
 
 
 @pytest.mark.parametrize("text,kept", [
+    ("Write to field.ops@example.test about the Field Ops rota.", "Field Ops"),
+    ("Escalation: we page the on-call lead first.", "Escalation"),
+    ("The depot in San Jose ships to Long Beach.", "San Jose"),
     ("Dear Customer, your parcel is ready.", "Dear Customer"),
     ("Hi Team, the build is green.", "Hi Team"),
     ("Dear Hiring Manager, please find my letter.", "Dear Hiring Manager"),

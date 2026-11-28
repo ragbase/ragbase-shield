@@ -1843,9 +1843,17 @@ class Masker:
             rule_cands = self._t5_rules(text, rule_cands, cover)  # v0.4 (T5): readings the dossier refutes
             rule_cands = self._en_r2_rule_names(text, rule_cands, protected, code_like)  # v0.4.5 r2
             rule_cands = self._en_r3_short_names(text, rule_cands, protected, code_like)  # round 3 (pii)
+        # 0.4.5 round 3 (pii, English): a name pair with no cue is the weakest rule; it yields to every model find
+        pairs = [c for c in rule_cands if c.rule == "short_pair"] if lang == "en" else []
+        if pairs:
+            rule_cands = [c for c in rule_cands if c.rule != "short_pair"]
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
+        if pairs:
+            pairs = [p for p in pairs if not any(n.start < p.end and p.start < n.end for n in ner_cands)]
+            rule_cands = rule_cands + pairs
+            cands.extend(pairs)
         en_terms = en_orgs.defined_terms(text, lc.bundle("en")) if lang == "en" else None
         if en_terms is not None:
             # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name
@@ -2089,9 +2097,12 @@ class Masker:
             text, c.start, c.end))]
         if not found:
             return out
+        named = [(c.start, c.end) for c in out if c.kind in ("PERSON", "ORG")]
         for s, e, rule in found:
             if protected.overlaps(s, e) or code_like.overlaps(s, e):
                 continue
+            if rule == "short_pair" and any(a < e and s < b for a, b in named):
+                continue  # a name pair never overrides another rule's name or company ("Constable Wolstenholme")
             out.append(_Cand(s, e, "PERSON", "rule", 3, rule=rule))
         return out
 
