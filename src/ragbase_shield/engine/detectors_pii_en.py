@@ -752,7 +752,10 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
 # each comma, dot, hyphen and bracket: "Quillfernintie 4 , 99530 Dunvaara , Finland") read the same.
 
 _O = r"[  ]?"
-_EU_PC = (r"(?:[A-Z]{1,3}" + _O + r"[\-–]" + _O + r")?(?:\d{2}" + _O + r"[\-–]" + _O + r"\d{3}(?!\d)|\d{3}[  ]\d{2}"
+# the country letters written before a post code ("L-9999", "D-99999", "CH-9999", "NL-9999 ZZ")
+_EU_PC_PREFIXES = ("A|B|D|E|F|I|L|P|S|AT|BE|BG|CH|CY|CZ|DE|DK|EE|ES|FI|FR|GR|HR|HU|IE|IS|IT|LI|LT|LU|LV|MC|NL|NO|PL|"
+                   "PT|RO|SE|SI|SK")
+_EU_PC = (r"(?:(?:" + _EU_PC_PREFIXES + r")" + _O + r"[\-–]" + _O + r")?(?:\d{2}" + _O + r"[\-–]" + _O + r"\d{3}(?!\d)|\d{3}[  ]\d{2}"
           r"(?!\d)|\d{4,5}(?:" + _O + r"[\-–]" + _O + r"\d{3}(?!\d))?)(?:[  ][A-Z]{2}(?![\w'’\-]))?")
 _EU_TOWN_PARTS = frozenset({"am", "an", "der", "den", "de", "del", "della", "delle", "dei", "di", "da", "do", "la",
                             "le", "les", "sur", "sous", "en", "im", "bei", "ob", "upon", "on", "aan", "op", "ter",

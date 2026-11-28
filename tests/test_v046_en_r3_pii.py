@@ -270,6 +270,7 @@ def test_region_before_the_country_joins_the_line():
     "see points 12, 2015 Guidelines",
     "Kaverion has 10,000, 15000 Quillfern votes",
     "In Dunvaara 4 people came, Dublin 4 people stayed.",
+    "Ship the order, SB-2604 Quillfern Linen, by Friday.",
 ])
 def test_numbers_before_a_comma_are_no_continental_line(text):
     assert not [v for d, v in pii_finds(text) if d == "pii_eu_line"], pii_finds(text)
