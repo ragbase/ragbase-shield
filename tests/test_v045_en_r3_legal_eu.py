@@ -59,6 +59,17 @@ def test_street_addresses_after_a_registered_office_or_a_residence():
     assert "produces pulp" in out and "appealed" in out
 
 
+def test_a_us_address_after_a_residence_cue_stays_with_the_english_rules():
+    # a house number of four digits before its street is no continental postcode: the provider keeps its name as a
+    # company and the address starts at the house number
+    text = ("He lives at Birchwood Larch Supported Living, 1400 Fernhill Loop NE, Lake Stevens, WA 98258, a "
+            "supported living provider. Notice was given to Birchwood Larch Supported Living.\n")
+    out, spans = _mask(text)
+    assert _values(spans, "ORG") == ["Birchwood Larch Supported Living"] * 2
+    assert "1400 Fernhill Loop NE, Lake Stevens, WA 98258" in _values(spans, "ADDRESS")
+    assert "He lives at COMPANY_A, ADDRESS_1, a supported living provider" in out
+
+
 def test_eu_references_stay_readable_also_with_spaces():
     text = ("( Air transport , Regulation ( EC ) No 261/2004 , Article 5(3) , Compensation )\n"
             "According to recital 14 of Regulation No 261/2004 , the obligations apply .\n"

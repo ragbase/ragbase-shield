@@ -1301,11 +1301,42 @@ _EU_POSTCODE_TOWN_RE = re.compile(
 )
 
 
+@lru_cache(maxsize=1)
+def _us_uk_address_res() -> tuple:
+    """The street words and directions of US and UK addresses, the US state with its ZIP code and the UK postcode:
+    the marks of an address that the English address rules read ("1408 Fernhill Loop NE, Lake Stevens, WA 98258")."""
+    from . import detectors as det
+    street = re.compile(r"(?<![\w])(?:" + det._US_STREET_TYPES + "|" + det._US_DIRS + r")\.?(?![\w])")
+    state_zip = re.compile(r"(?<![\w])(?:" + "|".join(sorted(det._US_STATE_ABBR)) + r")" + _SP
+                           + r"+\d{5}(?:-\d{4})?(?![\w])")
+    uk_postcode = re.compile(r"(?<![\w])[A-Z]{1,2}\d[A-Z\d]?" + _SP + r"?\d[A-Z]{2}(?![\w])")
+    return street, state_zip, uk_postcode
+
+
+def _good_eu_postcode(s: str) -> bool:
+    """A postcode and its town of a continental address in ``s`` (one part of an address, or its parts joined by
+    commas): a postcode in digits starts its part, and its town is no street of a US or UK address ("1408 Fernhill
+    Loop NE" is a house number and its street)."""
+    street = _us_uk_address_res()[0]
+    for m in _EU_POSTCODE_TOWN_RE.finditer(s):
+        g = m.group()
+        if g[:1].isdigit() or re.match(r"[A-Z]{1,2}-\d", g):
+            before = s[:m.start()].rstrip("  ")
+            if before and not before.endswith((",", "(")):
+                continue
+            stop = re.compile(r"[,;()\n]").search(s, m.end())
+            if street.search(s, m.start(), stop.start() if stop else len(s)):
+                continue
+        return True
+    return False
+
+
 def _eu_addresses(text: str, out: list) -> None:
     """A street address after a cue of a registered office or a residence ("with its registered office at
     Kuitukatu 4, 53500 Lappeenranta, Finland"): the parts up to the country or to a word in small letters; a
     building name, a street and its number, a postcode and its town, a region, the country in brackets. Only an
-    address with a digit (a number or a postcode) is taken."""
+    address with a digit (a number or a postcode) is taken, and never an address of the US or UK form (a state
+    with its ZIP code, a UK postcode, a house number before its street): the English address rules read those."""
     b = _bundle()
     for m in _address_cues(text):
         pos = m.end()
@@ -1334,7 +1365,7 @@ def _eu_addresses(text: str, out: list) -> None:
                 break
             if any(ch.isdigit() for ch in seg):
                 digit = True
-            if _EU_POSTCODE_TOWN_RE.search(seg):
+            if _good_eu_postcode(seg):
                 eu_postcode = True
             seg_end = p.start() + len(p.group(0).rstrip(" \u00a0"))
             end = seg_end
@@ -1353,6 +1384,9 @@ def _eu_addresses(text: str, out: list) -> None:
                 break
             pos = p.end() + 1
         if end is not None and digit and eu_postcode:
+            _street, state_zip, uk_postcode = _us_uk_address_res()
+            if state_zip.search(text, m.end(), end) or uk_postcode.search(text, m.end(), end):
+                continue
             out.append((m.end(), end, "ADDRESS", "eu_address"))
 
 
@@ -1445,7 +1479,7 @@ def eu_address_spans(text: str) -> list[tuple[int, int]]:
         segs = [text[a:z] for a, z in parts]
         digits = sum(len(re.findall(r"\d+", sg)) for sg in segs)
         seg_text = " , ".join(reversed(segs)) + " " + m.group("c")
-        if not _EU_POSTCODE_TOWN_RE.search(seg_text) or digits < 2 and not any(
+        if not _good_eu_postcode(seg_text) or digits < 2 and not any(
                 re.search(r"(?i)\b(?:house|building|park|centre|center|tower|level|unit|floor|block)\b", sg)
                 for sg in segs):
             continue
