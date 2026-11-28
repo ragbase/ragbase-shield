@@ -36,6 +36,7 @@ from . import en_model_legal as eml
 from . import en_orgs
 from . import en_people as enp
 from . import en_people_r2 as enr2
+from . import en_short_names as ens  # 0.4.5 round 3 (lane pii)
 from . import locale as lc
 from . import merge as mg
 from . import names as nm
@@ -1841,6 +1842,7 @@ class Masker:
         if lang == "en":
             rule_cands = self._t5_rules(text, rule_cands, cover)  # v0.4 (T5): readings the dossier refutes
             rule_cands = self._en_r2_rule_names(text, rule_cands, protected, code_like)  # v0.4.5 r2
+            rule_cands = self._en_r3_short_names(text, rule_cands, protected, code_like)  # round 3 (pii)
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
@@ -2075,6 +2077,23 @@ class Masker:
 
         return [_Cand(s, e, "PERSON", "rule", 4, rule="given_surname")
                 for s, e in enp.names_before_surname(text, persons, blocked=blocked, covered=covered)]
+
+    @staticmethod
+    def _en_r3_short_names(text: str, rule_cands: list[_Cand], protected, code_like) -> list[_Cand]:
+        """0.4.5 round 3 (lane pii, English): ``rule_cands`` plus the names that the place of their words shows in a
+        short everyday text (``en_short_names``: greetings, sign-offs, form fields, "led by X", speakers, "I, X,").
+        Never over protected text or a code."""
+        found = ens.short_text_names(text)
+        # the label words of an identifier ("Social Insurance Number", "Health Insurance card") are no company
+        out: list[_Cand] = [c for c in rule_cands if not (c.kind in ("ORG", "PERSON") and ens.id_label_words(
+            text, c.start, c.end))]
+        if not found:
+            return out
+        for s, e, rule in found:
+            if protected.overlaps(s, e) or code_like.overlaps(s, e):
+                continue
+            out.append(_Cand(s, e, "PERSON", "rule", 3, rule=rule))
+        return out
 
     @staticmethod
     def _en_r2_rule_names(text: str, rule_cands: list[_Cand], protected, code_like) -> list[_Cand]:

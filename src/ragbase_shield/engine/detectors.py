@@ -4053,3 +4053,7 @@ from .detectors_addr_en import DETECTORS_ADDR_EN as _DETECTORS_ADDR_EN  # noqa: 
 from .detectors_addr_en import EN_COUNTIES as _EN_COUNTIES  # noqa: E402,F401  (used by _en_county)
 from .detectors_addr_en import EN_COUNTIES_AMBIGUOUS as _EN_COUNTIES_AMBIGUOUS  # noqa: E402,F401
 DETECTORS_EN = DETECTORS_EN + _DETECTORS_ADDR_EN
+# 0.4.5 round 3 (lane pii): identifiers by shape, labelled values, post codes and street lines of short English texts
+# (English texts only, out of the canary).
+from .detectors_pii_en import DETECTORS_PII_EN as _DETECTORS_PII_EN  # noqa: E402  (imports this module)
+DETECTORS_EN = DETECTORS_EN + _DETECTORS_PII_EN
