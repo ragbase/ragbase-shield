@@ -563,3 +563,22 @@ def test_a_parked_vault_changed_by_an_older_version_is_seen(tmp_path, monkeypatc
         assert "Zebulon" not in out and "Quarrington" not in out
     finally:
         svc.close()
+
+
+def test_the_least_recently_used_vault_is_parked_first(tmp_path, monkeypatch):
+    """The last check opens only the vaults it needs, so the vaults in use stay open: over the maximum, the vault
+    used longest ago is parked (0.4.5 parked the most recently used one, made for a check that read every vault)."""
+    monkeypatch.setenv("RAGBASE_SHIELD_KEYRING", "0")
+    monkeypatch.setattr(V, "VAULT_CONNECTIONS_MAX", 3)
+    with V.Registry(tmp_path / "home") as reg:
+        ds = []
+        for i in range(3):
+            f = tmp_path / f"m{i}"
+            f.mkdir()
+            ds.append(reg.add_dossier(f))
+        ds[0].all()  # used last: the vault of ds[1] is now the least recently used
+        g = tmp_path / "m3"
+        g.mkdir()
+        ds.append(reg.add_dossier(g))
+        assert ds[1]._db._conn is None
+        assert all(d._db._conn is not None for d in (ds[0], ds[2], ds[3]))

@@ -464,12 +464,15 @@ def _raise_open_file_limit(vaults: int) -> bool:
 
 
 def _pool_touch(db: "_Db") -> None:
-    """Mark ``db`` as just used; over the maximum, park other connections, the most recently used first.
+    """Mark ``db`` as just used; over the maximum, park other connections, the least recently used first.
 
-    Most recently used first: the service checks every dossier in turn on each call, and with this order such a
-    round reopens only the vaults over the maximum (the oldest-first order would reopen every vault of the
-    round). Only a connection that no thread is using is parked: its lock is taken without waiting, and a lock
-    that the current thread already holds (an outer transaction) is skipped."""
+    v0.4.6 (robust): least recently used first. 0.4.5 parked the most recently used first, because its last check
+    read every dossier in turn on each call; the last check now opens only the vaults of the dossiers that can
+    match the text (``canary_index``), so the vaults in use (the text's own dossier, the recent ones) stay open.
+    Measured on 2,000 one-row dossiers with 1,024 open vaults: 131 vaults opened again instead of 2,136. A round
+    over every dossier (fewer than 64 dossiers, a text with a word broken over two lines) opens every vault over
+    the maximum again. Only a connection that no thread is using is parked: its lock is taken without waiting, and
+    a lock that the current thread already holds (an outer transaction) is skipped."""
     with _pool_lock:
         _pool.pop(id(db), None)
         _pool[id(db)] = db
@@ -478,7 +481,7 @@ def _pool_touch(db: "_Db") -> None:
             over = len(_pool) - _vault_connections_max()  # v0.4.6 (robust): more vaults stay open now
         if over <= 0:
             return
-        for other in reversed(list(_pool.values())):
+        for other in list(_pool.values()):
             if over <= 0:
                 break
             if other is db:
