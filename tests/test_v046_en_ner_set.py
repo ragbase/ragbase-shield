@@ -552,3 +552,12 @@ def test_a_model_address_widens_the_address_of_a_detector_to_the_town_and_postco
     r = m.mask(text)
     assert "Benicia" not in r.text and "99999" not in r.text and "Kettlewick" not in r.text, r.text
     assert r.text.count("ADDRESS_") == 1, r.text
+
+
+def test_a_workspace_record_reference_is_no_identity_number_of_the_english_set():
+    text = "See AUD-CRM-2025-002214 and FY25-IF-019; passport GL6436566; claim KB-2026-999999."
+    spans = [(*_find(text, v), "ID_CODE", "knowledgator:passport number", 0.9)
+             for v in ("AUD-CRM-2025-002214", "FY25-IF-019", "GL6436566", "KB-2026-999999")]
+    kept = {text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", model_kinds=mg.EN_SET_KINDS,
+                                                      en_set=True)}
+    assert kept == {"GL6436566", "KB-2026-999999"}

@@ -817,7 +817,17 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists) ->
         return False
     if _YEAR_RE.match(v) or _DATE_RE.match(v) or _AMOUNT_AFTER_RE.match(text[e:e + 8]):
         return False
+    if L.dict_vocab and _REFERENCE_CODE_RE.match(v):
+        return False  # 0.4.6 (English set): a document, ticket or fiscal-year reference ("AUD-CRM-2025-0022")
     return digits >= 3 or (letters >= 2 and digits >= 2)
+
+
+# 0.4.6 (English set): the reference of a record of a workspace (an audit, a ticket, a plan): two groups of capital
+# letters or more, then a year ("AUD-CRM-2025-002214"), or a fiscal-year or quarter mark ("FY25-IF-019"). Such a code
+# names a record, not a person: the identity labels of the models fire on them in workspace exports. A claim or
+# invoice reference of one letter group ("KB-2026-999999") is left to the rules of references.
+_REFERENCE_CODE_RE = re.compile(r"^(?:[A-Z]{2,5}[\-/](?:[A-Z]{2,5}[\-/])+(?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*"
+                                r"|FY\d{2}(?:[\-/][A-Z0-9]+)+|Q[1-4][\-/](?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*)$")
 
 
 def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *, org_initials: set[str],
