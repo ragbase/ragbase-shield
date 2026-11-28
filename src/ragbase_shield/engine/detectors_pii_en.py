@@ -337,13 +337,13 @@ _CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter",
               "visa", "master", "amex", "card", "ending", "ends", "phone", "tel", "mobile", "cell", "fax", "whats",
               "hotline", "helpline", "contact", "call", "reach", "zip", "postal", "post", "pin")
 _GAP_RE = re.compile(
-    r"(?i)(?:[ \t  ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?\.?|num\.?|is|was|of|reads?|reading|ending|in|with|on|"
-    r"file|as|at|provided|given|below|card|details?|records?|reference|ref\.?|area|region)\b)){0,4}[ \t  ]*")
+    r"(?i)(?:[ \t  ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?|num|is|was|of|reads?|reading|ending|in|with|on|"
+    r"file|as|at|provided|given|below|card|details?|records?|reference|ref|area|region)\b\.?)){0,4}[ \t  ]*")
 # after a post code label also a bracket, a comma and the words of an example or a zone ("Postal code (ZIP): 99999",
 # "the zip code zone 999999", "a postal code, such as 999999")
 _ZIP_GAP_RE = re.compile(
-    r"(?i)(?:[ \t\u00a0\u202f]*(?:[:#=()\-–—,]|\b(?:numbers?|nos?\.?|is|was|of|in|area|zone|district|region|such|as|"
-    r"e\.g\.|like|reads?)\b)){0,4}[ \t\u00a0\u202f]*")
+    r"(?i)(?:[ \t\u00a0\u202f]*(?:[:#=()\-–—,]|\b(?:numbers?|nos?|is|was|of|in|area|zone|district|region|such|as|"
+    r"e\.g|like|reads?)\b\.?)){0,4}[ \t\u00a0\u202f]*")
 _ID_VALUE_RE = re.compile(r"\+?[A-Z0-9](?:[A-Z0-9]|[ .\-/  ](?=[A-Z0-9])){2,30}")
 _PHONE_VALUE_RE = re.compile(
     r"\+?[   ]?(?:\(\d{1,5}\)[ .\-  ]?)?\d(?:\d|[ .\-  ](?=\d)|[   ]?\(\d{1,5}\)[   ]?){5,22}"
@@ -369,6 +369,21 @@ def _id_value(v: str) -> bool:
     return digits >= 1 and letters >= 1 and len(v.replace(" ", "")) >= 5
 
 
+# a value of capital letters only after a document word (a passport, a licence, an identity card)
+_DOC_LETTERS_CUE_RE = re.compile(r"(?i)passport|licen[cs]e|\bdl\b|card|national|citizen|voter|resident|identi")
+_LETTER_CODE_RE = re.compile(r"[A-Z]{6,20}(?![\w\-])")
+
+
+def _letter_code_ok(v: str) -> bool:
+    low = v.lower()
+    if _dictionary_word(low) or low in _english_words():
+        return False  # "ID card: REQUIRED", "licence SUSPENDED": a word in capitals
+    from .locale import bundle
+
+    b = bundle("en")
+    return low not in b.acronyms and low not in b.vocab and low not in b.places and low not in b.org_generic
+
+
 # the value written before its label word ("bring your 51207733 driver's license", "AB1234567 passport")
 _CUE_AFTER_RE = re.compile(
     r"(?<![\w\-./@])(?P<v>\d{6,20}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,20})" + _SP + r"+(?i:"
@@ -379,8 +394,8 @@ _CUE_AFTER_RE = re.compile(
 
 def find_cued_values(text: str) -> Iterator[Candidate]:
     """Rule 3: the value after a label word (see the module notes)."""
-    if not any(c.isdigit() for c in text):
-        return
+    if not any(c.isdigit() for c in text) and not _DOC_LETTERS_CUE_RE.search(text):
+        return  # with no digit only a code of capital letters after a document word can be found
     for m in _CUE_AFTER_RE.finditer(text):
         v = m.group("v")
         if v.isdigit() or _code_ok(v, text, m.start()):
@@ -406,6 +421,13 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         if not iv:
             continue
         v = _trim_value(iv.group())
+        if v and not _id_value(v) and m.group("doc") and _DOC_LETTERS_CUE_RE.search(m.group("doc")):
+            lv = _LETTER_CODE_RE.match(text, p)
+            if lv and _letter_code_ok(lv.group()):
+                # "ID card: QWERTYUIOP", "driver's license – QWERTYUIOP": after a document word the value is the
+                # identifier also with no digit
+                yield Candidate(p, lv.end(), "ID_CODE", True, _PRI, "pii_id_cue_letters")
+            continue
         if not v or not _id_value(v) or re.match(r"OJ(?:[ \u00a0\u202f][A-Z])?[ \u00a0\u202f]\d", v):
             continue  # "driving licences (OJ L 403, ...)": the reference of the Official Journal
         if m.group("card"):

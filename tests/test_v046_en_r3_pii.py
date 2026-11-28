@@ -183,6 +183,30 @@ def test_narrow_no_break_space_is_a_space_of_a_street_line():
     assert "Quillfern" not in out and "Dunbrook" not in out, out
 
 
+@pytest.mark.parametrize("text,value", [
+    ("Please send your national id number (QWERTYUIOP) and the form.", "QWERTYUIOP"),
+    ("Please submit your id card QWERTYUIOP by Friday.", "QWERTYUIOP"),
+    ("Bring your driver's license – QWERTYUIOP; and your badge.", "QWERTYUIOP"),
+    ("Passport no.: ZXCVBNMLKJ was checked.", "ZXCVBNMLKJ"),
+])
+def test_code_of_capital_letters_after_a_document_word_is_masked(text, value):
+    assert_gone(value, masked(text))
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("Bring your ID card (REQUIRED) and a pen.", "REQUIRED"),
+    ("Her driver's license SUSPENDED notice came today.", "SUSPENDED"),
+    ("Passport: NONE on file.", "NONE"),
+])
+def test_word_in_capitals_after_a_document_word_stays(text, kept):
+    assert_kept(kept, masked(text))
+
+
+def test_long_number_in_card_groups_is_masked_with_no_luhn_check():
+    """9999 0000 1111 2229 fails the Luhn check; a number in card groups is masked all the same."""
+    assert_gone("9999 0000 1111 2229", masked("My Visa is 9999 0000 1111 2229, expiry next year."))
+
+
 def test_zip_code_after_its_label_is_masked():
     """Behaviour change of round 3: 0.4.4 left a ZIP code alone readable (tests/test_v02_en.py guard list); a ZIP
     code after its label word is a post code of a person's address and is masked now."""
