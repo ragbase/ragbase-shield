@@ -544,8 +544,9 @@ def legal_form(word: str, b: Bundle) -> Optional[str]:
         strength = b.legal_forms.get(key)
     core = word.rstrip(".")
     letters = [c for c in core if c.isalpha()]
+    # repair of the fix (L04): a full stop INSIDE the form ("I.K.E."), not the full stop of a sentence ("Ike.")
     if strength is None and key in b.legal_forms_caps and letters \
-            and ("." in word or all(c.isupper() for c in letters)):
+            and ("." in core or all(c.isupper() for c in letters)):
         strength = "weak"  # a capitals-only form: "IKE", "SIA", "O.E."; "Ike" and "Sia" are names
     if strength is None:
         return None
@@ -2636,8 +2637,14 @@ _PARTY_TOK = (r"(?:[A-ZÀ-ÖØ-Þ][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|fo
               # parte X [1998] RA 97", the form of "Newcastle upon Tyne", "Kingston upon Thames")
               # Fix of the round 3 review (M12): only before a river of the English "upon" towns. Before any other
               # capital word "upon" is a word of the sentence, and the words before it are no part of the case.
-              r"|upon(?=[  ](?:Tyne|Thames|Trent|Avon|Hull|Tweed|Severn|Humber|Wye|Tees|Wear|Ouse|Stour|Dearne|Soar"
-              r"|Medway|Mersey|Dee|Don)(?![\w]))"
+              # Repair of the fix (M12): also only after the town of such a name ("Newcastle upon Tyne", "Kingston
+              # upon Hull", "Burton upon Trent"; the Ordnance Survey names). A river that is also a first name
+              # ("served by <name> upon Don <name> v ...") starts no town.
+              r"|(?:(?<=Newcastle[ \u00a0])"
+              r"|(?<=Kingston[ \u00a0])|(?<=Richmond[ \u00a0])|(?<=Staines[ \u00a0])|(?<=Stratford[ \u00a0])"
+              r"|(?<=Berwick[ \u00a0])|(?<=Burton[ \u00a0])|(?<=Barton[ \u00a0])|(?<=Barrow[ \u00a0])"
+              r"|(?<=Upton[ \u00a0])|(?<=Wath[ \u00a0])|(?<=Sutton[ \u00a0]))upon"
+              r"(?=[ \u00a0](?:Tyne|Thames|Hull|Avon|Tweed|Trent|Humber|Severn|Dearne|Soar|Derwent)(?![\w]))"
               r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte"
               r"|\(on[  ]the[  ]application[  ]of[  ][A-Z][A-Za-z&'’.\- ]{0,60}\)"
               r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")

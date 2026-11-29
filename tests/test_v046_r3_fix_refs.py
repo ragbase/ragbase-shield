@@ -7,6 +7,9 @@ party words of a citation) and ``engine/lexicon/en_legal_forms.txt``. English te
 Invented people, firms and towns only. The treaties, the courts and the EU acts are real public law. Each test
 named ``..._fix`` fails on the merged head 24b170b; each test named ``..._control`` holds what must still be
 protected, read or masked after the fix (four controls also hold a new reading or a new name of the fix).
+
+Repair of the fixes (the defects of the independent check): each test named ``..._repair`` fails on the first fix
+(1903102); each test named ``..._repair_control`` holds what must still be protected or read after the repair.
 """
 from __future__ import annotations
 
@@ -346,7 +349,231 @@ def test_m12_the_person_before_upon_is_masked_fix():
 
 
 def test_m12_upon_in_the_name_of_a_town_control():
-    text = "See R v Quillton upon Tyne Justices, ex parte Harlow [1998] RA 97.\n"
-    assert "R v Quillton upon Tyne Justices, ex parte Harlow" in _cited(text)
+    # repair: the town of a real "upon" name (a public place), no longer any capital word before "upon"
+    text = "See R v Newcastle upon Tyne Justices, ex parte Harlow [1998] RA 97.\n"
+    assert "R v Newcastle upon Tyne Justices, ex parte Harlow" in _cited(text)
     out, spans = _mask(text)
     assert out == text and not spans
+
+
+# ====================================================================================== repair of the fixes
+
+# ------------------------------------------------------------------------- L31-gate: a client code is no CELEX
+
+def test_l31_a_client_code_in_a_text_with_eur_and_a_year_repair():
+    for text in ("Invoice total EUR 1,200 due 3 May 2024. Customer reference 12023AB0045.\n",
+                 "The EUR 4,000 payment for 2025 has the bank reference 62018CJ0311.\n",
+                 "In NEUTRAL terms the DEUTSCHE account of 2020 has the code 32019L0012.\n"):
+        assert _protected(text) == [], text
+        out, spans = _mask(text)
+        assert any(k == "CASE_REF" for k, v in spans) or "32019L0012" in text, (out, spans)
+
+
+def test_l31_a_code_after_an_identifier_word_or_with_no_celex_type_repair():
+    # the text names EU law, and the codes are still the numbers of a person or of a matter
+    text = ("Under EU law and Regulation (EU) 2016/679 the policy number 32019L0012, the file number 62018CJ0311, "
+            "invoice no. 32016R0679, client ref: 32004R0261, and the codes 12021XY9876 and 32019PL0012 were noted.\n")
+    kept = _protected(text)
+    for code in ("32019L0012", "62018CJ0311", "32016R0679", "32004R0261", "12021XY9876", "32019PL0012"):
+        assert not any(code in v for v in kept), (code, kept)
+
+
+def test_l31_the_letters_eu_inside_a_word_are_no_sign_repair():
+    for word in ("EUR", "NEUTRAL", "DEUTSCHE", "EUROPA", "MUSEUM"):
+        assert _protected(f"The {word} note of 2020 names 62018CJ0311 twice.\n") == [], word
+
+
+def test_l31_celex_numbers_of_eu_law_stay_protected_repair_control():
+    kept = _protected("In EU law, see 32016R0679 and 62018CJ0311 (TFEU). EUR-Lex lists 52020PC0842.\n")
+    assert "32016R0679" in kept and "62018CJ0311" in kept and "52020PC0842" in kept
+    kept = _protected("The Official Journal published 32004R0261.\n")
+    assert "32004R0261" in kept
+    kept = _protected("See Directive (EU) 2019/1937 (32019L1937).\n")
+    assert "32019L1937" in kept
+    # the word "CELEX" names the number, whatever stands before
+    kept = _protected("Reference: CELEX number 32016R0679.\n")
+    assert "CELEX number 32016R0679" in kept
+
+
+# ------------------------------------------------- L03-person: a surname that is, or ends like, a court word
+
+def test_l03_a_first_name_before_a_court_word_with_a_capital_repair():
+    text = "In the case of the Anna Gerecht ( Supreme Court ) the claim failed. Anna Gerecht appealed.\n"
+    assert not any("Gerecht" in v for v in _protected(text))
+    out, spans = _mask(text)
+    assert "Gerecht" not in out and "Anna" not in out, out
+    # an initial before the court word
+    text = "The file of the D. Tiesa ( High Court ) was closed.\n"
+    assert not any("Tiesa" in v for v in _protected(text))
+
+
+def test_l03_a_court_word_that_the_text_writes_as_a_surname_repair():
+    for text in ("Ms Delia Rada appealed. The Supreme Court (Rada) dismissed it.\n",
+                 "Mr Hof appealed. The Court of Appeal (Hof) dismissed it.\n",
+                 "Tomas Corte gave evidence. The Supreme Court (Corte) heard him.\n",
+                 "Judge Raad sat. The Supreme Court (Raad) agreed.\n",
+                 "D. Curia signed. The request came from the Curia ( Supreme Court , Ruritania ) file.\n"):
+        assert _protected(text) == [] or not any(w in v for v in _protected(text)
+                                                 for w in ("Rada", "Hof", "Corte", "Raad", "Curia")), text
+    out, spans = _mask("Ms Delia Rada appealed. The Supreme Court (Rada) dismissed it.\n")
+    assert "Rada" not in out, out
+
+
+def test_l03_a_short_court_word_alone_is_spread_only_with_its_article_repair():
+    text = ("The request came from the Rada ( Supreme Court , Ruritania ) . The Rada asks whether the rule applies. "
+            "Rada Brickworks paid, and Rada signed.\n")
+    spans = pr.legal_ref_spans_en(text, frozenset())
+    kept = [text[s:e] for s, e in spans]
+    alone = sorted({s for s, e in spans if text[s:e] == "Rada"})
+    assert len(alone) == 2, kept                    # "the Rada (" and "The Rada asks": the court, with its article
+    assert all(text[s - 4:s] in ("the ", "The ") for s in alone)
+
+
+def test_l03_national_courts_stay_protected_repair_control():
+    text = ("The Supreme Court (Hoge Raad), the Regional Court (Sąd Okręgowy), the Court of Cassation (Yargıtay), "
+            "the Court of Appeal (Svea hovrätt), the Court of Cassation (Cour de cassation) and the Regional Court "
+            "(Tribunal de grande instance) ruled. The Supreme Court (Rada) agreed.\n")
+    kept = _protected(text)
+    for name in ("Hoge Raad", "Sąd Okręgowy", "Yargıtay", "Svea hovrätt", "Cour de cassation",
+                 "Tribunal de grande instance", "Rada"):
+        assert name in kept, (name, kept)
+    text = "The request came from the Kúria ( Supreme Court , Hungary ) . The Kúria asks whether the rule applies.\n"
+    assert text.index("The Kúria asks") + 4 in {s for s, e in pr.legal_ref_spans_en(text, frozenset())}
+
+
+# ------------------------------------------------------------- L02-company: a company before a court bracket
+
+def test_l02_a_company_with_a_court_word_before_a_court_in_brackets_repair():
+    for text, name in (
+            ("The request came from the Rada Holdings Ltd ( Commercial Court , Ruritania ) . Rada Holdings Ltd "
+             "paid.\n", "Rada"),
+            ("The goods came from the Curia Capital Ltd ( Commercial Court , Ruritania ) file. Curia Capital Ltd "
+             "paid.\n", "Curia"),
+            ("It was sold by the Tribunal Media Group ( High Court ) last year.\n", "Tribunal Media"),
+            ("It was sold by the Corte Brunetti LLP ( High Court ) last year.\n", "Brunetti"),
+            ("The claim of the Corte Brunetti partnership ( High Court ) failed.\n", "Brunetti"),
+            ("The claim of the Hof Quellbrook trading ( High Court ) failed.\n", "Quellbrook")):
+        assert not any(name in v for v in _protected(text)), (text, _protected(text))
+    out, spans = _mask("The request came from the Rada Holdings Ltd ( Commercial Court , Ruritania ) . Rada Holdings "
+                       "Ltd paid.\n")
+    assert "Rada" not in out, out
+
+
+def test_l02_referring_courts_stay_protected_repair_control():
+    text = ("The reference is from the Tribunal Supremo ( Supreme Court , Spain ) and the Audiencia Nacional ( "
+            "National High Court , Spain ) and the Tribunal Superior de Justicia de Madrid ( High Court of Justice , "
+            "Spain ) and the Cour de cassation ( Court of Cassation , France ) and the Tribunale Amministrativo "
+            "Regionale per il Lazio ( Regional Administrative Court , Italy ) and the Bundesgerichtshof ( Federal "
+            "Court of Justice , Germany ) and the Tribunal de commerce de Lyon ( Commercial Court , France ) .\n")
+    kept = _protected(text)
+    for name in ("Tribunal Supremo", "Audiencia Nacional", "Tribunal Superior de Justicia de Madrid",
+                 "Cour de cassation", "Tribunale Amministrativo Regionale per il Lazio", "Bundesgerichtshof",
+                 "Tribunal de commerce de Lyon"):
+        assert name in kept, (name, kept)
+
+
+# ----------------------------------------------------- L01: a surname that is an English dictionary word
+
+def test_l01_a_witness_whose_surname_is_an_english_word_repair():
+    for surname in ("Hood", "Glass", "Stark", "Keen", "Pine", "Vine", "Salt", "Seal"):
+        for text in (f"Ellen {surname} gave evidence for the claimant. The {surname} Declaration was filed.\n",
+                     f"The Declaration of Ellen {surname} in Support of the Motion was filed. The {surname} "
+                     f"Declaration states the facts.\n",
+                     f"The {surname} Declaration was filed. The Second {surname} Declaration followed.\n",
+                     f"The {surname} Charter, the {surname} Protocol and the {surname} Pact were signed.\n",
+                     f"Mr {surname} signed. The {surname} Declaration for the claimant was filed.\n"):
+            assert not any(surname in v for v in _protected(text)), (text, _protected(text))
+    out, spans = _mask("Ellen Hood gave evidence for the claimant. The Hood Declaration was filed in support.\n")
+    assert "Hood" not in out, out
+
+
+def test_l01_a_declaration_for_a_party_has_no_treaty_title_repair():
+    # "for the claimant", "on behalf of": words of the sentence, no title of a treaty after the head word
+    for text in ("The Paris Declaration for the claimant was filed.\n",
+                 "The Second Jackson Declaration on behalf of the defendant was filed.\n"):
+        assert not any("Declaration" in v for v in _protected(text)), _protected(text)
+
+
+def test_l01_treaties_with_ordinary_words_stay_protected_repair_control():
+    text = ("The Universal Declaration of Human Rights, the European Social Charter, the Additional Protocol, the "
+            "Optional Protocol, the Kyoto Protocol, the Vienna Convention on the Law of Treaties, the International "
+            "Covenant on Civil and Political Rights, the EU Charter, the Paris Protocol of 23 October 1954, the "
+            "Stability Pact and the Convention against Torture apply.\n")
+    kept = " | ".join(_protected(text))
+    for name in ("Universal Declaration of Human Rights", "European Social Charter", "Additional Protocol",
+                 "Optional Protocol", "Kyoto Protocol", "Vienna Convention", "International Covenant on Civil and "
+                 "Political Rights", "EU Charter", "Paris Protocol", "Stability Pact"):
+        assert name in kept, (name, kept)
+    out, spans = _mask(text)
+    assert out == text and not spans
+
+
+# ------------------------------------------------------------------------------------- M12: "upon" and a town
+
+def test_m12_upon_before_a_river_that_is_a_first_name_repair():
+    for text in ("The order was served by Delia Marsh upon Don Tully v Harlow Brickworks Ltd [1998] 1 WLR 5.\n",
+                 "The order was served by Delia Marsh upon Trent Holdings Ltd v Harlow Brickworks Ltd [1998] 1 WLR 5.\n",
+                 "The order was served by Delia Marsh upon Tyne Lettings Ltd v Harlow Brickworks Ltd [1998] 1 WLR 5.\n"):
+        kept = _cited(text)
+        assert kept and not any("Delia" in v or "Marsh" in v for v in kept), kept
+        out, spans = _mask(text)
+        assert "Delia Marsh" in {v for k, v in spans if k == "PERSON"}, spans
+
+
+def test_m12_the_real_upon_towns_repair_control():
+    for town in ("Newcastle upon Tyne", "Kingston upon Hull", "Kingston upon Thames", "Burton upon Trent"):
+        text = f"See {town} City Council v Harlow Brickworks Ltd [2001] 1 WLR 5.\n"
+        assert f"{town} City Council" in _cited(text), _cited(text)
+
+
+# ------------------------------------------------------------------- L04-dot: the full stop of a sentence
+
+def test_l04_a_name_at_the_end_of_a_sentence_is_a_name_word_repair():
+    b = lc.bundle("en")
+    for word in ("Ike.", "Sia.", "Oe.", "Uab.", "Ood.", "Ohg."):
+        assert lc.legal_form(word, b) is None, word
+    assert lc.is_name_word("Ike.", b) and lc.is_name_word("Sia.", b)
+
+
+def test_l04_the_forms_with_full_stops_inside_repair_control():
+    b = lc.bundle("en")
+    for word in ("I.K.E.", "IKE", "IKE.", "S.I.A.", "O.E.", "U.A.B", "OOD"):
+        assert lc.legal_form(word, b) == "weak", word
+
+
+# --------------------------------------------------------------- L24, L25: capitals and long appended tables
+
+def test_l24_a_list_in_the_capitals_of_a_heading_repair():
+    assert _numbers("APPLICATIONS NOS. 11111/00 AND 22222/00\nThe case.\n") == ["11111/00", "22222/00"]
+    assert _numbers("APPLICATIONS NOS. 11111/00, 22222/00 AND NO. 33333/01\n") == ["11111/00", "22222/00", "33333/01"]
+
+
+def test_l25_a_table_of_more_than_600_lines_repair():
+    rows = "".join(f"{i}. | {10000 + i}/0{i % 10} | 01/02/2003 | applicant\n" for i in range(1, 801))
+    assert len(_numbers("No. | Application no. | Lodged on | Applicant\n" + rows)) == 800
+    # one cell on each line: four lines for one row
+    cells = "".join(f"{i}.\n{20000 + i}/1{i % 10}\n01/02/2013\napplicant\n" for i in range(1, 401))
+    assert len(_numbers("No.\nApplication no.\nLodged on\nApplicant\n" + cells)) == 400
+
+
+def test_l25_a_head_on_every_second_line_is_read_once_repair(monkeypatch):
+    # the head row again inside a table that is still read starts no second reading: each line is matched once
+    calls = []
+
+    class Probe:
+        def __init__(self, rx):
+            self._rx = rx
+
+        def match(self, text, pos, endpos):
+            calls.append(pos)
+            return self._rx.match(text, pos, endpos)
+
+    monkeypatch.setattr(dr, "_APP_ROW_RE", Probe(dr._APP_ROW_RE))
+    text = "No. | Application no.\n" + "".join(f"{10000 + i}/05\nApplication no.\n" for i in range(1, 2001))
+    assert len(_numbers(text)) == 2000
+    assert len(calls) <= 2 * 2000 + 2, len(calls)
+
+
+def test_l25_the_table_still_ends_repair_control():
+    text = "Application no. | Applicant\n12345/05 | A\n" + "a line of the text\n" * 20 + "23456/06 was paid\n"
+    assert _numbers(text) == ["12345/05"]
