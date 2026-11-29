@@ -61,7 +61,8 @@ def test_l06_a_dictionary_word_surname_after_a_rank_is_a_person():
 
 def test_l06_control_a_rank_word_and_a_noun_of_legal_english_is_no_person():
     b = lc.bundle("en")
-    for word in ("Punishment", "Crimes", "Sector", "Assembly", "Plan"):
+    for word in ("Punishment", "Crimes", "Sector", "Assembly", "Plan", "Medicine", "Contractor", "Bedroom", "Tier",
+                 "Selection", "Concentration", "Dining"):
         assert lc._rank_noun(word, b)
     out, spans = _mask("The Committee on Corporal Punishment met. The Major Crimes unit and the Private Sector "
                        "were heard.\n")
@@ -81,6 +82,9 @@ def test_l06_a_dictionary_word_surname_after_initials_before_a_comma_or_a_verb()
 def test_l06_control_a_new_sentence_after_initials_is_no_surname():
     text = "Three of them were injured, including L.L. According to the medical report, L.L. had a bruise.\n"
     assert not [text[s:e] for s, e in enr2.dotted_initial_names(text) if "According" in text[s:e]]
+    for text in ("The draft is followed by Schedules A, B and C. Pagination in this copy matches the original.\n",
+                 "The note was written by Ilmar Brannick (brief) and T. Corrected in this draft: the second line.\n"):
+        assert enr2.dotted_initial_names(text) == [], text
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -202,6 +206,10 @@ def test_l11_the_letter_of_a_person_is_not_spread_to_the_mark_of_a_judge():
     assert len(spans) == 2  # "Mr J" and "questioned J."
     text = "Mr J was heard in private. Neither J. nor the applicant was present. As J. opposed it, the case ended.\n"
     assert _rule(text, "PERSON").count("J") == 3
+    # a given name and the initial of the surname is no judge: the letter of "Ms W" is still spread
+    text = "Ms W was heard in private. The note was sent to Zalvina W. The next day Zalvina J. replied to Mr J.\n"
+    people = _rule(text, "PERSON")
+    assert "Zalvina W" in people or people.count("W") == 2
 
 
 def test_l11_nothing_is_learned_on_protected_text():

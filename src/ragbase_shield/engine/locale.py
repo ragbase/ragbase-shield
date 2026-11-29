@@ -699,15 +699,34 @@ def _rank_noun(word: str, b: "Bundle", _nouns: frozenset = frozenset("""
     records franchise account accounts netting trust servicer contract contracts document documents training safety
     fees table court courts sale sales statement statements report reports duties duty powers power responsibilities
     functions function role roles position positions appointment appointments elect designate emeritus
-""".split())) -> bool:
+    medicine dentistry education studies science sciences arts engineering management administration insurance
+    healthcare health hospital hospitals school schools college university bedroom suite bathroom degree degrees
+    thesis programme program course courses contractor contractors builder store stores merchandise league road
+    hire residence wealth use room car vehicle vehicles land housing tenancy tenancies medical dental cadet
+    cadets candidate candidates budget revenue expenses costs cost income tax taxes ledgers journal journals
+    inspection inspections audit audits review reviews update updates discussion points enquiries
+    inquiry inquiries questions feedback knowledge consensus strike strikes purpose purposes
+    tier tiers level levels grade grades band bands category categories group groups team teams unit units
+    department departments office offices dining planning building buildings counselling counseling nursing
+    teaching trading lending funding staffing reporting accounting manufacturing marketing sentencing policing
+    licensing listing pricing billing briefing filing ruling rulings findings proceedings pleadings holdings
+""".split()), _suffixes: tuple = ("tion", "tions", "sion", "sions", "ment", "ments", "ness", "ship", "ism")) -> bool:
     """``word`` after a rank word makes a common phrase of legal English, no person ("Corporal Punishment", "Major
     Crimes", "Private Sector", "General Assembly", "Master Plan"). Fix of the round 3 review (L06): a closed list of
-    the nouns that follow a rank word in legal and business English, in place of every word of the public
-    dictionary. A surname that is also a dictionary word ("Major <surname>") is a person again; a word that is a
-    first name or a surname-like common word is never such a noun."""
+    the nouns that follow a rank word in legal and business English, and the dictionary words with the ending of an
+    abstract noun ("Private Selection", "General Management": no surname has that form), in place of every word of
+    the public dictionary. A surname that is also a dictionary word ("Major <surname>") is a person again; a word
+    that is a first name or a surname-like common word is never such a noun."""
     low = _low(word)
-    return word[:1].isupper() and not word.isupper() and low not in b.all_first_names \
-        and low not in b.common_words and low not in b.surname_role and low in _nouns
+    if not word[:1].isupper() or word.isupper() or low in b.all_first_names or low in b.common_words:
+        return False
+    if low in _nouns:
+        return True
+    if len(low) > 6 and low.endswith(_suffixes):
+        from . import en_cross_guard  # local: en_cross_guard imports this module
+
+        return en_cross_guard.dictionary_word(low)
+    return False
 # 0.4.5 (close-out of round 2, N9): ordinal words that start US bank names ("Second ... Bank, N.A.")
 _ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
                             "tenth", "eleventh", "twelfth"})

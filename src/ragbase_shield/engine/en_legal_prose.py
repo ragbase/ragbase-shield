@@ -420,14 +420,22 @@ def _place_letter(text: str, s: int) -> bool:
     return w in _PLACE_NOUNS
 
 
-def _after_capital_word(text: str, s: int) -> bool:
-    """A capitalised word that is no person word and no courtesy title stands right before ``s``, one space between
-    them ("<Surname> J."): the mark of a judge after the name, not the initial of a person of the file."""
-    if s < 2 or text[s - 1] not in " \u00a0" or not text[s - 2].isalpha():
+# The single letters that the law reports write after the surname of a judge ("<Surname> J.", "<Surname> P.",
+# "<Surname> C.", "<Surname> B."): Justice, President, Chancellor, Baron.
+_JUDGE_LETTERS = frozenset("JPCB")
+
+
+def _judge_mark(text: str, s: int) -> bool:
+    """The letter at ``s`` is the mark of a judge after a surname ("<Surname> J."), not the initial of a person of
+    the file: one of the judicial letters, right after a capitalised word that is no first name of the lexicon
+    ("<Given name> J." is a given name and the initial of the surname), no person word, no courtesy title and no
+    first word of a sentence ("Neither J. nor ...", "As J. said")."""
+    if text[s:s + 1] not in _JUDGE_LETTERS or s < 2 or text[s - 1] not in " \u00a0" or not text[s - 2].isalpha():
         return False
     w, k = _word_before(text, s)
+    b = _bundle()
     return text[k:k + 1].isupper() and w not in _PERSON_NOUNS and w not in _COURTESY_LOW \
-        and w not in _bundle().stopwords  # "Neither J. nor ...", "As J. said": the first word of a sentence
+        and w not in b.stopwords and w not in b.all_first_names
 
 
 _SHORT_NUMBER_BEFORE_RE = re.compile(r"(?<![\d.,/])\d{1,3}[ \u00a0]*$")
@@ -582,7 +590,7 @@ def _context_initials(text: str, out: list, known: set, prot=None) -> None:
     for s, e, g, kind, ok in found:
         if not (ok or g in known and g not in _NOT_CAP_INITIALS):
             continue
-        if kind == "single" and not ok and (_word_before(text, s)[0] in _DETERMINERS or _after_capital_word(text, s)):
+        if kind == "single" and not ok and (_word_before(text, s)[0] in _DETERMINERS or _judge_mark(text, s)):
             continue  # "the B.": no person; review L11: "<Surname> J.": the mark of a judge, not the "J" of "Mr J"
         end = e - 1 if text[e - 1] == "." else e
         out.append((s, end, "PERSON", "context_initials"))

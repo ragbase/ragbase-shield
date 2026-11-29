@@ -417,6 +417,11 @@ _ABBREV_AFTER_RE = re.compile(r"\.[ \t]*(?:[A-Z]\.|§|\d|(?:Law|Code|Rules?|Proc
 # preposition that follows a name ("J. Marsh was arrested", "J. Marsh of Leeds"). Only a word that hardly ever
 # follows a surname is one: an article, a pronoun, "to".
 _SENTENCE_GOES_ON_RE = re.compile(r"[ \t]+(?:to|the|he|she|it|they|a|an|there|this|these|his|her|its|their)[ \t]")
+# A dictionary word with the ending of a past participle or of an abstract noun ("Corrected in this draft",
+# "Pagination in this copy") is no surname: for it the wider signs hold (a function word, a colon, the line end).
+_NO_SURNAME_ENDINGS = ("tion", "tions", "sion", "sions", "ment", "ments", "ness", "ship", "ism")
+_WORD_GOES_ON_RE = re.compile(r"[ \t]*(?:;|:|\n|$|(?:to|the|of|that|he|she|it|they|in|on|at|a|an|as|there|this|these|his|"
+                              r"her|its|their|was|were|is|are|had|has|not)[ \t])")
 
 
 def _sentence_after_initials(text: str, e: int, sur_low: str, b) -> bool:
@@ -427,7 +432,14 @@ def _sentence_after_initials(text: str, e: int, sur_low: str, b) -> bool:
         return False
     from . import en_cross_guard  # local: en_cross_guard imports locale
 
-    return en_cross_guard.dictionary_word(sur_low) and _SENTENCE_GOES_ON_RE.match(text, e) is not None
+    if not en_cross_guard.dictionary_word(sur_low):
+        return False
+    if _SENTENCE_GOES_ON_RE.match(text, e) is not None:
+        return True
+    if len(sur_low) > 6 and (sur_low.endswith(_NO_SURNAME_ENDINGS) or sur_low.endswith("ed")
+                             and not sur_low.endswith("eed")):
+        return _WORD_GOES_ON_RE.match(text, e) is not None
+    return False
 
 
 _SECOND_SURNAME_RE = re.compile(r"[ \t]((?:Ma?c|O['’])?[" + _UC + r"][\w'’]*(?:-[" + _UC + r"][\w'’]*)?)(?![\w'’\-]|\.\w)")
