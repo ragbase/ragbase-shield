@@ -280,6 +280,24 @@ def _compact(group: str) -> str:
     return re.sub(r"[ \u00a0]", "", group).rstrip(".")
 
 
+# Fix of the round 3 review (L19): the rank words that are also ordinary adjectives of English ("private shares",
+# "major roads").
+_ADJECTIVE_RANKS = frozenset({"Private", "Major"})
+
+
+def _rank_letter_is_no_initial(title: str, m) -> bool:
+    """Review L19, for a rank word and a capital letter (``m`` of ``_TITLE_LETTER_RE``). The pronoun "I" alone is
+    no initial ("As Judge I held that ..."): a capitalised word must follow it ("Judge I <Surname>"). After
+    "Private" and "Major", which are also adjectives, the word after the letter is tested as a word: a noun that
+    follows a rank word in legal and business English (``locale._rank_noun``) makes the whole group a class or a
+    category ("Private A Shares", "Major A Roads"), no person. A surname that is also a dictionary word stays a
+    person ("Major B <Surname>")."""
+    sur = m.group("sur")
+    if sur and not sur.isupper():
+        return title in _ADJECTIVE_RANKS and lc._rank_noun(sur, _bundle())
+    return m.group("ini") == "I"
+
+
 def _title_initials(text: str, out: list, known: set, prot=None) -> None:
     b = _bundle()
     for t in _TITLE_ANY_RE.finditer(text):
@@ -298,6 +316,8 @@ def _title_initials(text: str, out: list, known: set, prot=None) -> None:
                 known.add(_compact(ini))
                 continue
         m = _TITLE_LETTER_RE.match(text, t.end())
+        if m is not None and not courtesy and _rank_letter_is_no_initial(title, m):
+            continue  # review L19: "As Judge I held", "Private A Shares", "Major A Roads"
         if m is not None:
             sur = m.group("sur")
             if sur:
@@ -324,12 +344,46 @@ _TRAIL_INI_RE = re.compile(_SP + r"(?P<ini>[^\W\d_]{1,3})\.(?![\w'’])")
 _WORD_BACK_RE = re.compile(r"(" + _WORD + r")\.?" + _SP + r"{1,2}$")
 
 
+_GIVEN_SHAPE_RE = re.compile(r"[" + _UC + r"][" + _LC + r"]{2,}(?:[\-‐‑'’][" + _UC + r"]?[" + _LC + r"]+)*")
+
+
+def _unlisted_given(text: str, words: list, m) -> Optional[int]:
+    """Review L41: the start of a given name outside the lexicon before a trailing initial, or None. ``words``:
+    the capitalised words back from the initial (nearest first). The nearest word must have the shape of a name
+    (a capital and small letters, three letters or more) and be no English word, place, role or known acronym. The
+    pair must stand where a person stands (a person word before it, a verb of a person, a possessive or a relative
+    after it). The letter that the law reports write after the surname of a judge ("<Surname> J.") needs the
+    person word before it; a determiner before the pair makes it a thing."""
+    b = _bundle()
+    start = None
+    for ws, word in words:
+        low = _low(word)
+        if _GIVEN_SHAPE_RE.fullmatch(word) is None or low in b.places or low in b.roles or low in b.legal_terms or low in b.org_generic \
+                or low in b.org_suffixes or low in _PERSON_NOUNS or _known_acronym(word) or _english_word(word) \
+                or _TREATY_ADJ_LIKE.fullmatch(word) or _public_name([word]) or _foreign_public_word(word):
+            break
+        start = ws
+    if start is None:
+        return None
+    w, _k = _word_before(text, start)
+    if w in _DETERMINERS or w in _LETTER_LABELS or _place_letter(text, start):
+        return None
+    s, e = start, m.end("ini") + 1
+    person_before = w in _PERSON_NOUNS and not _possessive_before(text, start)
+    if m.group("ini") == "J":
+        return start if person_before else None
+    return start if person_before or _person_place(text, s, e, True) else None
+
+
 def _trailing_initial(text: str, out: list) -> None:
     b = _bundle()
     for m in _TRAIL_INI_RE.finditer(text):
         ini = m.group("ini")
         if not ini[:1].isupper() or (len(ini) > 1 and not ini[1:].islower()) or ini + "." in _NOT_INITIALS:
             continue  # "Commission No.": an abbreviation, not the initial of a surname
+        if len(ini) > 1 and (_EU_FORM_FULL_RE.fullmatch(ini + ".") or _EU_FORM_FULL_RE.fullmatch(ini)
+                             or lc.legal_form(ini + ".", b) or lc.legal_form(ini, b)):
+            continue  # review L38: "<Given name> Kft.", "<Given name> Zrt.": a legal form, the company rules read it
         if _name_like_next(_word_after(text, m.end())):
             continue  # "Zalvina B. Kaya": a middle initial, the name rules take the whole name
         if _CASE_V_AFTER_RE.match(text, m.end()):
@@ -347,8 +401,9 @@ def _trailing_initial(text: str, out: list) -> None:
             if low in _COURTESY_LOW and word[:1].isupper():
                 titled = True
                 break
-            if words and w.group(0).rstrip(" \u00a0\uf020").endswith("."):
-                break  # "residing at Everett. Commission No.": a full stop ends the sentence before the name
+            if w.group(0).rstrip(" \u00a0\uf020").endswith("."):
+                break  # "residing at Everett. Commission No.": a full stop ends the sentence before the name.
+                # Review L21: also for the first word back ("... met <Given name>. B. The facts": two sentences)
             if not word[:1].isupper() or word.isupper() or low in b.titles or low in b.months_days \
                     or low in b.stopwords or lc.legal_form(word, b) or low in _LETTER_LABELS:
                 break
@@ -359,7 +414,13 @@ def _trailing_initial(text: str, out: list) -> None:
         first_start, first = words[-1]
         if not titled:
             if _low(first) not in b.all_first_names or _english_word(first):
-                continue  # "Annex B.", "Grade A.": a label and a letter
+                # "Annex B.", "Grade A.": a label and a letter. Review L41: a given name that is not in the lexicon
+                # ("Zalvina B. stated") is read when the word next to the initial is no word of English, no
+                # place and no acronym, and the pair stands where a person stands
+                got = _unlisted_given(text, words, m)
+                if got is None:
+                    continue
+                first_start = got
         out.append((first_start, m.end("ini"), "PERSON", "trailing_initial"))
 
 
@@ -475,6 +536,27 @@ def _person_before_bracket(text: str, s: int) -> bool:
     return w in _PERSON_NOUNS and not _possessive_before(text, k)
 
 
+_ABBR_AFTER_NAME_RE = re.compile(r"[^\W\d_][\w'’\-]*,?" + _SP + r"{1,2}$")
+
+
+def _abbreviation_place(text: str, s: int) -> bool:
+    """A group of the abbreviation list at ``s`` stands where the abbreviation stands: after a determiner ("a
+    J.D.", "the S.A."), or right after a capitalised word that is no first word of a sentence, with or without a
+    comma ("<name>, M.D.", "<name> S.A."): a degree or a legal form after a name."""
+    w, k = _word_before(text, s)
+    if not w:
+        return False
+    if w in _DETERMINERS:
+        return True
+    if not text[k:k + 1].isupper() or _ABBR_AFTER_NAME_RE.search(text, max(0, s - 60), s) is None:
+        return False
+    b = _bundle()
+    if w in b.stopwords or w in _PERSON_NOUNS or w in _COURTESY_LOW:
+        return False
+    comma = text[:s].rstrip(" \u00a0").endswith(",")
+    return comma or w in b.all_first_names or not _english_word(w)  # "Yesterday J.D. said": a sentence start
+
+
 def _context_initials(text: str, out: list, known: set, prot=None) -> None:
     """Rule 3: dotted groups ("A.K."), single dotted capitals ("B.") and capital groups ("DM"). ``prot(s, e)``:
     the place is protected legal text (a citation, a court); nothing is read or learned there."""
@@ -487,8 +569,11 @@ def _context_initials(text: str, out: list, known: set, prot=None) -> None:
             s, e = m.start("g"), m.end("g")
             if _excluded_letter(text, s, e) or prot is not None and prot(s, e):
                 continue
-            if not _initials_ok(g) and not _strong_person_place(text, s, e):
-                continue  # "U.S.", "P.M.": an abbreviation, unless a person word stands with it
+            if not _initials_ok(g) and not _strong_person_place(text, s, e) \
+                    and (_compact(g) not in known or _abbreviation_place(text, s)):
+                continue  # "U.S.", "P.M.": an abbreviation, unless a person word stands with it. Review L13: or
+                # unless a courtesy title already gave that group to a person of this text ("Mr J.D." ... "J.D.
+                # said"); the degree or the form after a name or a determiner stays an abbreviation
             found.append([s, e, _compact(g), "dotted", _compact(g) in known or _person_place(text, s, e, True)])
         for m in _SINGLE_RE.finditer(text):
             g = m.group("g")
@@ -676,9 +761,43 @@ def _person_name_ok(words: list[str], strict_first: bool = True) -> bool:
         return False
     if all(_low(w) in b.places for w in caps):
         return False
+    # Fix of the round 3 review (L32): an adjective of nationality first ("the victims, Ruritanian Cypriots"), the
+    # head word of a public body ("the prosecutor, <Town> Regional Court") or the word for a court or a public
+    # office in its own language ("the prosecutor, Tribunale di <Town>") is no person. A given name of the lexicon
+    # with one word of a public body after it stays a person ("a neighbour, <Given name> House").
+    if flow not in b.all_first_names and _TREATY_ADJ_LIKE.fullmatch(caps[0]):
+        return False
+    if any(_low(w) in _PUBLIC_HEADS for w in caps) and not (len(caps) == 2 and flow in b.all_first_names
+                                                           and flow not in _PUBLIC_HEADS):
+        return False
+    if any(_foreign_public_word(w) for w in caps):
+        return False
     if len(caps) == 1 and flow not in b.all_first_names and (flow in b.places or _english_word(caps[0])):
         return False
     return True
+
+
+# Fix of the round 3 review (L32): the words for a court, a prosecution office or a ministry in the languages of
+# the EU member states, as the judgments cite a body in its own language (the names of the national courts in the
+# lists of the European e-Justice Portal). Closed lists of common nouns; no name of a town or of a person.
+_FOREIGN_PUBLIC_WORDS_RAW = """
+    tribunal tribunale tribunalul tribunaal tribunais cour corte cassation cassazione audiencia juzgado juzgados
+    rechtbank gerechtshof sąd soud súd bíróság törvényszék ítélőtábla kúria judecătoria curtea kohus tiesa teismas
+    sodišče parquet procura procuratura prokuratura prokuratūra fiscalía ministère ministerio ministero ministerium
+    ministerstwo ministerstvo préfecture prefettura questura conseil consiglio consejo conselho
+"""
+_FOREIGN_PUBLIC_ENDINGS = ("gericht", "gerichtshof", "anwaltschaft", "domstol", "domstolen", "oikeus", "rätt",
+                           "rätten", "ratt", "ratten", "kohus", "ministerium")
+
+
+@lru_cache(maxsize=1)
+def _foreign_public_words() -> frozenset:
+    return frozenset(_low(w) for w in _FOREIGN_PUBLIC_WORDS_RAW.split())
+
+
+def _foreign_public_word(word: str) -> bool:
+    low = _low(word)
+    return low in _foreign_public_words() or len(low) > 8 and low.endswith(_FOREIGN_PUBLIC_ENDINGS)
 
 
 _LIST_NEXT_RE = re.compile(r"(?:," + _SP + r"{1,2}(?:and" + _SP + r"{1,2})?|" + _SP + r"{1,2}and" + _SP
@@ -996,7 +1115,8 @@ def _composition(text: str, out: list) -> None:
 # The judges of the senior courts of England and Wales, Ireland and the Commonwealth written with their judicial
 # post-nominal ("Auld LJ", "Hardiman J", "Linden JA", "Lord Woolf MR"; Practice Direction on the citation of judges):
 # the surname is a person, the post-nominal stays readable.
-_POST_GATE_RE = re.compile(r"[a-z][ \u00a0](?:LJJ|LJ|JA|JJ|CJ|MR|VC|J)\b")
+# (fix of the round 3 review, L34: "JJA" is in the gate too, so a text with that post-nominal only is read)
+_POST_GATE_RE = re.compile(r"[a-z][ \u00a0](?:LJJ|LJ|JJA|JA|JJ|CJ|MR|VC|J)\b")
 _POST_TOKEN_RE = re.compile(r"(?<=[a-z][ \u00a0])(?:LJJ|LJ|JJA|JA|JJ|CJ|MR|VC|J)(?![\w])")
 _POSTNOMINAL_RE = re.compile(
     r"(?<![\w\-'’])(?P<sur>(?:Ma?c|O['’])?[" + _UC + r"][" + _LC + r"'’]+(?:-[" + _UC + r"][" + _LC + r"'’]+)?)" + _SP
@@ -1019,6 +1139,24 @@ _FAMILY_BEFORE_RE = re.compile(
 )
 
 
+_JUDGE_LIST_BEFORE_RE = re.compile(
+    r"(?<![\w\-'’])(?P<sur>(?:Ma?c|O['’])?[" + _UC + r"][" + _LC + r"'’]+(?:-[" + _UC + r"][" + _LC + r"'’]+)?)(?:,"
+    + _SP + r"{1,2}(?:and" + _SP + r"{1,2})?|" + _SP + r"{1,2}and" + _SP + r"{1,2})$")
+_POSSESSIVE_END_RE = re.compile(r"(?:['’]s|s['’]|['’])$")
+# Fix of the round 3 review (L34): the words for a people, a faith or a way of life that stand before "family" as an
+# adjective and are not adjectives of nationality of the list above ("the Yazidi family", "the Bedouin family").
+# Closed list of group words of the Court's judgments and of the reports of the UN treaty bodies; the words that
+# the English dictionary holds are already left readable by the word test.
+_GROUP_WORDS = frozenset("""
+    yazidi yezidi alevi sunni shia shiite shi'ite druze coptic bahai baha'i ahmadi ahmadiyya hazara pashtun
+    rohingya uighur uyghur tibetan sinhalese hutu tutsi igbo yoruba oromo tigrayan zulu xhosa maasai tuareg berber
+    amazigh bedouin basque flemish walloon frisian sorbian bosniak pomak gagauz ossetian abkhaz abkhazian
+    circassian assyrian chaldean maronite mennonite amish quaker hasidic haredi ashkenazi sephardi sephardic
+    hindu sikh buddhist zoroastrian mormon protestant anglican lutheran pentecostal evangelical adventist roma
+    romani romany sinti ashkali maori inuit aboriginal indigenous hmong kurdish
+""".split())
+
+
 def _judges_roles_families(text: str, out: list, words: list) -> None:
     b = _bundle()
     posts = [p.start() for p in _POST_TOKEN_RE.finditer(text)] if _POST_GATE_RE.search(text) else []
@@ -1035,6 +1173,21 @@ def _judges_roles_families(text: str, out: list, words: list) -> None:
                                                          and low not in b.all_first_names):
                 continue  # "Paragraph J", "Section MR": an ordinary word before the letters
             out.append((m.start("sur"), m.end("sur"), "PERSON", "judge_postnominal"))
+            if m.group("post") in ("LJJ", "JJ", "JJA"):
+                # review L34: a plural post-nominal names two or more judges ("<Surname>, <Surname> and <Surname>
+                # JJA"): the surnames before "and" and before the commas are judges too
+                pos = m.start("sur")
+                for _n in range(3):
+                    x = _JUDGE_LIST_BEFORE_RE.search(text, max(0, pos - 50), pos)
+                    if x is None:
+                        break
+                    s2 = x.group("sur")
+                    l2 = _low(s2)
+                    if l2 in b.stopwords or l2 in b.months_days or l2 in _LETTER_LABELS or l2 in b.places \
+                            or _english_word(s2) and l2 not in b.common_words and l2 not in b.all_first_names:
+                        break
+                    out.append((x.start("sur"), x.end("sur"), "PERSON", "judge_postnominal"))
+                    pos = x.start("sur")
     if "udge" in text or "egistrar" in text or "resident" in text or "urisconsult" in text:
         for m in _ROLE_AFTER_RE.finditer(text):
             e = m.start()
@@ -1050,11 +1203,18 @@ def _judges_roles_families(text: str, out: list, words: list) -> None:
         m = _FAMILY_BEFORE_RE.search(text, max(0, ws - 50), ws)
         if m is not None:
             sur = m.group("sur")
+            # review L34: a possessive is no part of the surname ("the Minister's family", "the Claimant's
+            # household"): the word is tested without it, and only the word is masked
+            poss = _POSSESSIVE_END_RE.search(sur)
+            if poss is not None:
+                sur = sur[:poss.start()]
             low = _low(sur)
-            if low in b.stopwords or low in b.places or _english_word(sur) and low not in b.common_words \
-                    or _TREATY_ADJ_LIKE.fullmatch(sur):
-                continue  # "the royal family", "the Turkish family"
-            out.append((m.start("sur"), m.end("sur"), "PERSON", "family_name"))
+            if len(sur) < 2 or low in b.stopwords or low in b.places or _english_word(sur) and low not in b.common_words \
+                    or _TREATY_ADJ_LIKE.fullmatch(sur) or low in _GROUP_WORDS:
+                continue  # "the royal family", "the Turkish family"; review L34: "the Yazidi family"
+            if poss is not None and (low in b.roles or low in b.titles or low in _PERSON_NOUNS or _public_name([sur])):
+                continue
+            out.append((m.start("sur"), m.start("sur") + len(sur), "PERSON", "family_name"))
 
 
 # ---------------------------------------------------------------------------
@@ -1072,6 +1232,30 @@ _FIRM_RE = re.compile(
 )
 _FIRM_KIND_WORDS = frozenset({"solicitors", "lawyers", "attorneys", "advocates", "advisers", "solicitor", "lawyer",
                               "adviser", "barrister"})
+
+
+_FIRM_SPLIT_RE = re.compile(r"," + _SP + r"{1,2}(?:(?:and|&)" + _SP + r"{1,2})?|" + _SP + r"{1,2}(?:and|&)" + _SP + r"{1,2}")
+
+
+def _lawyer_names(firm: str) -> Optional[list[tuple[int, int]]]:
+    """Review L33: the parts of ``firm`` when it is a list of two or more persons, each written with a given name
+    of the lexicon first and one or two more name words ("Ayla Kaya and Deniz Brannick"); None for a firm (a list
+    of surnames, "Kaya, Brannick and Olminsky", or one name)."""
+    b = _bundle()
+    parts: list[tuple[int, int]] = []
+    pos = 0
+    for g in list(_FIRM_SPLIT_RE.finditer(firm)) + [None]:
+        end = g.start() if g is not None else len(firm)
+        parts.append((pos, end))
+        pos = g.end() if g is not None else end
+    if len(parts) < 2:
+        return None
+    for a, z in parts:
+        pw = re.findall(_WORD, firm[a:z])
+        if not 2 <= len(pw) <= 3 or _low(pw[0]) not in b.all_first_names or _low(pw[0]) in b.stopwords \
+                or any(lc.legal_form(w, b) or _low(w) in b.org_suffixes or _low(w) in b.org_generic for w in pw):
+            return None
+    return parts
 
 
 def _firms(text: str, out: list, words: list) -> None:
@@ -1098,6 +1282,13 @@ def _firms(text: str, out: list, words: list) -> None:
         if m.group("by") and not m.group("kind").endswith("s"):
             continue  # "represented by Ayla Kaya, a lawyer practising in ...": a person
         if all(_english_word(x) or _low(x) in b.places for x in fw):
+            continue
+        people = _lawyer_names(firm) if m.group("by") else None
+        if people:
+            # review L33: "represented by <Given name> <Surname> and <Given name> <Surname>, lawyers practising in
+            # ...": two or more persons, each a PERSON, never one firm
+            for a, z in people:
+                out.append((m.start("firm") + a, m.start("firm") + z, "PERSON", "lawyer_name"))
             continue
         out.append((m.start("firm"), m.end("firm"), "ORG", "law_firm"))
 
@@ -1697,6 +1888,9 @@ def _addr_part_ok(seg: str) -> bool:
 _HOUSE_NUMBER_END_RE = re.compile(r"(?:at|in|on|to|from|is)" + _SP + r"+(\d{1,5}[A-Za-z]?(?:[\-/]\d{1,4})?)" + _SP + r"*$")
 
 
+_ADDR_PART_MAX = 200  # characters: the longest part of an address between two commas
+
+
 def eu_address_spans(text: str) -> list[tuple[int, int]]:
     """Street addresses of the EU texts: after a registered-office or residence cue, or before the country that ends
     them ("Kuitukatu 4, 53500 Lappeenranta, Finland", "41, rue des Glaïeuls, L-1628 Luxembourg"). Only an address
@@ -1719,9 +1913,12 @@ def eu_address_spans(text: str) -> list[tuple[int, int]]:
         parts: list[tuple[int, int]] = []
         pos = m.start()
         while len(parts) < 6:
-            k = text.rfind(",", 0, pos)
-            line = text.rfind("\n", 0, pos)
-            start = max(k, line) + 1
+            # review L42: one part of an address is short, so the search back for its start is bounded (a text of
+            # one long line with many country names no longer costs a scan back to its start each time)
+            low = max(0, pos - _ADDR_PART_MAX)
+            k = text.rfind(",", low, pos)
+            line = text.rfind("\n", low, pos)
+            start = max(k, line) + 1 if k >= 0 or line >= 0 or low == 0 else low
             if start >= pos:
                 break
             seg = text[start:pos]
@@ -1777,6 +1974,36 @@ def _eu_company_matches(text: str) -> list:
     return out
 
 
+_AG_BEFORE_RE = re.compile(
+    r"(?:Advocates?" + _SP + r"+General|Opinions?" + _SP + r"+(?:of|by|delivered" + _SP + r"+by)|(?<![\w])per)" + _SP
+    + r"+(?:" + _COURTESY + r"\.?" + _SP + r"+)?$")
+_AG_AFTER_RE = re.compile(
+    r"(?:['’]s?)?" + _SP + r"+Opinion(?![\w])|,?" + _SP + r"+in" + _SP + r"+(?:his|her|their|the|an)" + _SP
+    + r"+Opinion(?![\w])|" + _SP + r"+opined(?![\w])")
+_AG_VERB_AFTER_RE = re.compile(
+    r"(?:" + _SP + r"+(?:also" + _SP + r"+)?(?:said|observed|noted|stated|considered|concluded|proposed|suggested|"
+    r"explained|pointed|took|recalled|emphasised|emphasized|advised|recommended|expressed)(?![\w])"
+    r"[^.;\n]{0,60}?(?<![\w])(?:his|her|the)" + _SP + r"+Opinion(?![\w])(?!" + _SP + r"+of(?![\w])))")
+_STATE_ZIP_AFTER_RE = re.compile(r",?" + _SP + r"{0,2}(?:\d{5}(?:-\d{4})?(?![\d\w])|USA(?![\w])|U\.S\.A?\.?|United"
+                                 + _SP + r"+States)")
+_STREET_PART_BEFORE_RE = re.compile(r"(?:\d[^,\n]{0,40}|(?<![\w])(?:in|near|outside)),?" + _SP + r"{1,2}$")
+
+
+def _advocate_general_place(text: str, s: int, e: int) -> bool:
+    """A judicial word stands with "<Surname> AG" (name from ``s``, form to ``e``): the office or "Opinion of"
+    right before the name, "Opinion" right after the form, or a verb of what an Advocate General does after the
+    form with "his Opinion", "her Opinion" or "the Opinion" in the same clause (not "the Opinion of" another)."""
+    return _AG_BEFORE_RE.search(text, max(0, s - 40), s) is not None or _AG_AFTER_RE.match(text, e) is not None \
+        or _AG_VERB_AFTER_RE.match(text, e) is not None
+
+
+def _state_code_place(text: str, s: int, e: int) -> bool:
+    """", NV" after a town (name from ``s``, code to ``e``) is the code of a State: a ZIP code or the country
+    follows it, or the part before the town is a street line or a word of place ("in <Town>, NV")."""
+    return _STATE_ZIP_AFTER_RE.match(text, e) is not None \
+        or _STREET_PART_BEFORE_RE.search(text, max(0, s - 48), s) is not None
+
+
 def _eu_companies(text: str, out: list, prot=None) -> None:
     b = _bundle()
     names: list[tuple[int, int, str]] = []
@@ -1807,6 +2034,22 @@ def _eu_companies(text: str, out: list, prot=None) -> None:
         words = [t.group() for t in toks[cut:]]
         caps = [w for w in words if w[:1].isupper()]
         lows = [w for w in words if not w[:1].isupper() and w.lower() not in _NAME_CONNECTORS]
+        form0 = m.group("form")
+        if form0 == "NV" and "," in m.group("sep") and _state_code_place(text, s, m.end("form")):
+            continue  # review L16: "12 Larch Road, <Town>, NV 89501": the code of a State after a town
+        if form0 == "AG" and "," not in m.group("sep"):
+            # review L16: "Advocate General <Surname> AG", "<Surname> AG's Opinion": the surname of an Advocate
+            # General with the short form of the office after it, never a company. The surname is a person, as the
+            # surname of a judge before a judicial post-nominal; nothing is learned as a short name of a company
+            k = cut
+            while k < len(toks) - 1 and toks[k].group() in ("Advocate", "Advocates", "General", "First"):
+                k += 1
+            s_ag = m.start("name") + toks[k].start()
+            rest = [t.group() for t in toks[k:]]
+            if 1 <= len(rest) <= 3 and all(w[:1].isupper() or w.lower() in _NAME_CONNECTORS for w in rest) \
+                    and (k > cut or _advocate_general_place(text, s_ag, m.end("form"))):
+                out.append((s_ag, m.end("name"), "PERSON", "advocate_general"))
+                continue
         if lows and (any(_english_word(w) for w in lows) or not words[-1][:1].isupper() and len(lows) > 1):
             continue  # "the shares of the company SA": an English word in small letters is no part of a name
         if not caps or _public_name(caps) or all(_low(w) in b.places or _TREATY_ADJ_LIKE.fullmatch(w) for w in caps):
@@ -1861,6 +2104,7 @@ _OPERATIVE_WORDS = frozenset({"orders", "declares", "dismisses", "annuls", "rule
 # ---------------------------------------------------------------------------
 
 _EU_FORM_GATE_RE = re.compile(r"(?<![\w])(?:" + _EU_FORMS + r")(?![\w])(?![\-‐‑]\d)")
+_EU_FORM_FULL_RE = re.compile(_EU_FORMS)
 
 
 def _protected_test(protected):

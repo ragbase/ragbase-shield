@@ -444,3 +444,237 @@ def test_l28_control_us_and_uk_addresses_are_left_to_the_english_rules():
     text = ("The tenant, residing at 1408 Fernhill Loop NE, Lake Stevens, WA 98258, replied. The agent is based "
             "at 12 Kestrel Road, Leeds LS1 4AB.\n")
     assert _cue_addresses(text) == []
+
+
+# ==============================================================================================================
+# Part B of the group "prose": L13, L16, L19, L21, L32, L33, L34, L38, L41, L42
+# ==============================================================================================================
+
+def _spans(text: str):
+    return [(k, r, text[s:e]) for s, e, k, r in enlp.rule_spans(text)]
+
+
+def _by_rule(text: str, rule: str):
+    return [v for _k, r, v in _spans(text) if r == rule]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L13: a group of the abbreviation list that a courtesy title gave to a person
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l13_an_abbreviation_group_that_a_title_gave_to_a_person_is_read_alone():
+    text = "Mr J.D. arrived at noon. Later J.D. said that the door was open.\n"
+    assert _by_rule(text, "context_initials").count("J.D") >= 2
+    out, _spans_ = _mask(text)
+    assert "J.D" not in out
+
+
+def test_l13_control_the_degree_and_the_abbreviation_stay_readable():
+    text = "Mr J.D. arrived at noon. Dr Mira Olvent, J.D., signed the letter. He holds a J.D. from the university.\n"
+    out, _spans_ = _mask(text)
+    assert ", J.D.," in out and "a J.D. from" in out
+    # without a title nothing makes the group a person
+    assert _rule("The U.S. said nothing. The M.D. is a degree of medicine.\n", "PERSON") == []
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L16: "<Surname> AG" of an Advocate General; ", NV" after a town
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l16_the_surname_of_an_advocate_general_is_no_company():
+    for text, name in (
+        ("Brannwick AG's Opinion was delivered on 3 May 2029.\n", "Brannwick"),
+        ("As Dorrancourt AG observed in point 40 of his Opinion, the rule is clear.\n", "Dorrancourt"),
+        ("In that case Advocate General Van Brannwick AG noted the point.\n", "Van Brannwick"),
+        ("That follows from the Opinion of Tavrekson AG in that case.\n", "Tavrekson"),
+    ):
+        assert _rule(text, "ORG") == [], text
+        assert _rule(text, "PERSON") == [name], text
+
+
+def test_l16_the_code_of_a_state_after_a_town_is_no_legal_form():
+    text = "The office is at 12 Larch Road, Hendervale, NV 89501. He lives in Marlowick, NV.\n"
+    assert _rule(text, "ORG") == []
+
+
+def test_l16_control_a_company_with_that_form_is_still_masked():
+    text = ("The applicant, Kestrelwerk AG, brought an action. Kestrelwerk AG observed that the Opinion of the "
+            "Advocate General was wrong.\n")
+    assert _rule(text, "ORG").count("Kestrelwerk") == 2 and _rule(text, "PERSON") == []
+    assert _rule("The defendant, Tulpenhaven, NV, is a company of Dutch law.\n", "ORG") == ["Tulpenhaven"]
+    assert _rule("Tulpenhaven NV sold the goods.\n", "ORG") == ["Tulpenhaven"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L19: the pronoun "I" and an ordinary noun after a rank word and a letter
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l19_the_pronoun_and_a_class_of_things_after_a_rank_word_are_no_person():
+    text = "As Judge I held that the claim failed. As Witness I saw the car.\n"
+    assert _rule(text, "PERSON") == []
+    out, _spans_ = _mask(text)
+    assert "Judge I held" in out and "Witness I saw" in out
+    text = "The company issued Private A Shares. The Major A Roads were closed.\n"
+    assert _rule(text, "PERSON") == []
+    out, _spans_ = _mask(text)
+    assert "Private A Shares" in out and "Major A Roads" in out
+
+
+def test_l19_control_a_letter_and_a_surname_after_a_rank_word_are_a_person():
+    text = "Private A and Private B testified. Officer M Grainger and Judge I Kaya were present.\n"
+    people = _rule(text, "PERSON")
+    assert "A" in people and "B" in people and "M Grainger" in people and "I Kaya" in people
+    # a surname that is also a dictionary word, after the two rank words that are also adjectives
+    people = _rule("Major B Wood came. Private A Lamb came. Private A Kaya testified.\n", "PERSON")
+    assert people == ["B Wood", "A Lamb", "A Kaya"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L21: the sentence end right before the initial
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l21_a_given_name_at_a_sentence_end_and_a_lettered_heading_are_two_things():
+    text = "She met Ayla. B. The facts of the case are as follows.\n"
+    assert _by_rule(text, "trailing_initial") == []
+    out, _spans_ = _mask(text)
+    assert ". B. The facts" in out
+
+
+def test_l21_control_a_given_name_and_the_initial_of_the_surname():
+    text = "Ms Zalvina B. and Timur Kh. were heard. Ayla B. stated that she left.\n"
+    got = _by_rule(text, "trailing_initial")
+    assert "Zalvina B" in got and "Timur Kh" in got and "Ayla B" in got
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L38: a legal form with a full stop after a given name
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l38_a_legal_form_after_a_given_name_is_no_initial():
+    text = "Viktor Kft. sold the goods. Marta Zrt. bought them. Anna Lda. paid the price.\n"
+    assert _rule(text, "PERSON") == []
+    assert _rule(text, "ORG") == ["Viktor Kft.", "Marta Zrt.", "Anna Lda."]
+    out, _spans_ = _mask(text)
+    assert "Viktor" not in out and "Marta" not in out and "Anna" not in out
+
+
+def test_l38_control_two_small_letters_that_are_no_form_are_an_initial():
+    assert _by_rule("Timur Kh. was heard on the next day.\n", "trailing_initial") == ["Timur Kh"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L41: a given name outside the lexicon before the initial of the surname
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l41_a_given_name_outside_the_lexicon_before_a_trailing_initial():
+    b = lc.bundle("en")
+    for name in ("zalvina", "tavrek"):
+        assert name not in b.all_first_names
+    text = "Zalvina B. stated that she saw the car. Yesterday Tavrek K. said that he left.\n"
+    assert _by_rule(text, "trailing_initial") == ["Zalvina B", "Tavrek K"]
+    out, _spans_ = _mask(text)
+    assert "Zalvina" not in out and "Tavrek" not in out and "Yesterday" in out
+    # a person word before the pair is enough, also for the letter of a judge
+    assert _by_rule("His cousin Tavrek J. lived there.\n", "trailing_initial") == ["Tavrek J"]
+
+
+def test_l41_control_a_label_a_judge_and_a_citation_are_no_given_name():
+    for text in (
+        "The Olminsk B. route is closed.\n",          # a determiner before the pair
+        "Brannick J. stated the law in that case.\n",  # a surname and the mark of a judge
+        "Vitamin D. was given to the child.\n",        # an English word
+        "Fed. R. Civ. P. states the rule.\n",          # an abbreviation with its own full stop
+        "The file was sent to Brzozow K. on 3 May.\n",  # no person place
+    ):
+        assert _by_rule(text, "trailing_initial") == [], text
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L32: a nationality, a public body or a court in its own language after a person word
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l32_a_public_body_after_a_person_word_is_no_person():
+    for text in (
+        "The prosecutor, Tribunale di Brescia, sent the file.\n",
+        "The prosecutor, Landgericht Tavrekburg, sent the file.\n",
+        "A witness, Monegasque Police, wrote to the court.\n",
+        "The officer, Olminsk Police, came at noon.\n",
+        "The applicants, Kazakhstani Olminsk, left the country.\n",
+    ):
+        assert _by_rule(text, "apposition") == [], text
+
+
+def test_l32_control_a_person_after_a_person_word_is_still_masked():
+    text = ("A neighbour, Ivana Petrović, saw it. His brother, Christian Meyer, came. A neighbour, Ayla House, "
+            "called the police.\n")
+    assert _by_rule(text, "apposition") == ["Ivana Petrović", "Christian Meyer", "Ayla House"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L33: two lawyers are two persons, not one firm
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l33_two_lawyers_after_represented_by_are_two_persons():
+    text = "The applicant was represented by Ayla Kaya and Deniz Brannick, lawyers practising in Leeds.\n"
+    assert _rule(text, "ORG") == []
+    assert _rule(text, "PERSON") == ["Ayla Kaya", "Deniz Brannick"]
+    out, spans = _mask(text)
+    assert "Kaya" not in out and "Brannick" not in out
+    assert not _values(spans, "ORG")
+
+
+def test_l33_control_a_firm_named_by_surnames_is_one_body():
+    text = "The others were represented by Kaya, Brannick and Olminsky, solicitors in London.\n"
+    assert _rule(text, "ORG") == ["Kaya, Brannick and Olminsky"]
+    text = "The applicant was represented by Brannick and Olminsky, lawyers practising in Leeds.\n"
+    assert _rule(text, "ORG") == ["Brannick and Olminsky"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L34: the plural post-nominal of judges of appeal, a possessive and a group word before "family"
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l34_the_post_nominal_of_judges_of_appeal_opens_the_rule():
+    text = "The appeal was heard by Brannick, Tavrekson and Olminsky JJA.\n"
+    assert sorted(_by_rule(text, "judge_postnominal")) == ["Brannick", "Olminsky", "Tavrekson"]
+    out, _spans_ = _mask(text)
+    assert "Olminsky" not in out and "Brannick" not in out and "JJA" in out
+    assert sorted(_by_rule("Later Harwick and Dorrance LJJ agreed.\n", "judge_postnominal")) == ["Dorrance", "Harwick"]
+
+
+def test_l34_a_possessive_or_a_group_word_before_family_is_no_surname():
+    text = ("The Minister's family left. The Claimant's household moved. The Yazidi family fled. The Pomak family "
+            "stayed. The Bedouin family moved on.\n")
+    assert _by_rule(text, "family_name") == []
+
+
+def test_l34_control_the_surname_of_a_family_is_still_masked():
+    text = "The Olminsky family stayed. The Brannick's family came. The Court and Olminsky JJ agreed.\n"
+    assert _by_rule(text, "family_name") == ["Olminsky", "Brannick"]
+    assert _by_rule(text, "judge_postnominal") == ["Olminsky"]  # "the Court and": a body, no judge
+
+
+# --------------------------------------------------------------------------------------------------------------
+# L42: the search back for the start of an address part is bounded
+# --------------------------------------------------------------------------------------------------------------
+
+def test_l42_the_search_back_is_bounded():
+    assert 100 <= enlp._ADDR_PART_MAX <= 400
+    # a country name after a long run without a comma or a line break: the part before it is not read as a whole
+    calls = []
+
+    class _Text(str):
+        def rfind(self, sub, start=0, end=None):  # records the lower bound of each search back
+            calls.append(start)
+            return str.rfind(self, sub, start, len(self) if end is None else end)
+
+    text = _Text("x" * 3000 + " the buyer is here, Finland\n")
+    assert enlp.eu_address_spans(text) == []
+    assert calls and min(calls) > 2000
+
+
+def test_l42_control_an_address_before_its_country_is_still_read():
+    text = "He has lived since 1999 at 37, avenue Pasteur, L-1628 Luxembourg, Luxembourg.\n"
+    assert "37, avenue Pasteur, L-1628 Luxembourg, Luxembourg" in [text[s:e] for s, e in enlp.eu_address_spans(text)]
+    text = "The seller is Lumivaara Oy, Kuitukatu 4, 53500 Lappeenranta, Finland.\n"
+    assert "Kuitukatu 4, 53500 Lappeenranta, Finland" in [text[s:e] for s, e in enlp.eu_address_spans(text)]

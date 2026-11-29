@@ -711,7 +711,7 @@ def _rank_noun(word: str, b: "Bundle", _nouns: frozenset = frozenset("""
     teaching trading lending funding staffing reporting accounting manufacturing marketing sentencing policing
     licensing listing pricing billing briefing filing ruling rulings findings proceedings pleadings holdings
     general principal clerk register roll member members prosecutor prosecutors command commands commanding
-    commander commanders headquarters
+    commander commanders headquarters share shares roads route routes
 """.split()), _suffixes: tuple = ("tion", "tions", "sion", "sions", "ment", "ments", "ness", "ship", "ism")) -> bool:
     """``word`` after a rank word makes a common phrase of legal English, no person ("Corporal Punishment", "Major
     Crimes", "Private Sector", "General Assembly", "Master Plan"). Fix of the round 3 review (L06): a closed list of
