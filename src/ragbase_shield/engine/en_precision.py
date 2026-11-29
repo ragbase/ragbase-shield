@@ -10,6 +10,7 @@ Three general readings, each from the place of the words, never from a list of v
    out) and the text shows that it is a title or a thing: the title goes on with one more capitalised ordinary word
    ("Mental Health | Awareness"), an activity noun follows ("the Personal Brand Management service"), or a word
    that only a thing takes stands before it ("our", "your", "new", "annual", "upcoming").
+   Before a document word ("... Services Agreement") the older rule of ``locale.suffix_not_a_name`` decides alone.
    A phrase with one distinctive word ("Brakevald Capital Partners", "Tanager Veterinary Network"), a name with a
    legal form, a name with "&", and a name before a site or street word ("The Corn Exchange Offices") keep their
    reading. A plain-word company with no such cue ("Quarry Bend Engineering visit") keeps it too: the shape alone
@@ -55,6 +56,20 @@ _NEXT_RE = re.compile(r"[   ]+([^\W\d_]+(?:[-‐‑'’][^\W\d_]+)*)")
 _PREV_RE = re.compile(r"([^\W\d_]+)[   ]+$")
 
 
+def _plain_dictionary_word(low: str) -> bool:
+    """``en_cross_guard.dictionary_word`` with a stricter reading of endings: the word itself is in the public
+    dictionary, or its base form of 5 letters or more is ("compounding" -> "compound", "trails" -> "trail"). A short
+    base makes words of names ("Belding" -> "beld"), so it proves nothing here."""
+    if not cg.dictionary_word(low):
+        return False
+    b = lc.bundle("en")
+    if low in b.vocab or low in b.stopwords or low in b.months_days or low in b.legal_terms or low in b.roles \
+            or low in b.common_words or low in b.org_generic or cg._in_blob(low):
+        return True
+    return any(len(stem) >= 5 and stem != low and stem not in b.all_first_names and cg._in_blob(stem)
+               for stem in cg._stems(low))
+
+
 def ordinary_word(word: str) -> bool:
     """An ordinary English word: a word of the public dictionary or of the Shield word lists, no first name of
     the lists (unless the lists also hold it as a word) and no frequent surname. Each part of a hyphenated word."""
@@ -67,7 +82,7 @@ def ordinary_word(word: str) -> bool:
             continue  # a possessive
         if p in b.stopwords or p in b.org_suffixes or p in b.org_generic or p in b.vocab:
             continue
-        if not cg.dictionary_word(p):
+        if not _plain_dictionary_word(p):
             return False
     return True
 
@@ -85,6 +100,7 @@ def _title_cue(text: str, s: int, e: int) -> bool:
         low = fold_word(nxt)
         if nxt[:1].isupper():
             if low not in _SITE_AFTER and low not in b.org_suffixes and lc.legal_form(nxt, b) is None \
+                    and low not in lc._DOCUMENT_WORDS \
                     and low not in b.all_first_names and ordinary_word(nxt) \
                     and not (nxt.isupper() and not text[s:e].isupper()):
                 return True  # the title goes on: "Predictive Analytics | Integration"

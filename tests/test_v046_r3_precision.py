@@ -41,6 +41,8 @@ def test_a_title_of_ordinary_words_is_no_company(text, value):
     ("The lease of The Corn Exchange Offices ends in May.", "Corn Exchange"),  # a building: a site word follows
     ("Payment goes to Harbour Light Holdings Ltd Annual Fund.", "Harbour Light Holdings"),
     ("We instruct Moss & Fern Solutions Limited today.", "Moss & Fern Solutions"),
+    ("Under the Belding Services Agreement the fees are fixed.", "Belding Services"),  # "beld" + "ing" is no word
+    ("Under the Harbour Light Services Agreement the fees are fixed.", "Harbour Light Services"),  # document word
 ])
 def test_a_company_keeps_its_reading(text, value):
     assert not _at(text, value, "ORG", "suffix")
