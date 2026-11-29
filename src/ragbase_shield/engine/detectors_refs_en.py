@@ -376,45 +376,100 @@ _APP_OPENING_RE = re.compile(
     r"(?i)(?<![\w])originat(?:ed|es|e|ing)[ \u00a0]+in[ \u00a0]+(?:[\w\-]+[ \u00a0]+){0,2}?applications?"
     r"[ \u00a0]*\(?[ \u00a0]*(?:(?:nos?|numbers?)\.?[ \u00a0]*)?(?=\d)"
 )
+# Fix of the round 3 review (L24): "Application No 12345/06" without a full stop is the same cue.
 _APP_CUE_RE = re.compile(
-    r"(?i)(?<![\w])applications?[ \u00a0]*\(?[ \u00a0]*(?:nos?\.|numbers?)[ \u00a0]*(?=\d)"
+    r"(?i)(?<![\w])applications?[  ]*\(?[  ]*(?:nos?\.?|numbers?)[  ]*(?=\d)"
 )
 # A number of the Court: serial, then "/" and the two digits of the year; a range of serials of one year
 # ("14553-14554/89") is one value.
 _APP_NO_RE = re.compile(r"(?P<v>\d{1,6}(?:-\d{1,6})?/\d{2})(?![\w/])")
-_APP_SEP_RE = re.compile(r"[ \u00a0]*(?:,|;|&|and)[ \u00a0]*(?:and[ \u00a0]+)?(?:nos?\.[ \u00a0]*)?(?=\d)")
+# L24: a list of numbers goes on after one line break ("nos. 11111/00, 22222/00,<line break>33333/01")
+_APP_SEP_RE = re.compile(r"[  ]*(?:,|;|&|and)[  ]*(?:\r?\n[  ]*)?(?:and[  ]+)?(?:nos?\.?[  ]*)?(?=\d)")
 _APP_MAX = 80
 # A case name of the Court's case-law right before the cue: "<Name> [and Others] v. [the] <State> [(dec.)]
 # [[GC]], " or "the case of <Name> v. <State> (".
 _APP_CITE_BEFORE_RE = re.compile(
-    r"(?:\bv\.?[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][\w'’\-]*(?:[ \u00a0]+(?:of[ \u00a0]+|and[ \u00a0]+)?[A-Z][\w'’\-]*){0,4}"
-    r"(?:[ \u00a0]*\([^()\n]{1,30}\))?(?:[ \u00a0]*\[GC\])?[ \u00a0]*[,(][ \u00a0]*(?:\[GC\],[ \u00a0]*)?)$"
+    r"(?:\bv\.?[  ]+(?:the[  ]+)?[A-Z][\w'’\-]*(?:[  ]+(?:of[  ]+|and[  ]+)?[A-Z][\w'’\-]*){0,4}"
+    r"(?:[  ]*\([^()\n]{1,30}\))?(?:[  ]*\[GC\])?[  ]*[,(][  ]*(?:\[GC\],[  ]*)?)$"
 )
+# Fix of the round 3 review (L26): the case name may also stand AFTER the number ("see application no. 12345/06,
+# Smith and Others v. Ruritania, decision of ..."): a citation of the Court's case-law, like the form above.
+_APP_CITE_AFTER_RE = re.compile(
+    r"[  ]*,[  ]*(?:[A-Z][\w'’\-]*\.?|and|&|de|du|van|von|der|den|la|le)"
+    r"(?:[  ]+(?:[A-Z][\w'’\-]*\.?|and|&|de|du|van|von|der|den|la|le)){0,6}[  ]+v\.?[  ]+(?:the[  ]+)?[A-Z]"
+)
+# Fix of the round 3 review (L25): the table of applications that a judgment appends. Its head row holds the cue
+# with no number after it ("No. | Application no. | Lodged on | Applicant"); each row then starts with its number
+# in the list, or directly with the application number. A date in a row has two "/" and is no number of the Court.
+_APP_TABLE_HEAD_RE = re.compile(r"(?im)^[^\n]{0,120}?(?<![\w])applications?[  ]*(?:nos?\.?|numbers?)(?![\w])(?![  ]*\(?[  ]*\d)"
+                                r"[^\n]{0,160}$")
+_APP_ROW_RE = re.compile(r"[  \t|]*(?:\d{1,3}[.)]?[  \t|]+)?(?P<v>\d{1,6}(?:-\d{1,6})?/\d{2})(?![\w/])")
+_APP_TABLE_LINES = 600   # the longest table read
+_APP_TABLE_GAP = 15      # lines with text and no number that end the table (the cells of one row, one per line)
+
+
+def _table_numbers(text: str) -> Iterator[tuple[int, int]]:
+    """The application numbers at the start of the rows under a table head "Application no."."""
+    for head in _APP_TABLE_HEAD_RE.finditer(text):
+        pos = head.end() + 1
+        gap = 0
+        for _ in range(_APP_TABLE_LINES):
+            if pos >= len(text):
+                break
+            nl = text.find("\n", pos)
+            if nl < 0:
+                nl = len(text)
+            if text[pos:nl].strip():
+                m = _APP_ROW_RE.match(text, pos, nl)
+                if m is not None:
+                    gap = 0
+                    yield m.start("v"), m.end("v")
+                else:
+                    gap += 1
+                    if gap > _APP_TABLE_GAP:
+                        break
+            pos = nl + 1
 
 
 def find_en_application_numbers(text: str) -> Iterator["Candidate"]:
-    if "pplication" not in text:
+    # L24: the gates read the capitals of a heading too ("APPLICATION NO. 12345/06")
+    if "pplication" not in text and "PPLICATION" not in text:
         return
     pr = det.PRIORITY["CASE_REF"]
     seen: set[int] = set()
-    cues = [(m, True) for m in _APP_OPENING_RE.finditer(text)] if "riginat" in text else []
+    cues = [(m, True) for m in _APP_OPENING_RE.finditer(text)] if "riginat" in text or "RIGINAT" in text else []
     cues += [(m, False) for m in _APP_CUE_RE.finditer(text)]
+    done: set[int] = set()
     for cue, opening in cues:
         if cue.start() in seen:
             continue
         seen.add(cue.start())
         if not opening and _APP_CITE_BEFORE_RE.search(text, max(0, cue.start() - 120), cue.start()):
             continue  # "Smith v. Ruritania (application no. ...)": a citation of the Court's case-law
+        found: list[tuple[int, int]] = []
         pos = cue.end()
         for _ in range(_APP_MAX):
             m = _APP_NO_RE.match(text, pos)
             if m is None:
                 break
-            yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_ref_label")
+            found.append((m.start("v"), m.end("v")))
             sep = _APP_SEP_RE.match(text, m.end())
             if sep is None:
                 break
             pos = sep.end()
+        if not found:
+            continue
+        if not opening and _APP_CITE_AFTER_RE.match(text, found[-1][1]):
+            continue  # "application no. 12345/06, Smith v. Ruritania": the case name follows the number
+        for s, e in found:
+            if s in done:
+                continue  # the opening cue and the plain cue read the same number
+            done.add(s)
+            yield det.Candidate(s, e, "CASE_REF", True, pr, "en_ref_label")
+    for s, e in _table_numbers(text):
+        if s not in done:
+            done.add(s)
+            yield det.Candidate(s, e, "CASE_REF", True, pr, "en_ref_label")
 
 
 # ---------------------------------------------------------------------------

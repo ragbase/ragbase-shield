@@ -276,6 +276,10 @@ class Bundle:
     #: 0.4.5 (close-out of round 2, N2): frequent surnames that are no first name and no English word of the lists
     #: (``en_surnames.txt``). English only; the French bundle has none.
     surname_role: frozenset[str] = frozenset()
+    #: Fix of the round 3 review (L04): legal forms that are a form only when written in capitals or with full
+    #: stops ("IKE", "SIA", "O.E."). In any other writing the word is an ordinary word or a name ("Ike", "Sia"),
+    #: so these keys are NOT in ``legal_forms``. English only; the French bundle has none.
+    legal_forms_caps: frozenset[str] = frozenset()
 
     @property
     def excluded(self) -> frozenset[str]:
@@ -307,6 +311,7 @@ def _load_en() -> Bundle:
     lf = read_sections("en_legal_forms.txt")
     wl = read_sections("en_whitelist.txt")
     forms: dict[str, str] = {}
+    caps_forms: set[str] = set()
     spelled: list[tuple[str, ...]] = []
     for entry in lf.get("forms", ()):
         form, _, strength = entry.partition("\t")
@@ -318,6 +323,9 @@ def _load_en() -> Bundle:
             continue
         key, dotted = _form_key(form)
         strength = strength.strip().lower() or "strong"
+        if strength == "caps":
+            caps_forms.add(key)
+            continue
         forms[key + ("." if dotted else "")] = "weak" if strength == "weak" else "strong"
     stop = _fold_set(sw.get("stopwords", []))
     months = _fold_set(sw.get("months_days", []))
@@ -347,6 +355,7 @@ def _load_en() -> Bundle:
         legal_forms=forms, legal_forms_spelled=tuple(spelled), org_suffixes=suffixes, org_generic=generic,
         org_triggers=triggers, whitelist_phrases=whitelist, legal_terms=legal, roles=roles,
         vendor_phrases=vendors, surname_role=surname_role,
+        legal_forms_caps=frozenset(k for k in caps_forms if k not in forms),
     )
 
 
@@ -533,10 +542,13 @@ def legal_form(word: str, b: Bundle) -> Optional[str]:
     strength = b.legal_forms.get(key + ".") if dotted else None
     if strength is None:
         strength = b.legal_forms.get(key)
-    if strength is None:
-        return None
     core = word.rstrip(".")
     letters = [c for c in core if c.isalpha()]
+    if strength is None and key in b.legal_forms_caps and letters \
+            and ("." in word or all(c.isupper() for c in letters)):
+        strength = "weak"  # a capitals-only form: "IKE", "SIA", "O.E."; "Ike" and "Sia" are names
+    if strength is None:
+        return None
     if not letters or not letters[0].isupper() and not (b.lang == "en" and key in _LOWER_CASE_FORMS):
         return None
     if strength == "weak" and len(key) <= 2 and not dotted and not all(c.isupper() for c in letters):
@@ -2622,7 +2634,10 @@ _V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(]|[a-z]{1,2}[A-Z])")  # ro
 _PARTY_TOK = (r"(?:[A-ZÀ-ÖØ-Þ][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp"
               # round 3 merge: "upon" between two capitalised words of a place ("R v Quillton upon Tyne Justices, ex
               # parte X [1998] RA 97", the form of "Newcastle upon Tyne", "Kingston upon Thames")
-              r"|upon(?=[  ][A-Z])"
+              # Fix of the round 3 review (M12): only before a river of the English "upon" towns. Before any other
+              # capital word "upon" is a word of the sentence, and the words before it are no part of the case.
+              r"|upon(?=[  ](?:Tyne|Thames|Trent|Avon|Hull|Tweed|Severn|Humber|Wye|Tees|Wear|Ouse|Stour|Dearne|Soar"
+              r"|Medway|Mersey|Dee|Don)(?![\w]))"
               r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte"
               r"|\(on[  ]the[  ]application[  ]of[  ][A-Z][A-Za-z&'’.\- ]{0,60}\)"
               r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")
