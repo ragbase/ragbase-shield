@@ -50,13 +50,16 @@ def test_no_list_of_brands_or_technical_tokens_is_left():
     assert not hasattr(pii, "_TECH_CODES")
 
 
-@pytest.mark.parametrize("word", ["QuillSync", "VarnoDesk", "ZARVOnet", "Quill-Sync"])
-def test_a_word_written_like_a_trade_name_is_no_name_word_of_a_pair(word):
-    assert ens._coined(word) is (word != "Quill-Sync")
+@pytest.mark.parametrize("word", ["Trello", "Zendesk", "Confluence", "Asana"])
+def test_a_public_tool_of_the_bundle_is_no_name_word_of_a_pair(word):
+    assert ens._coined(word) is True
+    assert not names("Please log the task in " + word + " Zarvo today.")
 
 
-@pytest.mark.parametrize("word", ["McDunmore", "MacQuillan", "DeZarven", "FitzQuillan", "Zarvenka"])
-def test_a_surname_with_a_prefix_is_still_a_name_word(word):
+@pytest.mark.parametrize("word", ["McDunmore", "MacQuillan", "DeZarven", "FitzQuillan", "Zarvenka", "QuillSync",
+                                  "ZARVOnet"])
+def test_the_way_a_word_is_written_is_no_trade_name_signal(word):
+    # a surname with a prefix, and a product name of a private company: both stay name words (and stay masked)
     assert ens._coined(word) is False
     assert ens.name_like(word) is True
 
@@ -70,9 +73,12 @@ def test_pair_before_a_company_word_of_the_bundle_is_no_person(text):
     assert not any(r == "short_pair" for r, _v in names(text)), names(text)
 
 
-def test_trade_name_pair_is_no_person_and_a_name_pair_still_is():
-    assert not names("Our team met QuillSync Zarvo about the new plan.")
-    assert ("short_pair", "Ottrella McDunmore") in names("Our team met Ottrella McDunmore about the new plan.")
+def test_product_name_of_a_private_company_and_a_name_pair_are_masked():
+    for pair in ("QuillSync Zarvo", "Ottrella McDunmore", "ZARVOnet Quellmark"):
+        text = "Our team met " + pair + " about the new plan."
+        assert ("short_pair", pair) in names(text), names(text)
+        out = masked(text)
+        assert pair.split()[0] not in out and pair.split()[1] not in out, out
 
 
 @pytest.mark.parametrize("local", ["field.ops", "price-desk", "quick.intake", "info", "kestrel.team",

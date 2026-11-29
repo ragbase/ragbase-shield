@@ -86,28 +86,10 @@ _NOT_NAME = frozenset({
 
 
 # A product, a tool or a trade name is read by general signals only, never by a list of brands (:func:`_coined`):
-# a public tool of the bundle (``vendor_phrases``), a capital inside the word ("PlayStation", "VendorConnect"; not
-# after a name prefix: "McDonald", "DeShawn"), three capitals or more before the small letters, an English prefix
-# before an English word. A company word after the words refuses the pair (``_ORG_AFTER_RE``, ``_company_after``).
-_NAME_PREFIXES = frozenset({"mc", "mac", "de", "di", "du", "da", "la", "le", "lo", "van", "von", "fitz", "o", "d",
-                            "al", "el", "ap", "ab", "st", "del", "des", "dos", "ben", "bin", "ibn", "ter", "ten",
-                            "san", "ni", "nic", "vander", "vande", "der"})
-_INNER_CAP_RE = re.compile(r"(?P<pre>[" + _L + r"]*?[a-zß-ɏ])[A-ZÀ-Þ]")
-_LEAD_CAPS_RE = re.compile(r"[A-ZÀ-Þ]{3,}[a-zß-ɏ]")
-
-
-def _brand_shape(word: str) -> bool:
-    """``word`` is written like a product or a trade name: a capital after a small letter where the letters
-    before it are no prefix of a surname, or three capitals or more before the small letters."""
-    for part in re.split(r"['’\-]", word):
-        m = _INNER_CAP_RE.match(part)
-        if m and m.group("pre").lower() not in _NAME_PREFIXES:
-            return True
-        if _LEAD_CAPS_RE.match(part):
-            return True
-    return False
-
-
+# a public tool of the bundle (``vendor_phrases``), an English prefix before an English word, a known acronym
+# (``_never``). A company word after the words refuses the pair (``_ORG_AFTER_RE``, ``_company_after``). The way
+# a word is written (a capital inside it, capitals before the small letters) is NOT a signal: a product name of a
+# private company is written the same way, and it must stay masked.
 @lru_cache(maxsize=1)
 def _vendor_words() -> frozenset:
     """The words of the public tools and vendors of the English bundle (section ``[vendors]``)."""
@@ -264,12 +246,12 @@ def _public_body_word(word: str) -> bool:
 
 @lru_cache(maxsize=4096)
 def _coined(word: str) -> bool:
-    """``word`` is a word of today, a public tool, a word written like a trade name or an English word with a
-    prefix: no name for the name-pair rule."""
+    """``word`` is a word of today, a public tool of the bundle or an English word with a prefix: no name for the
+    name-pair rule."""
     low = fold_word(word).lower()
     if low in _MODERN or low in _LATIN or low in _POSTNOMINALS or low in _PUBLIC_BODY_FOLDED:
         return True
-    if low in _vendor_words() or _brand_shape(word):
+    if low in _vendor_words():
         return True
     m = _PREFIX_RE.fullmatch(low)
     return m is not None and low not in _b().all_first_names and _dict_word(m.group("rest"))
