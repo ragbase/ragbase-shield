@@ -15,9 +15,11 @@ import pytest
 
 from ragbase_shield.engine import ner as nr
 from ragbase_shield.engine import ner_en as ne
+from ragbase_shield.engine import release_download as rd
 
 KEY = "knowledgator_base_ft2"
 REAL = nr.MODELS[KEY]
+TEST_URL = rd.RELEASE_PREFIX + "gliner-test-0000"  # never fetched: urlopen is a fake
 
 
 def _sha(b: bytes) -> str:
@@ -30,7 +32,7 @@ FILES = {"gliner_config.json": b'{"model_name": "test"}', "pytorch_model.bin": b
 
 def _spec(files: dict[str, bytes] = FILES) -> nr.ModelSpec:
     rev = _sha(files["pytorch_model.bin"])[:40]
-    return dataclasses.replace(REAL, revision=rev, url="https://example.invalid/release",
+    return dataclasses.replace(REAL, revision=rev, url=TEST_URL,
                                files=tuple((n, len(b), _sha(b)) for n, b in files.items()))
 
 
@@ -46,7 +48,7 @@ class _Resp(io.BytesIO):
 def _serve(monkeypatch, served: dict[str, bytes], calls: list[str] | None = None):
     def fake_urlopen(req, timeout=None, context=None):
         url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
-        assert url.startswith("https://example.invalid/release/")
+        assert url.startswith(TEST_URL + "/")
         name = url.rsplit("/", 1)[1]
         if calls is not None:
             calls.append(name)

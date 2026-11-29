@@ -20,6 +20,10 @@ SOCKET_ALLOWED = {"cli.py", "app.py"}
 # The background service asks the local Desk for its status (packaging/DESIGN.md section 4): http.client is
 # allowed in desk/loopback.py only, whose host is the constant 127.0.0.1 (checked below).
 LOOPBACK_CLIENT = "loopback.py"
+# 0.4.5: ``ragbase-shield ner download`` (a step that the user starts) fetches the fine-tuned English member from its
+# immutable GitHub release. urllib is allowed in engine/release_download.py only; only ner.py imports that module and
+# it reads only addresses under its RELEASE_PREFIX (checked below).
+RELEASE_CLIENT = "release_download.py"
 
 
 def _imports(path: Path) -> set[str]:
@@ -41,6 +45,8 @@ def _calls(path: Path) -> set[str]:
 @pytest.mark.parametrize("path", sorted(SRC.rglob("*.py")), ids=lambda p: str(p.relative_to(SRC)))
 def test_library_has_no_network_client(path):
     allowed = {"http"} if path.name == LOOPBACK_CLIENT and path.parent.name == "desk" else set()
+    if path.name == RELEASE_CLIENT and path.parent.name == "engine":
+        allowed = {"urllib"}
     assert not ((_imports(path) - allowed) & NETWORK_MODULES), f"{path.name} imports a network client"
     if "socket" in _imports(path):
         assert path.name in SOCKET_ALLOWED, f"{path.name} imports socket"
@@ -68,3 +74,30 @@ def test_loopback_client_targets_127_0_0_1_only():
     assert text.count("HTTPConnection(") == 1 and "HTTPConnection(LOOPBACK," in text
     assert "HTTPSConnection" not in text and "getaddrinfo" not in text and "socket" not in _imports(SRC / "desk" /
                                                                                                     LOOPBACK_CLIENT)
+
+
+def test_release_client_is_imported_by_the_model_module_only():
+    users = sorted(str(p.relative_to(SRC)) for p in SRC.rglob("*.py")
+                   if p.name != RELEASE_CLIENT and "release_download" in p.read_text(encoding="utf-8"))
+    assert users == ["engine/ner.py"]
+    text = (SRC / "engine" / "ner.py").read_text(encoding="utf-8")
+    # one lazy import, inside the download function (never at import of the module)
+    assert text.count("import release_download") == 1
+    assert "\n    from . import release_download" in text
+
+
+def test_release_client_reads_the_model_release_repository_only():
+    from ragbase_shield.engine import release_download as rd
+
+    assert rd.RELEASE_PREFIX == "https://github.com/ragbase/ragbase-shield-models/releases/download/"
+    assert rd.check_url(rd.RELEASE_PREFIX + "gliner-pii-base-ft2-2c451d6e/") == (
+        rd.RELEASE_PREFIX + "gliner-pii-base-ft2-2c451d6e")
+    for bad in ("http://github.com/ragbase/ragbase-shield-models/releases/download/t",
+                "https://github.com/other/ragbase-shield-models/releases/download/t",
+                "https://example.com/ragbase/ragbase-shield-models/releases/download/t",
+                "https://github.com.evil.example/ragbase/ragbase-shield-models/releases/download/t",
+                rd.RELEASE_PREFIX, rd.RELEASE_PREFIX + "/t", rd.RELEASE_PREFIX + "a/b", rd.RELEASE_PREFIX + "..",
+                rd.RELEASE_PREFIX + "t?x=1", rd.RELEASE_PREFIX + "t#x", rd.RELEASE_PREFIX + "u@t",
+                rd.RELEASE_PREFIX + "t%2F..", rd.RELEASE_PREFIX + "t\\x", rd.RELEASE_PREFIX + "t x"):
+        with pytest.raises(ValueError, match="refused download address"):
+            rd.check_url(bad)

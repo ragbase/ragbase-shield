@@ -968,67 +968,17 @@ def check_files(spec: ModelSpec, snap: Path, *, hashes: bool = True) -> list[str
     return bad
 
 
-def _tls_context():
-    """TLS context of the direct download: the CA file of ``SSL_CERT_FILE`` / ``REQUESTS_CA_BUNDLE`` when set,
-    else the certifi bundle (installed with huggingface_hub), else the system store."""
-    import ssl
-
-    cafile = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
-    if not cafile:
-        try:
-            import certifi  # type: ignore
-
-            cafile = certifi.where()
-        except Exception:  # noqa: BLE001  # no certifi: the system store
-            cafile = None
-    return ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
-
-
 def _fetch_files(spec: ModelSpec, target: Path, log_fn: Callable[[str], None]) -> None:
     """Direct download of a model of ``spec.url`` into the Hugging Face cache layout of ``target``
-    (``models--<repo>/snapshots/<revision>``). Each file goes to a temporary folder next to the snapshot and must
-    have its published size and SHA-256; the snapshot folder appears only when every file is right (one rename), so
-    an interrupted or wrong download leaves nothing that Shield would use."""
-    import shutil
-    import tempfile
-    import urllib.error
-    import urllib.request
-
+    (``models--<repo>/snapshots/<revision>``). ``release_download`` (the only network client of the library) checks
+    the address, the size and the SHA-256 of each file; the snapshot folder appears only when every file is right
+    (one rename), so an interrupted or wrong download leaves nothing that Shield would use."""
     from .. import __version__
+    from . import release_download  # lazy: the user-started download step only
 
     snaps = target / ("models--" + spec.repo.replace("/", "--")) / "snapshots"
-    snaps.mkdir(parents=True, exist_ok=True)
-    final = snaps / str(spec.revision)
-    tmp = Path(tempfile.mkdtemp(prefix=f".{str(spec.revision)[:8]}-", dir=str(snaps)))
-    ctx = _tls_context()
-    try:
-        for name, size, sha in spec.files:
-            h = hashlib.sha256()
-            n = 0
-            req = urllib.request.Request(f"{spec.url}/{name}", headers={"User-Agent": f"ragbase-shield/{__version__}"})
-            with urllib.request.urlopen(req, timeout=60, context=ctx) as resp, open(tmp / name, "wb") as out:
-                while True:
-                    chunk = resp.read(1 << 20)
-                    if not chunk:
-                        break
-                    n += len(chunk)
-                    if n > size:
-                        break
-                    h.update(chunk)
-                    out.write(chunk)
-            if n != size or h.hexdigest() != sha:
-                raise RuntimeError(f"{spec.key}: {name} differs from the published file ({n} bytes, SHA-256 "
-                                   f"{h.hexdigest()[:12]}...; expected {size} bytes, {sha[:12]}...). Nothing was "
-                                   f"installed.")
-            log_fn(f"  {name}: {n} bytes, SHA-256 ok")
-        if final.exists():
-            shutil.rmtree(final)
-        os.replace(tmp, final)
-    except OSError as exc:  # network (URLError, timeouts) and disk errors
-        raise RuntimeError(f"{spec.key}: the download failed ({exc}). Nothing was installed.") from None
-    finally:
-        if tmp.exists():
-            shutil.rmtree(tmp, ignore_errors=True)
+    release_download.fetch_release(spec.url, spec.files, snaps / str(spec.revision), key=spec.key,
+                                   user_agent=f"ragbase-shield/{__version__}", log_fn=log_fn)
     _write_main_ref(target, spec.repo, spec.revision)
 
 
