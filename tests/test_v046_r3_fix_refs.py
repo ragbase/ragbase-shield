@@ -6,7 +6,7 @@ party words of a citation) and ``engine/lexicon/en_legal_forms.txt``. English te
 
 Invented people, firms and towns only. The treaties, the courts and the EU acts are real public law. Each test
 named ``..._fix`` fails on the merged head 24b170b; each test named ``..._control`` holds what must still be
-protected, read or masked after the fix.
+protected, read or masked after the fix (four controls also hold a new reading or a new name of the fix).
 """
 from __future__ import annotations
 
@@ -241,7 +241,7 @@ def test_l24_a_list_goes_on_after_a_line_break_fix():
     assert _numbers(text) == ["11111/00", "22222/00", "33333/01", "44444/02"]
 
 
-def test_l24_the_number_is_masked_fix():
+def test_l24_the_number_is_masked_end_to_end_control():
     text = "Application No 12345/06 was lodged by Mr Orvan Telk. The file 12345/06 was then joined.\n"
     out, spans = _mask(text)
     assert "12345/06" not in out and ("CASE_REF", "12345/06") in spans
