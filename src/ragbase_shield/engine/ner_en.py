@@ -36,6 +36,7 @@ import logging
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Optional, Sequence
@@ -186,6 +187,20 @@ CANDIDATES["urchade_v3"] = Member(**{**CANDIDATES["urchade_card"].__dict__, "key
                                          ("organization", "ORG"), ("identity card number", "ID_CODE"),
                                          ("credit card number", "ID_CODE"), ("tax identification number", "ID_CODE"))})
 
+# Review fix (N15): prompts of plain personal-data labels only, every label one of the entity types the card of the
+# model lists for its training set. No label of the card's demo sentence (work, book, actor, character, booking
+# number). ``urchade`` above is the full plain prompt; the three below are its variants. The default member is chosen
+# among these four on a split of rows that no report scores (data card NER_N15_SPLIT_CARD.txt).
+_U_PLAIN = tuple(x for x in _U_LABELS if x[0] not in ("postal code", "city"))
+CANDIDATES["urchade_noplace"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": "urchade_noplace",
+                                          "model": "urchade", "labels": _U_PLAIN})
+CANDIDATES["urchade_zip"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": "urchade_zip", "model": "urchade",
+                                      "labels": tuple(x for x in _U_LABELS if x[0] != "city")})
+CANDIDATES["urchade_short"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": "urchade_short", "model": "urchade",
+                                        "labels": tuple(x for x in _U_PLAIN if x[0] not in (
+                                            "bank account number", "username", "ip address", "license plate number",
+                                            "date of birth"))})
+
 #: 0.4.6 (round 3, fine-tune): local models, never downloaded and not published: a fine-tune of a member of the set.
 #: Its spec lives here, not in ``ner.MODELS``, so ``ner download`` and ``ner status`` never offer it.
 LOCAL_MODELS: dict[str, "nr.ModelSpec"] = {
@@ -223,10 +238,13 @@ MEMBERS: tuple[Member, ...] = (CANDIDATES["knowledgator_base"], CANDIDATES["urch
 class Combine:
     """The ensemble rule. ``agree``: kinds that count as the same data for a vote (a person read as a company by
     one member and as a person by the other is still one name). ``place_join``: a PLACE find that touches an
-    ADDRESS find (a comma or a space between) joins it. ``id_shape``: a find of any label whose text has the shape
-    of an identity number (``id_shaped``) is read as ID_CODE, with the ID_CODE scores of its member (the models
-    often name the right value with the wrong identifier label: a passport read as a phone number)."""
-    agree: tuple = (("PERSON", "ORG"),)
+    ADDRESS find (a comma or a space between) joins it. ``id_shape``: a find of a kept label whose text has the
+    shape of an identity number (``id_shaped``) is read as ID_CODE, with the ID_CODE scores of its member (the
+    models often name the right value with the wrong identifier label: a passport read as a phone number). A find
+    of a dropped label (kind ``""``: money, a medical code, a url) is never a candidate, whatever its shape. The
+    number kinds agree too: an account number that the other member reads as an identity number, or an identity
+    number read as a telephone number, is one value with two votes."""
+    agree: tuple = (("PERSON", "ORG"), ("ID_CODE", "ACCOUNT_NUMBER"), ("PHONE", "ID_CODE"))
     place_join: bool = True
     min_votes: int = 2
     id_shape: bool = True
@@ -335,15 +353,19 @@ def installed() -> bool:
 
 
 def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, words: int, overlap: int,
-                 budget: int) -> list[tuple[int, int, int, int]]:
+                 budget: int, span_words: int = 12) -> list[tuple[int, int, int, int]]:
     """Windows over a text's words: ``[(first_word, last_word_excl, core_first, core_last_excl)]``.
 
     ``offsets``: (start, end) of each word; ``costs``: encoder tokens of each word; ``budget``: tokens left for the
     words once the prompt is in. A window takes at most ``words`` words and is cut shorter when its words need more
     than ``budget`` tokens (one word always fits: a word longer than the budget is a window of its own). The next
-    window starts ``overlap`` words before the end (at most half of the window). The core of a window runs from the
-    middle of the overlap with the previous window to the middle of the overlap with the next one: the cores split
-    the words without a gap, so each find is read from exactly one window."""
+    window starts ``overlap`` words before the end (at most half of the window; fewer only when the overlap words
+    and the next word do not fit in the budget together, and none only when the last word and the next one do not
+    fit in one window at all). The core of a window runs from the middle of the overlap with the previous window to
+    the middle of the overlap with the next one: the cores split the words without a gap, so each find is read from
+    exactly one window. A short overlap (under two times ``span_words``, the longest find of a model in words) puts
+    the core edge at most ``span_words`` words before the end of the earlier window, or at the start of the overlap:
+    a find that starts in a short overlap is read from the later window, which holds it whole."""
     n = len(offsets)
     out: list[list[int]] = []
     first = 0
@@ -359,7 +381,8 @@ def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, wo
         out.append([first, last, first, last])
         if last >= n:
             break
-        back = min(overlap, (last - first) // 2)
+        # at most half of the window; a window of three words still shares two with the next one
+        back = min(overlap, max((last - first) // 2, min(2, last - first - 1)))
         nxt = max(1, costs[last])
         while back > 0 and sum(max(1, c) for c in costs[last - back:last]) + nxt > budget:
             back -= 1  # the overlap leaves room for at least the next new word: every window moves on
@@ -367,6 +390,7 @@ def word_windows(offsets: Sequence[tuple[int, int]], costs: Sequence[int], *, wo
     for i in range(1, len(out)):
         prev, cur = out[i - 1], out[i]
         mid = (cur[0] + prev[1] + 1) // 2  # middle of the overlap [cur.first, prev.last)
+        mid = max(cur[0], min(mid, prev[1] - span_words))  # a short overlap: the later window reads its finds
         prev[3] = max(prev[2], mid)
         cur[2] = prev[3]
     return [tuple(w) for w in out]
@@ -533,6 +557,71 @@ def _agree(k1: str, k2: str, rule: Combine) -> bool:
     return any({k1, k2} == set(pair) for pair in rule.agree)
 
 
+def _clusters(cands: Sequence[tuple], rule: Combine) -> list[list[tuple]]:
+    """The finds in groups: two finds are in one group when they overlap and agree on the kind, directly or through
+    other finds of the group. Every find that overlaps is seen, however many finds lie between the two (a sweep
+    over the finds sorted by start; no fixed look-back)."""
+    order = sorted(range(len(cands)), key=lambda i: (cands[i][0], -cands[i][1]))
+    parent = list(range(len(cands)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    active: list[int] = []  # the finds that end after the start of the current one
+    for i in order:
+        c = cands[i]
+        active = [j for j in active if cands[j][1] > c[0]]
+        for j in active:
+            if _agree(cands[j][2], c[2], rule):
+                ri, rj = root(i), root(j)
+                if ri != rj:
+                    parent[ri] = rj
+        active.append(i)
+    groups: dict[int, list[tuple]] = {}
+    for i in order:
+        groups.setdefault(root(i), []).append(cands[i])
+    return list(groups.values())
+
+
+def _support(c: tuple, group: Sequence[tuple], rule: Combine) -> frozenset:
+    """The members with a find of ``group`` that overlaps ``c`` and agrees on its kind (``c`` itself included)."""
+    return frozenset(o[5] for o in group if o[0] < c[1] and c[0] < o[1] and _agree(o[2], c[2], rule))
+
+
+_PIECE_EDGE = " \t\u00a0\n,;:/|()[]-\u2013\u2014"
+
+
+def _minus(k: EnSpan, taken: Sequence[tuple[int, int]], text: str) -> list[EnSpan]:
+    """``k`` without the ranges of ``taken``: the parts that are left, edges cut, each with at least three letters
+    or digits. A find that loses its middle or one end to a better find keeps the rest of its range masked."""
+    parts = [(k.start, k.end)]
+    for a, b in taken:
+        nxt = []
+        for s, e in parts:
+            if b <= s or e <= a:
+                nxt.append((s, e))
+                continue
+            if s < a:
+                nxt.append((s, a))
+            if b < e:
+                nxt.append((b, e))
+        parts = nxt
+    if parts == [(k.start, k.end)]:
+        return [k]
+    out = []
+    for s, e in parts:
+        while s < e and text[s] in _PIECE_EDGE:
+            s += 1
+        while e > s and text[e - 1] in _PIECE_EDGE:
+            e -= 1
+        if sum(ch.isalnum() for ch in text[s:e]) >= 3:
+            out.append(k._replace(start=s, end=e))
+    return out
+
+
 def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Member],
             rule: Combine = COMBINE) -> list[EnSpan]:
     """The ensemble rule over the finds of each member (see the module docstring). Returns the kept candidates,
@@ -546,39 +635,30 @@ def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Mem
         kinds = m.label_kinds()
         for sp in spans:
             kind = kinds.get(sp.label) or ""
+            if not kind:
+                continue  # a dropped label is never a candidate, whatever the shape of its value
             if rule.id_shape and kind not in ("EMAIL", "ID_CODE", "ACCOUNT_NUMBER"):
                 v = text[sp.start:sp.end]
                 if id_shaped(v) and (kind != "PHONE" or sum(c.isalpha() for c in v) >= 2):
                     kind = "ID_CODE"  # the value looks like an identity number whatever the label says
-            if not kind or sp.score < m.vote_min(kind, sp.label):
+            if sp.score < m.vote_min(kind, sp.label):
                 continue
             cands.append((sp.start, sp.end, kind, f"{key}:{sp.label}", sp.score, key,
                           sp.score >= m.solo_min(kind, sp.label)))
     if not cands:
         return []
-    cands.sort(key=lambda c: (c[0], -c[1]))
-    # clusters: finds that overlap (directly or through another find) and agree on the kind
-    groups: list[list[tuple]] = []
-    for c in cands:
-        placed = None
-        for g in groups[-8:]:  # the clusters near this find (sorted by start)
-            if any(o[0] < c[1] and c[0] < o[1] and _agree(o[2], c[2], rule) for o in g):
-                placed = g
-                break
-        if placed is None:
-            groups.append([c])
-        else:
-            placed.append(c)
     kept: list[EnSpan] = []
-    for g in groups:
-        votes = frozenset(c[5] for c in g)
-        sure = [c for c in g if c[6]]
-        if not sure and len(votes) < rule.min_votes:
+    todo = _clusters(cands, rule)
+    while todo:
+        g = todo.pop()
+        # a find is kept when its member is sure alone, or when enough members have a find that overlaps it and
+        # agrees on the kind (the votes of a find are the members at its own place, not of the whole group)
+        pool = [c for c in g if c[2] != "PLACE"]  # a town alone is never masked by the model
+        sure = [c for c in pool if c[6]]
+        voted = sure or [c for c in pool if len(_support(c, g, rule)) >= rule.min_votes]
+        if not voted:
             continue
-        pool = [c for c in g if c[2] != "PLACE"]
-        if not pool:
-            continue  # a town alone is never masked by the model
-        best = max(sure or pool, key=lambda c: (c[4], c[1] - c[0]))
+        best = max(voted, key=lambda c: (c[4], c[1] - c[0]))
         s, e = best[0], best[1]
         grown = True
         while grown:  # the finds of the same kind that overlap the best one: one mention ("John" + "John Smith")
@@ -590,20 +670,28 @@ def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Mem
         if (s, e) != (best[0], best[1]):
             # the grown span takes the label of the longest find of its kind: a postcode find that won the score
             # must not turn a whole address into a postcode ("Range Road 105 1242, Langton (V0B)")
-            label = max((c for c in pool if c[2] == best[2]), key=lambda c: (c[1] - c[0], c[4]))[3]
+            label = max((c for c in pool if c[2] == best[2] and c[0] < e and s < c[1]),
+                        key=lambda c: (c[1] - c[0], c[4]))[3]
+        votes = _support((s, e, best[2]), g, rule)
         kept.append(EnSpan(s, e, best[2], label, best[4], votes))
+        # the finds of the group that do not touch the kept span are judged again, among themselves: a second
+        # name of the group ("Alice" and "Bob" under one long company find) is not lost with the first
+        rest = [c for c in g if not (c[0] < e and s < c[1])]
+        if rest:
+            todo.extend(_clusters(rest, rule))
     kept.sort(key=lambda k: (k.start, k.end))
     if rule.place_join:
         kept = _join_places(text, kept, cands)
-    # no overlaps: the longest, then the best score
-    kept.sort(key=lambda k: (-(k.end - k.start), -k.score, k.start))
+    # no overlaps: the find with the most votes first, then the best score, then the longest. A find that loses
+    # a part of its range keeps the rest (``_minus``): a one-vote address around a two-vote name does not remove
+    # the name, and the name does not unmask the rest of the address
+    kept.sort(key=lambda k: (-len(k.votes), -k.score, -(k.end - k.start), k.start))
     taken: list[tuple[int, int]] = []
     out: list[EnSpan] = []
     for k in kept:
-        if any(a < k.end and k.start < b for a, b in taken):
-            continue
-        taken.append((k.start, k.end))
-        out.append(k)
+        for piece in _minus(k, taken, text):
+            taken.append((piece.start, piece.end))
+            out.append(piece)
     out.sort(key=lambda k: (k.start, k.end))
     return out
 
@@ -644,11 +732,17 @@ class Ensemble:
         self.members = list(members)
         self.rule = rule
         self.name = "en:" + "+".join(m.model_key for m in self.members)
+        self._run_lock = threading.Lock()  # one text at a time: the tokenizers and the models are shared
 
     def run(self, text: str) -> list[EnSpan]:
         view = model_view(text)
-        found = {lm.key: lm.spans(view) for lm in self.loaded}
-        return combine(view, found, self.members, self.rule)
+        with self._run_lock:
+            found = {lm.key: lm.spans(view) for lm in self.loaded}
+        if view != text:
+            kinds = {m.key: m.label_kinds() for m in self.members}
+            found = {key: _split_at_escapes(text, spans, kinds.get(key, {})) for key, spans in found.items()}
+        # the rule reads the real text: a literal escape is not a space for it (no town joins an address over one)
+        return combine(text, found, self.members, self.rule)
 
 
 # 0.4.6: a literal escape sequence of exported text (the two characters "\" and "n", "t" or "r") glues the next
@@ -665,8 +759,37 @@ def model_view(text: str) -> str:
     return _ESCAPE_RE.sub("  ", text)
 
 
+def _split_at_escapes(text: str, spans: Sequence[MemberSpan], kinds: dict) -> list[MemberSpan]:
+    """The finds of a member on the real text: a literal escape that the view showed as spaces is a line break, so
+    a find that is no address stops at it, as at a real line break (``_pieces``). An address may run over it."""
+    cuts = [m.span() for m in _ESCAPE_RE.finditer(text)]
+    if not cuts:
+        return list(spans)
+    out: list[MemberSpan] = []
+    for sp in spans:
+        inside = [(a, b) for a, b in cuts if a < sp.end and sp.start < b]
+        if not inside or kinds.get(sp.label) in ("ADDRESS", "PLACE"):
+            out.append(sp)
+            continue
+        pos = sp.start
+        for a, b in inside + [(sp.end, sp.end)]:
+            s, e = pos, min(a, sp.end)
+            while s < e and text[s].isspace():
+                s += 1
+            while e > s and text[e - 1].isspace():
+                e -= 1
+            if e - s >= 2:
+                out.append(sp._replace(start=s, end=e))
+            pos = b
+    return out
+
+
 _LOCK = threading.RLock()
-_LOADED: dict[tuple, Optional[Ensemble]] = {}
+_LOADED: dict[tuple, Ensemble] = {}   # at most one loaded set: a new key takes the place of the old one
+_FAILED: dict[tuple, float] = {}      # key -> time.monotonic() of the last failed load
+#: Seconds before a failed load is tried again. A failure is not kept for the life of the process (a file that
+#: was missing or half written may be there a minute later), and it is not tried again at every text either.
+RETRY_SECONDS = 60.0
 
 
 def _member_cache_root(snap: Path) -> Optional[Path]:
@@ -675,16 +798,30 @@ def _member_cache_root(snap: Path) -> Optional[Path]:
 
 def load_ensemble() -> Optional[Ensemble]:
     """The loaded English set (thread-safe singleton), or None when it is not installed or a member fails to load
-    (logged once, without text): English text then gets the multilingual model, as before."""
+    (logged, without text): English text then gets the multilingual model, as before. A failed load is tried again
+    after ``RETRY_SECONDS``. One set is kept: when the members or their snapshots change, the new set takes the
+    place of the old one. The variable ``HF_HUB_CACHE`` of the user comes back as it was."""
     if not installed():
         return None
     members = active_members()
     key = tuple((m.key, str(_snapshot(m.model_key))) for m in members) + (id(MEMBERS), id(COMBINE))
     with _LOCK:
-        if key in _LOADED:
-            return _LOADED[key]
-        ens: Optional[Ensemble] = None
+        ens = _LOADED.get(key)
+        if ens is not None:
+            return ens
+        failed_at = _FAILED.get(key)
+        if failed_at is not None and time.monotonic() - failed_at < RETRY_SECONDS:
+            return None
         had_cache = "HF_HUB_CACHE" in os.environ
+        old_cache = os.environ.get("HF_HUB_CACHE")
+
+        def restore() -> None:
+            if had_cache:
+                os.environ["HF_HUB_CACHE"] = old_cache or ""
+            else:
+                os.environ.pop("HF_HUB_CACHE", None)
+
+        ens = None
         try:
             loaded = []
             for m in members:
@@ -693,8 +830,7 @@ def load_ensemble() -> Optional[Ensemble]:
                 nr._offline_env(root)
                 nr._set_threads()
                 loaded.append(GlinerMember(m, snap, cache_root=root))
-                if not had_cache:
-                    os.environ.pop("HF_HUB_CACHE", None)
+                restore()  # the hub cache hint was for this member only
             ens = Ensemble(loaded, members, COMBINE)
             log.info("RAGbase Shield: English model set %s loaded", ens.name)
         except Exception as exc:  # noqa: BLE001 - optional component: never fail the masking
@@ -702,8 +838,12 @@ def load_ensemble() -> Optional[Ensemble]:
                         type(exc).__name__)
             ens = None
         finally:
-            if not had_cache:
-                os.environ.pop("HF_HUB_CACHE", None)
+            restore()
+        _FAILED.clear()
+        if ens is None:
+            _FAILED[key] = time.monotonic()
+            return None
+        _LOADED.clear()  # the set of another key (other snapshots, other members) is let go
         _LOADED[key] = ens
         return ens
 
@@ -712,6 +852,7 @@ def unload() -> None:
     """Forget the loaded English set (tests; a process that wants the memory back)."""
     with _LOCK:
         _LOADED.clear()
+        _FAILED.clear()
 
 
 def status_lines(lang: str = "fr") -> list[tuple[str, str, str]]:

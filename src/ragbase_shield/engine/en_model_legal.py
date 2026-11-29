@@ -44,6 +44,7 @@ import re
 from typing import Iterable, Sequence
 
 __all__ = ["role_label", "legal_spans", "court_words_only", "cut_court_lines", "cut_post_nominals", "drop_model_find",
+           "cut_division_lead",
            "model_entity_in_legal_text", "model_source", "filter_model_cands"]
 
 # ---------------------------------------------------------------------------
@@ -370,31 +371,119 @@ def court_acronym(text: str, s: int, e: int) -> bool:
 # "Kúria", "Sociale Verzekeringsbank"), as EUR-Lex texts name them: public bodies and courts, never a private name.
 # Head words from the court structures of the Member States (e-Justice portal "Ordinary courts" pages) and the EU
 # institutions and agencies (europa.eu "Institutions and bodies").
+#
+# Review fix (N13). A body word must be the HEAD of the name, not any word of it: a private firm whose name holds
+# such a word ("<surname> Conseil", "Banque <x> Sud", "AMT <x>", "Amt <x> Consulting") is a name and stays masked.
+# - EU bodies: after "European" or "EU", a head that only a public body carries (commission, parliament, council,
+#   agency, authority...) ends the name. A head that private firms carry too (bank, fund, office, centre, institute,
+#   foundation, service) counts only with the words of the official names (europa.eu "Institutions and bodies":
+#   European Central Bank, European Investment Fund, European Patent Office...).
+# - "DG" is the Commission's short form only in capitals and before a department code in capitals ("DG COMP") or
+#   "for"; "Directorate-General" is spelled out.
+# - Member State bodies: a word that only names a court or a public body in its language (``_MS_BODY_WORDS``)
+#   counts anywhere in the name; a word that is also an ordinary word, a short word or part of trading names
+#   (``_MS_WEAK_WORDS``) counts only as the first word before a small joining word of its language ("Cour de ...",
+#   "Hof van ...", "Amt für ..."), next to a second body word ("Tribunal Supremo", "Hoge Raad"), or as the first
+#   word of a name whose other words are no English words and no first names ("Tribunal Constitucional").
+# - A name that ends with a legal form or a private head word ("... GmbH", "... Ltd", "... Group") is never a
+#   public body here.
+_EU_PUBLIC_HEADS = (r"commission|parliament|council|union|agency|authority|ombudsman|court|board|committee|"
+                    r"data[ ]protection[ ]supervisor|economic[ ]area|public[ ]prosecutor's[ ]office|"
+                    r"court[ ]of[ ](?:justice|auditors|human[ ]rights)|committee[ ]of[ ]the[ ]regions|"
+                    r"stability[ ]mechanism|external[ ]action[ ]service")
+_EU_NAMED_BODIES = (
+    r"(?:central|investment)[ ]bank|bank[ ]for[ ]reconstruction[ ]and[ ]development|"
+    r"(?:investment|social|regional[ ]development|agricultural(?:[ ]guarantee)?|monetary|solidarity|defence|"
+    r"development|globalisation[ ]adjustment|maritime(?:,|[ ]and)?[ ]fisheries(?:[ ]and[ ]aquaculture)?)[ ]fund"
+    r"(?:[ ]plus|[ ]for[ ]rural[ ]development)?|"
+    r"(?:patent|anti-fraud|asylum[ ]support|personnel[ ]selection|police|publications|"
+    r"(?:union[ ])?intellectual[ ]property|union[ ]publications)[ ]office|"
+    r"cent(?:re|er)[ ]for[ ](?:disease[ ]prevention[ ]and[ ]control|the[ ]development[ ]of[ ]vocational[ ]training|"
+    r"medium-range[ ]weather[ ]forecasts)|monitoring[ ]cent(?:re|er)[ ](?:for|on)[ ][\w ,]{3,40}|"
+    r"institute[ ](?:for[ ]gender[ ]equality|of[ ]innovation[ ]and[ ]technology)|university[ ]institute|"
+    r"training[ ]foundation|foundation[ ]for[ ]the[ ]improvement[ ]of[ ]living[ ]and[ ]working[ ]conditions")
 _EU_BODY_RE = re.compile(
-    r"(?i)^(?:the[ ]+)?(?:european|eu)[ ](?:[\w'’\-]+[ ]){0,6}(?:commission|parliament|council|union|agency|authority|"
-    r"bank|ombudsman|court|office|board|committee|centre|center|institute|foundation|service|fund|"
-    r"data[ ]protection[ ]supervisor|economic[ ]area|investment[ ]fund|public[ ]prosecutor's[ ]office)(?:[ ]\(.{0,20})?$"
-    r"|^(?:the[ ]+)?(?:directorate[- ]general|dg)\b")
+    r"(?i)^(?:the[ ]+)?(?:european|eu)[ ](?:(?:[\w'’\-]+[ ]){0,6}(?:" + _EU_PUBLIC_HEADS + r")|" + _EU_NAMED_BODIES
+    + r")(?:[ ]\(.{0,20})?$")
+_DG_RE = re.compile(r"^(?:[Tt]he[ ]+)?(?:[Dd]irectorate[- ][Gg]eneral(?![\w])|DIRECTORATE[- ]GENERAL(?![\w])"
+                    r"|DG[ ](?:[A-Z]{2,8}(?![\w])|for[ ]))")
 _MS_BODY_WORDS = frozenset("""
-sąd sądu sądowy trybunał tribunale tribunal tribunalul tribunalului corte consiglio conseil cour gericht amtsgericht
+sąd sądu sądowy trybunał tribunale tribunalul tribunalului consiglio gericht amtsgericht
 landgericht oberlandesgericht bundesgericht bundesgerichtshof bundesfinanzhof bundesverwaltungsgericht
-verwaltungsgericht finanzgericht arbeitsgericht sozialgericht verfassungsgerichtshof rechtbank gerechtshof hof raad
-juzgado audiencia soud súd sodišče sud suda bíróság törvényszék kúria cégbírósága tiesa teismas kohus oikeus
-hallinto-oikeus korkein domstol tingsrätt hovrätt förvaltningsrätt kammarrätt højesteret landsret byret areios
-symvoulio dikastirio supremo supremă curtea curte judecătoria vrhovni ustavni nejvyšší najvyšší správní
-verzekeringsbank belastingdienst agenzia ministero ministerio ministère ministerstwo bundesamt bundesagentur
-ufficio urząd hivatal amt agentur agencia
+verwaltungsgericht finanzgericht arbeitsgericht sozialgericht verfassungsgerichtshof rechtbank gerechtshof
+juzgado audiencia sodišče bíróság törvényszék kúria cégbírósága teismas
+hallinto-oikeus tingsrätt hovrätt förvaltningsrätt kammarrätt højesteret landsret byret areios
+symvoulio dikastirio judecătoria vrhovni ustavni nejvyšší najvyšší správní
+verzekeringsbank belastingdienst ministero ministerio ministère ministerstwo bundesamt bundesagentur
+ufficio urząd hivatal
 """.split())
+_MS_WEAK_WORDS = frozenset("""
+tribunal corte conseil cour hof raad soud súd sud suda tiesa kohus oikeus korkein domstol supremo supremă curtea
+curte hoge amt agentur agencia agenzia
+""".split())
+# the small joining words after the head of a court or public body name in the languages of the Member States
+_MS_JOIN_WORDS = frozenset("""
+de du des di del della delle dei degli dello do da dos das van voor der für pentru za u v w na
+""".split())
+# legal forms of the Member States as they are written after a company name (the forms of the EU company-law
+# directive 2017/1132, annexes I and II, and their usual short forms)
+_MS_LEGAL_FORM_RE = re.compile(
+    r"(?:^|[ ,])(?:GmbH|gGmbH|mbH|AG|KG|KGaA|OHG|UG|SE|S\.?A\.?|S\.?A\.?S\.?|S\.?A\.?R\.?L\.?|S\.à[ ]r\.l\.|S\.?r\.?l\.?|"
+    r"S\.?p\.?A\.?|S\.?L\.?U?\.?|B\.?V\.?|N\.?V\.?|AB|Oy|Oyj|A/S|ApS|AS|Kft\.?|Zrt\.?|Nyrt\.?|d\.o\.o\.|d\.d\.|"
+    r"s\.r\.o\.|a\.s\.|sp\.[ ]z[ ]o\.o\.|S\.A\.|OOD|EOOD|AD|UAB|OÜ|SIA|EPE|Lda\.?|ULC|DAC|CLG)\.?$")
+
+
+def _private_tail(surface: str) -> bool:
+    """True when the name ends with a legal form or a head word of private bodies."""
+    return _ends_with_org_head(surface) or _MS_LEGAL_FORM_RE.search(surface.rstrip(" ,.;:)")) is not None \
+        or _MS_LEGAL_FORM_RE.search(surface.rstrip(" ,;:)")) is not None
+
+
+def _member_state_body(s: str) -> bool:
+    raw = _WORD_RE.findall(s)
+    words = [w.lower() for w in raw]
+    if not words or len(words) > 10:
+        return False
+    strong = [w in _MS_BODY_WORDS for w in words]
+    weak = [w in _MS_WEAK_WORDS and not (raw[i].isupper() and not s.isupper()) for i, w in enumerate(words)]
+    if any(strong):
+        return True
+    if not any(weak):
+        return False
+    if sum(weak) >= 2:
+        return True  # "Tribunal Supremo", "Hoge Raad", "Corte Suprema" needs its second word in a list
+    first = 1 if words[0] in ("the", "le", "la", "il", "el", "het", "de", "das", "der", "die") and len(words) > 1 else 0
+    if not weak[first] or len(words) - first < 2:
+        return False
+    if words[first + 1] in _MS_JOIN_WORDS or s[s.lower().find(words[first]) + len(words[first]):][:3] in (" d'", " d’"):
+        return True
+    # the first word is the head and no other word is an English word or a first name ("Tribunal Constitucional")
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+    from . import locale as lc
+
+    b = lc.bundle("en")
+    for w in words[first + 1:]:
+        if w in b.vocab or w in b.common_words or w in b.all_first_names or w in b.surname_role \
+                or w in b.org_generic or en_cross_guard.dictionary_word(w):
+            return False
+    return True
 
 
 def public_or_court_body(surface: str) -> bool:
     """True when ``surface`` (a model name find) is a body of the European Union or a court or public body of a
-    Member State named in its own language (see above)."""
+    Member State named in its own language (see above). The body word is the head of the name: a private name
+    that only holds such a word is not a public body."""
     s = _SPACES_RE.sub(" ", surface.strip())
-    if _EU_BODY_RE.search(s):
+    if not s:
+        return False
+    if "," in s:  # "European Commission, Directorate-General for Competition": every part is a body
+        parts = [p.strip() for p in s.split(",") if p.strip()]
+        return len(parts) >= 2 and all(public_or_court_body(p) for p in parts)
+    if _EU_BODY_RE.search(s) or _DG_RE.search(s):
         return True
-    words = [w.lower() for w in _WORD_RE.findall(s)]
-    return any(w in _MS_BODY_WORDS for w in words)
+    if _private_tail(s):
+        return False
+    return _member_state_body(s)
 
 
 # 0.4.6 (round 3): a model name find that is only the name of a legal document ("Codicil", "Schedule") or that
@@ -408,11 +497,44 @@ _DIVISION_RE = re.compile(r"(?i)(?:sub)?(?:chapter|title|part|section|article|sc
 
 
 def document_or_division(surface: str) -> bool:
-    """0.4.6: a legal document word alone, or a division of a statute with its number, read as a name."""
-    v = surface.strip(" \t\u00a0\"'“”‘’()[].,;:")
+    """0.4.6: a legal document word alone, or a division of a statute with its number, read as a name. A find
+    that opens with a division and goes on with a name first loses the division (``cut_division_lead``)."""
+    v = surface.strip(" \t \"'“”‘’()[].,;:")
     if _DIVISION_RE.match(v):
         return True
     return " " not in v and v.lower() in _DOC_WORDS
+
+
+_LEAD_TOKEN_RE = re.compile(r"[^\s,;:()\[\]\"“”]+")
+
+
+def cut_division_lead(text: str, s: int, e: int) -> tuple[int, int]:
+    """Review fix (N27). A model name that opens with a division of a statute and its number and then holds a
+    name ("Chapter 11 Trustee <first name> <surname>") starts at the name: the division and the ordinary words
+    after it (a role, "of", a number) are law, the name is not. The name starts at the first capitalised word
+    after the division that is no ordinary English word. Without such a word the find is left as it is, and
+    ``document_or_division`` drops it whole. Returns ``(start, end)``."""
+    lead = len(text[s:e]) - len(text[s:e].lstrip(" \t \"'“”‘’()["))
+    m = _DIVISION_RE.match(text, s + lead, e)
+    if m is None or m.end() >= e:
+        return s, e
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+    from . import locale as lc
+
+    b = lc.bundle("en")
+    for tok in _LEAD_TOKEN_RE.finditer(text, m.end(), e):
+        w = tok.group().strip("'’.-")
+        low = w.lower().replace("’", "'")
+        if not w or not w[0].isupper() or not w.replace("-", "").replace("'", "").isalpha():
+            continue
+        if low in b.stopwords or low in b.roles or low in b.legal_terms or low in _COURT_WORDS \
+                or low in _COURT_WORDS_WITH_HEAD or role_label(w) or _DIVISION_RE.match(text, tok.start(), e):
+            continue
+        if (low in b.vocab or low in b.common_words or en_cross_guard.dictionary_word(low)) \
+                and low not in b.all_first_names:
+            continue
+        return tok.start(), e
+    return s, e
 
 
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
@@ -550,6 +672,7 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
             if "\n" in text[c.start:c.end]:
                 c.start, c.end = cut_court_lines(text, c.start, c.end)
             c.start, c.end = cut_post_nominals(text, c.start, c.end)
+            c.start, c.end = cut_division_lead(text, c.start, c.end)  # review fix N27
             if c.end - c.start < 2:
                 continue
         if not drop_model_find(text, c.start, c.end, c.kind, spans):
