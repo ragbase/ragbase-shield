@@ -22,6 +22,10 @@ English law-firm files. French output is the same as in 0.4.4.
   file records and time entries, a known first name in lower case in an informal message. More first names from the
   UK, Ireland and the US are known.
 - A process can open more than 340 dossiers: unused vault connections are closed and opened again when needed.
+- Précis reads English text with an English model set: urchade/gliner_multi_pii-v1 and gliner-pii-base-ft2, our
+  fine-tune of knowledgator/gliner-pii-base-v1.0. `ragbase-shield ner download` fetches the fine-tune from
+  https://github.com/ragbase/ragbase-shield-models (a release that never changes) and checks the size and SHA-256 of
+  each file before it installs it. Training rows: OpenPII 1M by Ai4Privacy / Ai Suisse SA (CC BY 4.0).
 
 ## [0.4.4] - 2026-11-17
 

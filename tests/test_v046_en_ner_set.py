@@ -364,8 +364,8 @@ def test_download_plan_of_precis_names_every_model_and_its_revision(tmp_path, ca
     text = capsys.readouterr().out
     for key in nr.PRECIS_KEYS:
         assert nr.MODELS[key].repo in text
-    assert "revision 61726e0a" in text and "revision 1fcf13e8" in text
-    assert nr._download_keys("english") == ("knowledgator_base", "urchade")
+    assert "revision 2c451d6e" in text and "revision 1fcf13e8" in text
+    assert nr._download_keys("english") == ("knowledgator_base_ft2", "urchade")
     assert nr._download_keys("all") == nr.PRECIS_KEYS
     with pytest.raises(ValueError):
         nr._download_keys("nope")
@@ -897,7 +897,7 @@ def test_a_local_fine_tune_takes_the_place_of_its_base_member_only_when_it_is_on
     keys = [m.key for m in ne.active_members()]
     assert keys[0] == "knowledgator_ft" and keys[1:] == [m.key for m in ne.MEMBERS][1:]
     assert ne.installed()
-    _fake_snapshot(tmp_path, ne.LOCAL_MODELS["knowledgator_base_ft2"])
+    _fake_snapshot(tmp_path, nr.MODELS["knowledgator_base_ft2"])
     assert ne.active_members()[0].key == "knowledgator_ft2"  # the later stage first
     monkeypatch.setenv("RAGBASE_SHIELD_NER_EN_LOCAL", "off")
     assert [m.key for m in ne.active_members()] == [m.key for m in ne.MEMBERS]
