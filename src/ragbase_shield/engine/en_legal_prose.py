@@ -402,7 +402,7 @@ def _trailing_initial(text: str, out: list) -> None:
                 titled = True
                 break
             if w.group(0).rstrip(" \u00a0\uf020").endswith("."):
-                break  # "residing at Everett. Commission No.": a full stop ends the sentence before the name.
+                break  # "residing at Brackenmoor. Commission No.": a full stop ends the sentence before the name.
                 # Review L21: also for the first word back ("... met <Given name>. B. The facts": two sentences)
             if not word[:1].isupper() or word.isupper() or low in b.titles or low in b.months_days \
                     or low in b.stopwords or lc.legal_form(word, b) or low in _LETTER_LABELS:

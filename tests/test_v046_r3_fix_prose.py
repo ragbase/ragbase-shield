@@ -683,12 +683,12 @@ def test_l32_control_an_unknown_given_name_before_a_surname_that_is_a_public_wor
 def test_l32_only_the_first_word_must_have_the_shape_of_a_given_name():
     # second repair (independent check): the words after the first one are not tested, and a name of 4 words is read
     for text, name in (
-        ("The witness, Zalvina Moss House, said that she saw the car.\n", "Zalvina Moss House"),
+        ("The witness, Zalvina Sedge House, said that she saw the car.\n", "Zalvina Sedge House"),
         ("A neighbour, Zalvina Ysanne Olminsky House, called the police.\n", "Zalvina Ysanne Olminsky House"),
     ):
         assert _by_rule(text, "apposition") == [name], text
         out, _spans_ = _mask(text)
-        assert "Zalvina" not in out and "Moss" not in out and "Olminsky" not in out, text
+        assert "Zalvina" not in out and "Sedge" not in out and "Olminsky" not in out, text
     # an unknown town before a public body: a PERSON code, so the body stays masked (the cost the check accepted)
     assert _by_rule("The officer, Olminsk District Police, came at noon.\n", "apposition") == [
         "Olminsk District Police"]
