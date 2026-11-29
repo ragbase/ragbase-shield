@@ -45,7 +45,7 @@ from . import ner as nr
 log = logging.getLogger(__name__)
 
 __all__ = ["MemberSpan", "EnSpan", "Member", "Combine", "MEMBERS", "COMBINE", "MERGE_KW", "english_setting",
-           "member_keys",
+           "member_keys", "active_members", "LOCAL_MODELS", "LOCAL_VARIANTS",
            "installed", "load_ensemble", "unload", "Ensemble", "GlinerMember", "word_windows", "combine",
            "status_lines"]
 
@@ -185,6 +185,24 @@ CANDIDATES["urchade_v3"] = Member(**{**CANDIDATES["urchade_card"].__dict__, "key
                                          ("organization", "ORG"), ("identity card number", "ID_CODE"),
                                          ("credit card number", "ID_CODE"), ("tax identification number", "ID_CODE"))})
 
+#: 0.4.6 (round 3, fine-tune): local models, never downloaded and not published: a fine-tune of a member of the set.
+#: Its spec lives here, not in ``ner.MODELS``, so ``ner download`` and ``ner status`` never offer it.
+LOCAL_MODELS: dict[str, "nr.ModelSpec"] = {
+    "knowledgator_base_ft": nr.ModelSpec(
+        key="knowledgator_base_ft", repo="ragbase-local/gliner-pii-base-ft-r3", package="gliner",
+        licence="Apache-2.0 (base model); fine-tuned on openpii-1m rows, CC BY 4.0, Ai4Privacy / Ai Suisse SA",
+        size_mb=640, weights=("pytorch_model.bin",), config=("gliner_config.json",),
+        revision="6d9a8bae466f24c50d32b70470de0cbdd20de6eb",  # first 40 hex of the SHA-256 of the weights
+        licence_page="local fine-tune of knowledgator/gliner-pii-base-v1.0 at 61726e0a; data card "
+                     "en_bench/dev/notes/round3/NER_FT_DATA_CARD.txt"),
+}
+# The fine-tuned knowledgator_base: the same prompt and scores as its base, other weights
+CANDIDATES["knowledgator_ft"] = Member(**{**CANDIDATES["knowledgator_base"].__dict__, "key": "knowledgator_ft",
+                                          "model": "knowledgator_base_ft"})
+#: A local variant takes the place of its base member when its snapshot is on disk (``active_members``);
+#: ``RAGBASE_SHIELD_NER_EN_LOCAL=off`` keeps the base member.
+LOCAL_VARIANTS: dict[str, str] = {"knowledgator_base": "knowledgator_ft"}
+
 #: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade with
 #: the prompt of its card and four more labels (``urchade_v3``: better than the short prompt of ``urchade`` on four
 #: of five development subsets). The large PII model scores more on the PII rows but costs several times the time
@@ -256,14 +274,32 @@ def english_setting() -> str:
     return "off" if v in ("0", "off", "false", "no") else "auto"
 
 
+def local_variants_setting() -> str:
+    """``RAGBASE_SHIELD_NER_EN_LOCAL``: ``off`` keeps the base members even when a local variant is on disk."""
+    v = os.environ.get("RAGBASE_SHIELD_NER_EN_LOCAL", "auto").strip().lower()
+    return "off" if v in ("0", "off", "false", "no") else "auto"
+
+
+def active_members() -> tuple[Member, ...]:
+    """The members that run: ``MEMBERS``, each replaced by its local variant (``LOCAL_VARIANTS``) when the variant's
+    snapshot is on disk at its pinned revision and the local variants are not off."""
+    if local_variants_setting() == "off":
+        return tuple(MEMBERS)
+    out = []
+    for m in MEMBERS:
+        v = CANDIDATES.get(LOCAL_VARIANTS.get(m.key, ""))
+        out.append(v if v is not None and _snapshot(v.model_key) is not None else m)
+    return tuple(out)
+
+
 def member_keys() -> tuple[str, ...]:
-    return tuple(m.key for m in MEMBERS)
+    return tuple(m.key for m in active_members())
 
 
 def _snapshot(key: str) -> Optional[Path]:
     """The cached snapshot of a member at its pinned revision (another revision is not used: the English set runs
     the weights that were measured)."""
-    spec = nr.MODELS.get(key)
+    spec = nr.MODELS.get(key) or LOCAL_MODELS.get(key)
     if spec is None:
         return None
     return nr.snapshot_dir(spec, pinned_only=True)
@@ -276,7 +312,7 @@ def installed() -> bool:
         return False
     if not nr._importable("gliner"):
         return False
-    return all(_snapshot(m.model_key) is not None for m in MEMBERS)
+    return all(_snapshot(m.model_key) is not None for m in active_members())
 
 
 # ---------------------------------------------------------------------------
@@ -608,7 +644,8 @@ def load_ensemble() -> Optional[Ensemble]:
     (logged once, without text): English text then gets the multilingual model, as before."""
     if not installed():
         return None
-    key = tuple((m.key, str(_snapshot(m.model_key))) for m in MEMBERS) + (id(MEMBERS), id(COMBINE))
+    members = active_members()
+    key = tuple((m.key, str(_snapshot(m.model_key))) for m in members) + (id(MEMBERS), id(COMBINE))
     with _LOCK:
         if key in _LOADED:
             return _LOADED[key]
@@ -616,7 +653,7 @@ def load_ensemble() -> Optional[Ensemble]:
         had_cache = "HF_HUB_CACHE" in os.environ
         try:
             loaded = []
-            for m in MEMBERS:
+            for m in members:
                 snap = _snapshot(m.model_key)
                 root = _member_cache_root(snap)
                 nr._offline_env(root)
@@ -624,7 +661,7 @@ def load_ensemble() -> Optional[Ensemble]:
                 loaded.append(GlinerMember(m, snap, cache_root=root))
                 if not had_cache:
                     os.environ.pop("HF_HUB_CACHE", None)
-            ens = Ensemble(loaded, MEMBERS, COMBINE)
+            ens = Ensemble(loaded, members, COMBINE)
             log.info("RAGbase Shield: English model set %s loaded", ens.name)
         except Exception as exc:  # noqa: BLE001 - optional component: never fail the masking
             log.warning("RAGbase Shield: English model set could not be loaded (%s); multilingual model",
@@ -649,9 +686,10 @@ def status_lines(lang: str = "fr") -> list[tuple[str, str, str]]:
     label = "Modèles anglais (Précis)" if fr else "English models (Précis)"
     if english_setting() == "off":
         return [("INFO", label, "désactivés (RAGBASE_SHIELD_NER_EN=off)" if fr else "off (RAGBASE_SHIELD_NER_EN=off)")]
-    missing = [m.key for m in MEMBERS if _snapshot(m.model_key) is None]
+    members = active_members()
+    missing = [m.key for m in members if _snapshot(m.model_key) is None]
     if not missing and nr._importable("gliner"):
-        return [("OK", label, "+".join(m.key for m in MEMBERS))]
+        return [("OK", label, "+".join(m.key for m in members))]
     what = ", ".join(missing) if missing else "gliner"
     return [("INFO", label, (f"absents ({what}) : ragbase-shield ner download" if fr
                              else f"missing ({what}): ragbase-shield ner download"))]

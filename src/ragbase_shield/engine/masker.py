@@ -721,7 +721,7 @@ class Masker:
             name = self._backend.name if self._backend is not None else nr.backend_name(self.ner_model)
             base = "rules+ner:" + name if name else "rules+ner"
             if ner_en.installed():  # 0.4.6: the English model set reads English text
-                base += "+en:" + "+".join(m.model_key for m in ner_en.MEMBERS)
+                base += "+en:" + "+".join(m.model_key for m in ner_en.active_members())
         return base + "+synthetic" if self.replacement == "synthetic" else base
 
     # ------------------------------------------------------------------

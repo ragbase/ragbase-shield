@@ -883,3 +883,22 @@ def test_job_titles_funding_rounds_and_known_teams_are_no_companies_of_the_engli
     kept = mg.merge_ner(text, spans, lang="en", en_set=True, votes=_two(*spans), model_kinds=mg.EN_SET_KINDS,
                         known_values=[("ORG", "Revenue Management")])
     assert kept == []  # a known team is still a team for the English set
+
+
+def test_a_local_fine_tune_takes_the_place_of_its_base_member_only_when_it_is_on_disk(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_SHIELD_MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(nr, "_importable", lambda name: True)
+    _fake_snapshot(tmp_path, nr.MODELS["knowledgator_base"])
+    _fake_snapshot(tmp_path, nr.MODELS["urchade"])
+    assert [m.key for m in ne.active_members()] == [m.key for m in ne.MEMBERS]
+    assert ne.installed()
+    _fake_snapshot(tmp_path, ne.LOCAL_MODELS["knowledgator_base_ft"])
+    keys = [m.key for m in ne.active_members()]
+    assert keys[0] == "knowledgator_ft" and keys[1:] == [m.key for m in ne.MEMBERS][1:]
+    assert ne.installed()
+    monkeypatch.setenv("RAGBASE_SHIELD_NER_EN_LOCAL", "off")
+    assert [m.key for m in ne.active_members()] == [m.key for m in ne.MEMBERS]
+    # the local model is never offered for download nor listed with the downloadable models
+    assert "knowledgator_base_ft" not in nr.MODELS
+    with pytest.raises(ValueError):
+        nr._download_keys("knowledgator_base_ft")
