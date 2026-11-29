@@ -896,9 +896,138 @@ def test_a_local_fine_tune_takes_the_place_of_its_base_member_only_when_it_is_on
     keys = [m.key for m in ne.active_members()]
     assert keys[0] == "knowledgator_ft" and keys[1:] == [m.key for m in ne.MEMBERS][1:]
     assert ne.installed()
+    _fake_snapshot(tmp_path, ne.LOCAL_MODELS["knowledgator_base_ft2"])
+    assert ne.active_members()[0].key == "knowledgator_ft2"  # the later stage first
     monkeypatch.setenv("RAGBASE_SHIELD_NER_EN_LOCAL", "off")
     assert [m.key for m in ne.active_members()] == [m.key for m in ne.MEMBERS]
     # the local model is never offered for download nor listed with the downloadable models
     assert "knowledgator_base_ft" not in nr.MODELS
     with pytest.raises(ValueError):
         nr._download_keys("knowledgator_base_ft")
+
+
+def test_a_grown_address_keeps_the_label_of_its_longest_find_not_of_its_postcode():
+    text = "Deliver to Range Road 105 1242, Langton (Q0B) by noon."
+    found = {K.key: [_ms(text, "Q0B", "location zip", 0.99)],
+             U.key: [_ms(text, "Range Road 105 1242, Langton (Q0B)", "full address", 0.8)]}
+    out = ne.combine(text, found, ne.MEMBERS)
+    assert [(text[o.start:o.end], o.label.split(":", 1)[1]) for o in out] == [
+        ("Range Road 105 1242, Langton (Q0B)", "full address")]
+
+
+def test_a_model_address_is_cut_at_its_label_words_and_dashes():
+    text = "Our office at 393 Quarvel Road, Dunbrook – ZIP 422203 and building number 1422 on Hindlip Lane."
+    a = _find(text, "393 Quarvel Road, Dunbrook – ZIP 422203")
+    spans = [(*a, "ADDRESS", "urchade:full address", 0.95), (*_find(text, "1422"), "ADDRESS", "knowledgator:location street", 0.95)]
+    kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, model_kinds=mg.EN_SET_KINDS,
+                                                      votes=_two(*spans))]
+    assert "ZIP" not in " ".join(kept) and "–" not in " ".join(kept)
+    assert "1422" in kept and any(k.startswith("393 Quarvel Road") for k in kept) and "422203" in kept
+
+
+def test_label_words_around_model_values_and_function_teams_stay_readable_for_the_english_set():
+    text = "Send it to Quarvel Road No. 775, Dunbrook, ZIP 422203 now. The HR Team will call 0161 496 0000 so I wait."
+    spans = [(*_find(text, "Quarvel Road No. 775, Dunbrook"), "ADDRESS", "urchade:full address", 0.95),
+             (*_find(text, "HR Team"), "ORG", "urchade:organization", 0.95),
+             (*_find(text, "0161 496 0000 so I"), "PHONE", "urchade:phone number", 0.95)]
+    kept = [text[m.start:m.end] for m in mg.merge_ner(text, spans, lang="en", en_set=True, model_kinds=mg.EN_SET_KINDS,
+                                                      votes=_two(*spans))]
+    joined = " | ".join(kept)
+    assert "No." not in joined and "ZIP" not in joined and "HR Team" not in joined and " so" not in joined, kept
+    assert "0161 496 0000" in kept and any(k.startswith("775") for k in kept)
+
+
+def _one(*spans):
+    return {(a, b): frozenset({"knowledgator_base"}) for a, b, *_x in spans}
+
+
+def _merged(text, spans, votes, rules=(), struct=()):
+    return [(text[m.start:m.end], m.kind, m.origin)
+            for m in mg.merge_ner(text, spans, list(rules), list(struct), lang="en", en_set=True,
+                                  model_kinds=mg.EN_SET_KINDS, votes=votes, **ne.MERGE_KW)]
+
+
+def test_a_sure_model_address_replaces_the_street_and_town_names_the_rules_read():
+    text = "Bring the samples to Quarvel Road 224 tomorrow, then to Hindlip Lane 642, Dunbrook Bishop's Orwin."
+    a1, a2 = _find(text, "Quarvel Road 224"), _find(text, "Hindlip Lane 642, Dunbrook Bishop's Orwin")
+    rules = [(*_find(text, "Quarvel Road"), "ORG"), (*_find(text, "Orwin"), "PERSON")]
+    spans = [(*a1, "ADDRESS", "urchade:full address", 0.99), (*a2, "ADDRESS", "urchade:full address", 0.95)]
+    out = _merged(text, spans, _two(*spans), rules)
+    assert ("Quarvel Road 224", "ADDRESS", "ner") in out and ("Quarvel Road", "ORG", "supersede") in out, out
+    assert ("Orwin", "PERSON", "supersede") in out, out
+    # one member at an ordinary score is not sure: the rule name stays and the address goes
+    solo = [(*a1, "ADDRESS", "urchade:full address", 0.9)]
+    out1 = _merged(text, solo, _one(*solo), rules[:1])
+    assert out1 == [], out1
+    # a person before an address is no street: the rules keep the name
+    text2 = "Write to Oswin Threlkeld, 12 Quarry Wynd, Dunbrook today."
+    a3 = _find(text2, "Oswin Threlkeld, 12 Quarry Wynd, Dunbrook")
+    out2 = _merged(text2, [(*a3, "ADDRESS", "urchade:full address", 0.99)], _two(a3),
+                   [(*_find(text2, "Oswin Threlkeld"), "PERSON")])
+    assert not any(o[2] == "supersede" for o in out2), out2
+
+
+def test_a_sure_model_address_widens_a_detector_address_over_the_names_the_rules_read():
+    text = "Ship it to 4450 Orwin Tower Road, Dunbrook 93555 by Friday."
+    det = _find(text, "4450 Orwin Tower Road")
+    model = _find(text, "4450 Orwin Tower Road, Dunbrook 93555")
+    out = _merged(text, [(*model, "ADDRESS", "urchade:full address", 0.99)], _two(model),
+                  [(*_find(text, "Orwin Tower"), "PERSON")], [(*det, "ADDRESS")])
+    assert ("4450 Orwin Tower Road, Dunbrook 93555", "ADDRESS", "extend") in out, out
+
+
+def test_a_list_of_postcodes_gives_one_find_per_postcode_and_a_room_stays_readable():
+    text = "Postcodes: DN3 3EH, DN3 3EQ. Location: Conference Room, 2166 Bury New Road, Norwich (e.g., Range Road 2093)."
+    p = _find(text, "DN3 3EH, DN3 3EQ")
+    r = _find(text, "Conference Room, 2166 Bury New Road, Norwich")
+    g = _find(text, "e.g., Range Road 2093")
+    spans = [(*p, "ADDRESS", "knowledgator:location zip", 0.99), (*r, "ADDRESS", "urchade:full address", 0.95),
+             (*g, "ADDRESS", "urchade:full address", 0.95)]
+    kept = [o[0] for o in _merged(text, spans, _two(*spans))]
+    assert "DN3 3EH" in kept and "DN3 3EQ" in kept, kept
+    assert "2166 Bury New Road, Norwich" in kept and not any("Conference" in k or "e.g" in k for k in kept), kept
+    # a list of plain numbers is no list of postcodes
+    t2 = "The counts were 2935, 3630 this week."
+    n = _find(t2, "2935, 3630")
+    assert mg._postcode_list(t2, *n) == []
+
+
+def test_roles_before_a_model_person_stay_readable_and_a_sure_name_may_hold_a_stop_word():
+    text = "Chef Vetsa Chiyo cooked. Pres Aman Mehrudin Terlien Be Kascho spoke. Dean Orwin Threlkeld came."
+    spans = [(*_find(text, "Chef Vetsa Chiyo"), "PERSON", "knowledgator:name", 0.99),
+             (*_find(text, "Aman Mehrudin Terlien Be Kascho"), "PERSON", "knowledgator:name", 0.99)]
+    kept = [o[0] for o in _merged(text, spans, _two(*spans))]
+    assert "Vetsa Chiyo" in kept and "Aman Mehrudin Terlien Be Kascho" in kept, kept
+    # a role word that is also a given name stays a part of the name
+    d = _find(text, "Dean Orwin Threlkeld")
+    assert mg._cut_role_lead(text, *d, mg.lists_for_set("en")) == d[0]
+    one = [(*_find(text, "Aman Mehrudin Terlien Be Kascho"), "PERSON", "knowledgator:name", 0.99)]
+    assert _merged(text, one, _one(*one)) == []  # not sure without a second model
+
+
+def test_a_team_of_ordinary_words_and_department_words_is_no_company_of_the_english_set():
+    text = "Join the Collaboration Hub and the Linguistic Innovation Lab this week."
+    spans = [(*_find(text, "Collaboration Hub"), "ORG", "urchade:organization", 0.97),
+             (*_find(text, "Linguistic Innovation Lab"), "ORG", "urchade:organization", 0.97)]
+    assert _merged(text, spans, _one(*spans)) == []
+
+
+def test_the_members_read_literal_escapes_of_exported_text_as_spaces():
+    text = 'Kind regards,\\nDiana-Cristina Orwin\\n\\n"Kflay: hi" C:\\new\\test.txt'
+    view = ne.model_view(text)
+    assert len(view) == len(text) and "\\nDiana" not in view and "  Diana-Cristina" in view
+    assert "C:\\new\\test.txt" in view  # a path keeps its backslashes
+    assert ne.model_view("no escape here") == "no escape here"
+
+
+def test_public_reference_numbers_are_no_identity_numbers_and_a_letter_code_needs_a_sure_model():
+    text = "See case AT.40873, CELEX 32016R0679 and CAS 7732-18-5. Write NCDOU9LHLX down. Then QZXVTRWPLM."
+    refs = [(*_find(text, v), "ID_CODE", "knowledgator:id card number", 0.9)
+            for v in ("AT.40873", "32016R0679", "7732-18-5")]
+    assert _merged(text, refs, _one(*refs)) == []
+    one_digit = [(*_find(text, "NCDOU9LHLX"), "ID_CODE", "knowledgator:id card number", 0.7)]
+    assert [o[0] for o in _merged(text, one_digit, _one(*one_digit))] == ["NCDOU9LHLX"]
+    letters = [(*_find(text, "QZXVTRWPLM"), "ID_CODE", "knowledgator:id card number", 0.7)]
+    assert _merged(text, letters, _one(*letters)) == []
+    letters_sure = [(*_find(text, "QZXVTRWPLM"), "ID_CODE", "knowledgator:id card number", 0.9)]
+    assert [o[0] for o in _merged(text, letters_sure, _one(*letters_sure))] == ["QZXVTRWPLM"]

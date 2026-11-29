@@ -1867,8 +1867,10 @@ class Masker:
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
+        superseded: list[_Cand] = []
         if lang == "en" and any(c.dropped for c in rule_cands):
             # 0.4.6 (English set): rule names that a model address replaced (a street read as a name) are gone
+            superseded = [c for c in rule_cands if c.dropped]
             rule_cands = [c for c in rule_cands if not c.dropped]
             cands = [c for c in cands if not (c.source == "rule" and c.dropped)]
         en_terms = en_orgs.defined_terms(text, lc.bundle("en")) if lang == "en" else None
@@ -1876,6 +1878,15 @@ class Masker:
             # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name
             en_terms.surnames = en_orgs.surnames_of(text, [*rule_cands, *ner_cands])
             ner_cands = [c for c in ner_cands if not self._en_contract_word(text, c, en_terms)]  # v0.4.5 r2
+        if superseded:
+            # 0.4.6 (English set): a replaced rule name comes back when no model address (or detector address that
+            # a model address widened) holds it any more after the filters of the model finds
+            holders = [c for c in ner_cands if c.kind == "ADDRESS"] + [c for c in regex_cands if c.kind == "ADDRESS"]
+            back = [c for c in superseded if not any(h.start <= c.start and c.end <= h.end for h in holders)]
+            for c in back:
+                c.dropped = False
+            rule_cands.extend(back)
+            cands.extend(back)
         cands.extend(ner_cands)
 
         # Known entities first: a rule name that a known name covers exactly is that known entity.
