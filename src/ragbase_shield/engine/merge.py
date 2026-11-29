@@ -952,6 +952,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             return letters in org_initials or _defined_term_before(text, s)
         if f in L.places:
             return False
+        if kind == "PERSON" and L.dict_vocab and _en_rank_phrase([f]):
+            return False  # round 3 merge (English set): "Lieutenant-Governor": an office, no person
         if kind == "PERSON":
             if f in L.first_names and not L.vocabulary(f):
                 return True
@@ -1000,6 +1002,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     if kind == "PERSON":
         if "\n" in seg.strip():
             return False  # "Sam\nAcme Corp": a sign-off name and the next line are never one person
+        if L.dict_vocab and _en_rank_phrase(folded):
+            return False  # round 3 merge (English set): "Deputy Chief Constable", "Police Constable": a rank, no person
         bad = [w for w, f in zip(words, folded)
                if not (len(w) == 1 and w.isupper())  # a single capital letter is an initial
                and (not (w[0].isupper() or f in nm.PARTICLES) or f in L.legal or f in L.ner_stop_words
@@ -1156,6 +1160,33 @@ immigration pensions management revenue growth
 _EN_RANK_WORDS = frozenset({"deputy", "sheriff", "sergeant", "constable", "detective", "inspector", "trooper",
                             "clerk", "magistrate", "commissioner", "chair", "registrar", "executor", "trustee",
                             "guardian", "chief", "captain", "lieutenant", "corporal", "private", "marshal", "warden"})
+
+
+# Round 3 merge: the words of an office or a rank named without the person ("the Deputy Chief Constable", "a
+# Lieutenant-Governor", "the Assistant Chief Constable of Merseyside"): with the rank words above, the role cues, the
+# rank titles of the English rules and the services a rank belongs to.
+_EN_RANK_PHRASE_WORDS = frozenset({"assistant", "acting", "senior", "junior", "principal", "superintendent",
+                                   "commander", "general", "major", "colonel", "brigadier", "admiral", "officer",
+                                   "governor", "police", "army", "navy", "naval", "air", "force", "fire", "prison",
+                                   "coast", "guard", "lord", "high", "vice", "first", "second", "under"})
+
+
+def _common_words_address(seg: str) -> bool:
+    """Round 3 merge: a model address with no digit and no capitalised word ("place of residence", "his home
+    address"): every postal address of English text holds a house number, a postcode or the name of a place or a
+    street."""
+    return not any(c.isdigit() for c in seg) and not any(w[:1].isupper() for w in seg.split())
+
+
+def _en_rank_phrase(folded: list[str]) -> bool:
+    """Every word (and every part of a hyphenated word) of a model PERSON find is a rank, office or role word."""
+    from . import locale as lc
+
+    parts = [p for f in folded for p in re.split(r"[-‐‑]", f) if p]
+    if not parts or all(p in _EN_RANK_PHRASE_WORDS for p in parts):
+        return False  # "Police" or "First" alone says nothing; a rank word is needed
+    return all(p in _EN_RANK_WORDS or p in _EN_ROLE_CUES or p in nm._ROLE_WORDS or p in _EN_RANK_PHRASE_WORDS
+               or p in lc._RANK_TITLES_EN for p in parts)
 
 
 def _sure_name_word(word: str, L: Lists) -> bool:
@@ -1573,6 +1604,8 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
             pw = _POSTCODE_WORD_RE.match(text, s, e)
             if pw and pw.end() < e:
                 s = pw.end()  # 0.4.6: "ZIP 246734": the word ZIP is no part of the postcode
+        if en_set and kind == "ADDRESS" and _common_words_address(text[s:e]):
+            continue  # round 3 merge (English set): "place of residence", "the family home": no number, no name
         if en_set and kind == "ADDRESS" and _address_extends(text, s, e, struct, rules, protected):
             # 0.4.6: the address of a detector is inside the model's address: the masker widens the detector's
             # span to it (origin "extend"); the find itself is never a candidate of its own

@@ -217,6 +217,25 @@ def lower_common_word(surface: str) -> bool:
     return dictionary_word(fold_word(surface))
 
 
+def lower_common_phrase(surface: str) -> bool:
+    """Round 3 merge: :func:`lower_common_word` for one word or more. Every word is written all in lower case and is
+    an ordinary English word ("human rights", "a widowed mother's allowance", "police"; not "acme tregwynt"). A
+    possessive "'s" and the parts of a hyphenated word are read as their words ("mother's", "human-rights")."""
+    if not surface or surface != surface.lower():
+        return False
+    words = surface.split()
+    if not words or len(words) > 8:
+        return False
+    stop = lc.bundle("en").stopwords
+    for i, w in enumerate(words):
+        w = re.sub(r"['’]s$", "", w)
+        parts = [p for p in re.split(r"[-‐‑]", w) if p]
+        if not parts or not all(p.isalpha() and (dictionary_word(fold_word(p)) or (
+                len(words) > 1 and 0 < i < len(words) - 1 and fold_word(p) in stop)) for p in parts):
+            return False  # a short function word only inside a phrase ("respect for human rights")
+    return True
+
+
 def capital_position(text: str, start: int, end: int) -> bool:
     """A capitalised ordinary English word at a place where English capitalises any word: the start of the text,
     of a line or of a table cell, after a sentence end or a colon, or written all in capitals (a heading, a label

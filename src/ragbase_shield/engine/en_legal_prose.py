@@ -405,6 +405,13 @@ def _excluded_letter(text: str, s: int, e: int, caps: bool = False) -> bool:
     return False
 
 
+# Round 3 merge: an amount right before a group of capitals ("$2.8M ARR", "96.4% SLA", "€1,200 ADR"): the group is a
+# unit or a measure of the text, never the initials of a person. A plain number or a year is no amount ("On 22 April
+# 2029 DM telephoned").
+_AMOUNT_BEFORE_RE = re.compile(r"(?:[$€£¥][ \u00a0]?\d[\d.,]*(?:[kKmMbB]|bn|mn)?|\d[\d.,]*(?:%|[kKmMbB]|bn|mn)|"
+                               r"\d+[.,]\d+)" + _SP + r"{0,2}$")
+
+
 def _context_initials(text: str, out: list, known: set) -> None:
     """Rule 3: dotted groups ("A.K."), single dotted capitals ("B.") and capital groups ("DM")."""
     found: list[list] = []  # [start, end, group, kind, in a person place]
@@ -443,7 +450,9 @@ def _context_initials(text: str, out: list, known: set) -> None:
         org_like = False
         for s, e in places:
             w, _k = _word_before(text, s)
-            if w in _DETERMINERS or _DECLARED_RE.search(text, max(0, s - 8), s):
+            if w in _DETERMINERS or _DECLARED_RE.search(text, max(0, s - 8), s) \
+                    or _AMOUNT_BEFORE_RE.search(text, max(0, s - 16), s):
+                # round 3 merge: a group the text writes after an amount ("$2.8M ARR", "96% SLA") is a measure
                 org_like = True
                 break
         if org_like:
@@ -1011,11 +1020,37 @@ def _public_name(words: list[str]) -> bool:
     return any(_low(w.rstrip(".")) in _PUBLIC_HEADS for w in words)
 
 
+# Round 3 merge: the words that name a party by its role in a case or a contract. A body name made only of them (and
+# of ordinals) is the definition of that role, never the name of the body: "the Respondent, an Irish designated
+# activity company", '<name>, LLC, a Florida limited liability company ("Holder")', "the Second Respondent". The
+# role word stays readable, as a defined term of ``en_orgs.DefinedTerms`` does; the name of the body is masked by the
+# company rules.
+_PARTY_ROLE_WORDS = frozenset({
+    "respondent", "respondents", "claimant", "claimants", "applicant", "applicants", "appellant", "appellants",
+    "appellee", "appellees", "petitioner", "petitioners", "plaintiff", "plaintiffs", "defendant", "defendants",
+    "complainant", "complainants", "intervener", "interveners", "intervenor", "intervenors", "counterparty",
+    "counterparties",
+})
+_ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+                            "tenth"})
+
+
+def _party_role_name(words: list[str]) -> bool:
+    """``words`` (a body name read by rule 9) are only party role words, contract role words and ordinals."""
+    b = _bundle()
+    sig = [_low(w) for w in words if _low(w) not in ("the", "of", "and", "&")]
+    roles = [w for w in sig if w not in _ORDINAL_WORDS]
+    return bool(roles) and all(w in _PARTY_ROLE_WORDS or w in b.roles or w in en_orgs.CONTRACT_TERMS
+                               or w.rstrip("s") in en_orgs.CONTRACT_TERMS for w in roles)
+
+
 def _body_ok(name: str, strong: bool = False) -> bool:
     b = _bundle()
     words = re.findall(r"[^\W\d_][\w'’\-/]*", name)
     if not words or _public_name(words):
         return False
+    if _party_role_name(words):
+        return False  # round 3 merge: "the Respondent", '("Holder")': a party named by its role
     low0 = _low(words[0])
     if low0 in b.stopwords or low0 in b.months_days or low0 in _COURTESY_LOW:
         return False
@@ -1226,7 +1261,9 @@ _EU_COMPANY_RE = re.compile(
     r"(?<![\w\-'’])(?P<name>(?:Ma?c|O['’])?[" + _UC + r"][\w'’\-&]*(?:" + _SP + r"(?:(?:de|do|da|das|dos|di|del|della|van|"
     r"von|der|den|du|des|la|le|y|i|og|e|kai|et|und|and|&)" + _SP + r")?(?:(?:Ma?c|O['’])?[" + _UC + r"0-9][\w'’\-&]*|[" + _LC
     + r"][\w'’\-]{2,})){0,5}?)"
-    r"(?P<sep>" + _SP + r"*," + _SP + r"*|" + _SP + r")(?P<form>" + _EU_FORMS + r")(?![\w])"
+    # round 3 merge: a form glued by a hyphen to what follows is the prefix of a code ("AG-07, AG-09": comment
+    # numbers), never the legal form of the name before it
+    r"(?P<sep>" + _SP + r"*," + _SP + r"*|" + _SP + r")(?P<form>" + _EU_FORMS + r")(?![\w])(?![\-‐‑][\w])"
 )
 _EU_COMPANY_END_RE = re.compile(_EU_COMPANY_RE.pattern + r"$")
 # The forms of one member state only: as the forms of one jurisdiction of the English rules (``en_orgs``
@@ -1592,7 +1629,7 @@ _OPERATIVE_WORDS = frozenset({"orders", "declares", "dismisses", "annuls", "rule
 # Entry points
 # ---------------------------------------------------------------------------
 
-_EU_FORM_GATE_RE = re.compile(r"(?<![\w])(?:" + _EU_FORMS + r")(?![\w])")
+_EU_FORM_GATE_RE = re.compile(r"(?<![\w])(?:" + _EU_FORMS + r")(?![\w])(?![\-‐‑][\w])")
 
 
 def rule_spans(text: str) -> list[tuple[int, int, str, str]]:

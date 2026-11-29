@@ -2620,6 +2620,9 @@ _V_RE = re.compile(r"[  ](?:v|vs|V|VS)\.?[  ](?=[A-Z@(]|[a-z]{1,2}[A-Z])")  # ro
 # Act 2014), the judicial review form "R (on the application of X) v Y" (OSCOLA 2.1.1) and "(A Child)" stay parts
 # of a party name.
 _PARTY_TOK = (r"(?:[A-ZÀ-ÖØ-Þ][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|for|de|du|la|von|van|ex|rel\.|plc|ltd|llp"
+              # round 3 merge: "upon" between two capitalised words of a place ("R v Quillton upon Tyne Justices, ex
+              # parte X [1998] RA 97", the form of "Newcastle upon Tyne", "Kingston upon Thames")
+              r"|upon(?=[  ][A-Z])"
               r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte"
               r"|\(on[  ]the[  ]application[  ]of[  ][A-Z][A-Za-z&'’.\- ]{0,60}\)"
               r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")

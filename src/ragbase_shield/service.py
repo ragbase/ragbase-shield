@@ -1379,15 +1379,24 @@ class Service:
 
         A whole registered value, or a name of several words, always is, with one exception since 0.4.5 round 2
         (B3): a one-word value written all in lower case that is an ordinary English word, in English prose
-        (``prose``, an :class:`~.engine.en_cross_guard.ProseJudge` of the input text). A single word that is only
+        (``prose``, an :class:`~.engine.en_cross_guard.ProseJudge` of the input text); since the round 3 merge also
+        several words written so ("human rights", "a widowed mother's allowance"). A single word that is only
         PART of a registered name of ``d`` is replaced only when it is a strong name word (in no word list) written
         with a capital, or a social handle: a common word, a first name or a lower-case word of the other dossier
-        stays as it is in this dossier's text ("la dette financière nette")."""
+        stays as it is in this dossier's text ("la dette financière nette"); in English text the English word lists
+        count too (round 3 merge: "Thursday")."""
         if sp.kind not in ("PERSON", "ORG"):
             return True
         word = sp.value.strip()
-        if not word or any(c.isspace() for c in word):
+        if not word:
             return True
+        if any(c.isspace() for c in word):
+            # round 3 merge: a name of several words of the other dossier is replaced, unless it is written all in
+            # lower case with ordinary English words only, in English prose ("human rights" of "Human Rights
+            # Building, Strasbourg", "a widowed mother's allowance"), as a one-word value since 0.4.5 round 2 (B3).
+            # In the text's own dossier such a phrase stays replaced (``_own_lower_word``: "firth mercantile" of the
+            # client "Firth Mercantile Limited")
+            return not self._lower_common_word(text, sp, prose)
         if self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word))):
             # the whole registered value
             return not self._lower_common_word(text, sp, prose)
@@ -1397,7 +1406,20 @@ class Service:
             return False
         from .engine.normalize import fold_word
 
-        return _strong_name_word(fold_word(word))
+        folded = fold_word(word)
+        if not _strong_name_word(folded):
+            return False
+        if prose is not None and prose.english():
+            # round 3 merge (English text): a word of the English word lists of Shield (days and months, function
+            # words, common words, places, legal and role words) that is only PART of a name of the other dossier
+            # ("Thursday" of a misread "Thursday's Brigham") is no distinctive name word either: the lists above are
+            # the French ones
+            from .engine import en_people_r2 as enr2
+            from .engine import locale as lc
+
+            if enr2._english_word(folded, lc.bundle("en")):
+                return False
+        return True
 
     @staticmethod
     def _lower_common_word(text: str, sp: Span, prose) -> bool:
@@ -1412,15 +1434,47 @@ class Service:
             return False
         from .engine import en_cross_guard as cg
 
-        return prose() and cg.lower_common_word(text[sp.start:sp.end])
+        # round 3 merge: one word or more, each written in lower case and an ordinary English word
+        return prose() and cg.lower_common_phrase(text[sp.start:sp.end])
 
     def _own_lower_word(self, d: Dossier, text: str, sp: Span, prose) -> bool:
         """A canary hit of the text's own dossier ``d`` that is a whole one-word value of ``d`` written as a
-        lower-case ordinary English word in English prose (see :meth:`_lower_common_word`)."""
+        lower-case ordinary English word in English prose (see :meth:`_lower_common_word`). Round 3 merge: also a
+        value of several words, or a part of a value, written so, when only the model read those words as a name
+        (``_model_only_hit``: "widowed mother's allowance"); the values of the rules and of the user keep the 0.4.5
+        rule ("firth mercantile" of "Firth Mercantile Limited", "halcyon" of "Halcyon Pharmacy Group" are still
+        replaced)."""
         word = sp.value.strip()
-        return bool(word) and not any(c.isspace() for c in word) \
-            and bool(self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word)))) \
-            and self._lower_common_word(text, sp, prose)
+        if not word or not self._lower_common_word(text, sp, prose):
+            return False
+        if not any(c.isspace() for c in word) and self._whole_value(d, sp):
+            return True  # 0.4.5 round 2 (B3)
+        return self._model_only_hit(d, sp)  # round 3 merge: several words, or a part, of a value of the model only
+
+    def _whole_value(self, d: Dossier, sp: Span) -> bool:
+        """The hit is a whole registered value of ``d`` (the engine key of the value)."""
+        return bool(self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, sp.value.strip()))))
+
+    @staticmethod
+    def _model_only_hit(d: Dossier, sp: Span) -> bool:
+        """Round 3 merge: every entity of ``d`` of the hit's kind whose name holds the words of the hit, in order,
+        is a find of the model alone (source "ner"), and there is one at least."""
+        from .engine.normalize import phrase_tokens
+
+        toks = tuple(phrase_tokens(sp.value))
+        if not toks:
+            return False
+        n = len(toks)
+        owners = 0
+        for e in d.all():
+            if e.kind != sp.kind:
+                continue
+            et = tuple(phrase_tokens(e.value))
+            if any(et[i:i + n] == toks for i in range(len(et) - n + 1)):
+                if getattr(e, "source", "") != "ner":
+                    return False
+                owners += 1
+        return owners > 0
 
     def _prose_judge(self, text: str, primary: Optional[Dossier]):
         """One English-prose judge per canary call, read from the INPUT text (round 2, D3 and D6): the dossier
