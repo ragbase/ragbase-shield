@@ -866,8 +866,11 @@ def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
             yield s, e, "short_pair"
 
 
-# what stands between two names of a list ("A B, C D", "A B and C D", "A B, and C D", "A B; C D")
-_LIST_LINK_RE = re.compile(_SP + r"?[,;]" + _SP + r"{1,2}(?:and" + _SP + r")?|" + _SP + r"and" + _SP)
+# what stands between two names of a list ("A B, C D", "A B and C D", "A B, and C D", "A B; C D"), also over one
+# or two other names of the list that the pair rule does not read ("A B, Rose Brown and C D")
+_LIST_LINK = r"(?:" + _SP + r"?[,;]" + _SP + r"{1,2}(?:and" + _SP + r")?|" + _SP + r"and" + _SP + r")"
+_LIST_ITEM = r"[A-ZÀ-Þ][\w'’.\-]{0,40}(?:" + _SP + r"[A-ZÀ-Þ][\w'’.\-]{0,40}){1,3}"
+_LIST_LINK_RE = re.compile(_LIST_LINK + r"(?:" + _LIST_ITEM + _LIST_LINK + r"){0,2}")
 
 
 def _pair_candidates(text: str) -> Iterator[tuple[int, int, list]]:

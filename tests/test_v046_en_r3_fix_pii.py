@@ -185,6 +185,8 @@ def test_pair_in_a_list_of_names_takes_the_signal_of_its_neighbour():
     text = PROSE + middle + PROSE
     got = [v for r, v in names(text) if r == "short_pair"]
     assert got == ["Priya Quellmark", "Dunvarro Thistlewood", "Varnock Ellerquist", "Ottrella Zarven"], got
+    skipped = PROSE + "The court sat as Priya Quellmark, Rose Brown and Dunvarro Thistlewood, judges. " + PROSE
+    assert [v for r, v in names(skipped) if r == "short_pair"] == ["Priya Quellmark", "Dunvarro Thistlewood"]
     alone = PROSE + "The court cited Dunvarro Thistlewood, Varnock Ellerquist and others. " + PROSE
     assert not [v for r, v in names(alone) if r == "short_pair"]
 
