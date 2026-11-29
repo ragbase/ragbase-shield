@@ -411,7 +411,7 @@ Full model: [docs/PRIVACY_MODEL.md](https://github.com/ragbase/ragbase-shield/bl
   Its tools take dossier and document codes, never raw text. No tool gives real names to the model.
 - Shield Desk: a local web page on 127.0.0.1, with a per-install token.
 - Claude Code hooks block a prompt that contains a registered name, and direct reads of a dossier folder.
-- No network calls in library code. No telemetry.
+- No network calls in library code, except the optional model download that you start yourself. No telemetry.
 
 Full contract: [ARCHITECTURE.md](https://github.com/ragbase/ragbase-shield/blob/main/ARCHITECTURE.md). Privacy model: [docs/PRIVACY_MODEL.md](https://github.com/ragbase/ragbase-shield/blob/main/docs/PRIVACY_MODEL.md).
 

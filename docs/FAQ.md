@@ -156,9 +156,11 @@ Shield fails closed. Tools return an error with codes only, never the raw text.
 
 ### Is there telemetry or any network call?
 
-No. The library makes no network calls; tests block outbound sockets. The Desk listens on 127.0.0.1 only, checks the
-Host header and needs a per-install token. With uv, the install downloads Shield from the release page on GitHub
-and its libraries from PyPI; once the command is installed (`uv tool install`), nothing else goes out.
+No. The library makes no network calls while it works; the only download is the optional model of Precise mode,
+which you start yourself (`ragbase-shield ner download`). Tests block outbound sockets. The Desk listens on
+127.0.0.1 only, checks the Host header and needs a per-install token. With uv, the install downloads Shield from
+the release page on GitHub and its libraries from PyPI; once the command is installed (`uv tool install`), nothing
+else goes out.
 
 ### Can I turn on Precise mode (the AI model)?
 

@@ -90,7 +90,8 @@ These come from [ARCHITECTURE.md](../ARCHITECTURE.md) section 2.
    to disk. `shield_save_draft` returns only "saved" and a coded file id.
 4. **Fail closed.** If the engine, the vault or a document reader fails, the tool returns an error with
    codes only, never the raw text.
-5. **Local only.** No telemetry, no network calls. The Desk binds to 127.0.0.1, checks the Host header and
+5. **Local only.** No telemetry, no network calls at run time (the one download is the optional model of
+   Precise mode, started by the user). The Desk binds to 127.0.0.1, checks the Host header and
    requires a random per-install token. The MCP server uses stdio.
 6. **Honest wording.** Pseudonymisation (reversible), not anonymisation. Detection is never complete.
 7. **Dossier names are client data.** Models see a dossier only by its code (DOSSIER_1).

@@ -422,7 +422,8 @@ Modèle complet : [docs/PRIVACY_MODEL.md](docs/PRIVACY_MODEL.md).
   Aucun outil ne remet les vrais noms au modèle.
 - Shield Desk : une page web locale sur 127.0.0.1, avec un jeton par installation.
 - Des hooks Claude Code bloquent un prompt qui contient un nom enregistré, et les lectures directes d'un dossier.
-- Aucun appel réseau dans le code de la bibliothèque. Aucune télémétrie.
+- Aucun appel réseau dans le code de la bibliothèque, sauf le téléchargement du modèle optionnel, lancé par vous.
+  Aucune télémétrie.
 
 Contrat complet : [ARCHITECTURE.md](ARCHITECTURE.md). Modèle de confidentialité : [docs/PRIVACY_MODEL.md](docs/PRIVACY_MODEL.md).
 
