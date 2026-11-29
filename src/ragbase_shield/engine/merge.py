@@ -561,14 +561,42 @@ _SENTENCE_CUT_RE = re.compile(r"[.!?…][\"'»)\]]*[\s\u00a0]+|\n")
 # 0.4.6 (English set): the label of a name field right before a value ("First Name: X", "Surname: X", "Name = X")
 _EN_NAME_FIELD_RE = re.compile(
     r"(?i)(?:^|[\s(|,;])(?:(?:first|last|given|family|middle|full|maiden|legal|preferred|nick|user's|client's)"
-    r"[ _\-]?name|surname|forename|name)[ \t\u00a0]*[:=][ \t\u00a0]*$")
+    r"[ _\-]?name|surname|forename)[ \t\u00a0]*[:=][ \t\u00a0]*$")
+# Round 3 fix (N17): the bare word "name" is the label of a person field only at the start of its field (the start
+# of a line, of a cell or of a list item) or after a word for a person ("Client name:", "Applicant's Name:"). After
+# another word it names a thing ("Document Name:", "File name:").
+_EN_BARE_NAME_FIELD_RE = re.compile(r"(?i)(?:([^\W\d_]+)(?:['\u2019]s)?[ \t\u00a0_\-]+)?(?<![^\W_])name[ \t\u00a0]*[:=]"
+                                    r"[ \t\u00a0]*$")
+_EN_FIELD_START_CHARS = "\n\r|;,(>*\u2022\u00b7-"
+_EN_PERSON_FIELD_WORDS = frozenset({
+    "contact", "holder", "member", "person", "individual", "signatory", "beneficiary", "insured", "spouse", "parent",
+    "guardian", "student", "author", "recipient", "sender", "cardholder", "payee", "payer", "passenger", "traveller",
+    "traveler", "occupant", "resident", "my", "your", "his", "her", "their"})
+
+
+def _en_name_field_before(text: str, s: int) -> bool:
+    """English text: the label of a person's name field ends right before ``s`` (see the two patterns above)."""
+    lo = max(0, s - 40)
+    before = text[lo:s]
+    if _EN_NAME_FIELD_RE.search(before):
+        return True
+    m = _EN_BARE_NAME_FIELD_RE.search(before)
+    if m is None:
+        return False
+    if m.group(1):
+        f = fold_word(m.group(1))
+        return f != "user" and (f in _EN_PERSON_FIELD_WORDS or f in _EN_ROLE_CUES)
+    j = lo + m.start()
+    while j > 0 and text[j - 1] in " \t\u00a0":
+        j -= 1
+    return j == 0 or text[j - 1] in _EN_FIELD_START_CHARS
 
 
 def _cue_before(text: str, s: int, kind: str, L: Lists) -> bool:
     before = text[max(0, s - 40):s]
     if kind == "PERSON" and _TITLE_DOT_BEFORE_RE.search(before):
         return True
-    if kind == "PERSON" and L.lang == "en" and _EN_NAME_FIELD_RE.search(before):
+    if kind == "PERSON" and L.lang == "en" and _en_name_field_before(text, s):
         return True
     # a cue lives in the same sentence and on the same line as the name
     last_cut = 0
@@ -713,20 +741,71 @@ def _first_tokens(name: str, L: Lists) -> set[str]:
 # 0.4.6 (English set): the model labels of a postcode alone, and its shape: a UK or Canadian postcode, or 3 to 10
 # digits with at most one space or hyphen (US ZIP+4, numeric postcodes of other countries)
 _POSTCODE_LABELS = ("location zip", "postal code")
-# a UK postcode or its outward part ("NG22", "G61"), a Canadian postcode or its first part ("T0J"), 3 to 6 digits
+# a UK postcode or its outward part ("ZZ22", "Z61"), a Canadian postcode or its first part ("Z0Z"), 3 to 6 digits
 # with an optional extension (US ZIP+4); the label of the model is the evidence that a short code is a postcode
 _POSTCODE_RE = re.compile(r"^(?:[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?|"
                           r"\d{3,6}(?:[ \-]\d{3,4})?)$")
 _POSTCODE_WORD_RE = re.compile(r"(?i)(?:zip(?:[ \-]?code)?|post(?:al)?[ \-]?code|postcode|pin(?:[ \-]?code)?)"
                                r"[ \t\u00a0:#.\-]*")
+# Round 3 fix (N10): the shapes that are a postcode on the label of the model alone: a whole UK postcode (outward and
+# inward part), a whole Canadian postcode, a US ZIP+4 code. A short code ("ZZ9", "Z9Z") or a plain number of 3 to 6
+# digits has the shape of many other things (a road, a form, a paragraph, a count): it is a postcode only with a
+# postcode word before it in its sentence, after a US state code, as a part of an address that the model found, or
+# right next to another address find (``_postcode_evidence``, ``_address_neighbour``).
+_FULL_POSTCODE_RE = re.compile(r"[A-Z]{1,2}\d[A-Z\d]?[ \u00a0\u202f]?\d[A-Z]{2}|[A-Z]\d[A-Z][ \u00a0\u202f]?\d[A-Z]\d|"
+                               r"\d{5}-\d{4}")
+_POSTCODE_WORD_BEFORE_RE = re.compile(r"(?i)(?<![^\W_])(?:zip(?:[ \-]?codes?)?|post(?:al)?[ \-]?codes?|postcodes?|"
+                                      r"pin[ \-]?codes?)(?![^\W_])(?:(?![.!?;][ \t\u00a0])[^\n]){0,40}$")
+# the nouns of a locality: a short code or a number that the model labels a postcode stands for a place next to one
+# ("the ZZ12 area", "the district's 999001", "neighbourhoods such as Z9Z")
+_LOCALITY = r"(?:areas?|districts?|regions?|localit(?:y|ies)|neighbou?rhoods?|suburbs?|towns?|cit(?:y|ies)|" \
+            r"villages?|count(?:y|ies)|boroughs?|parish(?:es)?)"
+_LOCALITY_BEFORE_RE = re.compile(r"(?i)(?<![^\W_])" + _LOCALITY + r"(?:['\u2019]s)?(?![^\W_])"
+                                 r"(?:(?![.!?;][ \t\u00a0])[^\n\d]){0,24}$")
+_LOCALITY_AFTER_RE = re.compile(r"(?i)[ \t\u00a0\-]" + _LOCALITY + r"(?![^\W_])")
+_US_STATE_CODES = frozenset("""
+AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA
+RI SC SD TN TX UT VT VA WA WV WI WY PR
+""".split())
+_STATE_BEFORE_RE = re.compile(r"(?<![^\W_])([A-Z]{2})[ \t\u00a0]{1,2}$")
+
+
+def _postcode_evidence(text: str, s: int, e: int) -> bool:
+    """Round 3 fix (N10): a postcode word stands before ``s`` in its sentence (at most 40 characters before it:
+    "Postal code: Z0Z", "postcode areas such as ZZ12"), a locality noun stands before it (at most 24 characters) or
+    right after it, or a US state code stands right before it."""
+    before = text[max(0, s - 56):s].rsplit("\n", 1)[-1]
+    if _POSTCODE_WORD_BEFORE_RE.search(before) or _LOCALITY_BEFORE_RE.search(before) \
+            or _LOCALITY_AFTER_RE.match(text, e):
+        return True
+    m = _STATE_BEFORE_RE.search(before)
+    return bool(m and m.group(1) in _US_STATE_CODES)
+
+
+_SENTENCE_END_CHARS_RE = re.compile(r"[.!?;\n]")
+
+
+def _address_neighbour(text: str, s: int, e: int, addresses) -> bool:
+    """Round 3 fixes (N10, N11): another address find stands right next to ``[s, e)`` in its sentence: it ends at
+    most 16 characters before it ("<address> at number 12", "<address>, ZZ12") or starts at most 4 after it."""
+    for a, b in addresses:
+        if a < e and b > s:
+            continue
+        if 0 <= s - b <= 16 and not _SENTENCE_END_CHARS_RE.search(text, b, s):
+            return True
+        if 0 <= a - e <= 4 and not _SENTENCE_END_CHARS_RE.search(text, e, a):
+            return True
+    return False
 
 
 # 0.4.6 (English set): the parts of an address that a model address find often leaves out, read on the line of the
-# find: a house or building number before it ("24369 | 104 Highway"), a number after the street word ("Palmerita
-# Road | 8955"), a town after a comma ("..., Tracy"), a postcode after it (", V3S 6Y8", " 75167-7822", " (NG22)").
+# find: a house or building number before it ("24399 | 104 Highway"), a number after the street word ("Quarvel Road |
+# 8999"), a town after a comma ("..., Dunbrook"), a postcode after it (", Z9Z 9Z9", " 99999-0001", " (ZZ22)").
 _STREETISH = r"(?:Road|Rd|Street|St|Lane|Ln|Avenue|Ave|Highway|Hwy|Way|Drive|Dr|Close|Court|Ct|Place|Pl|Terrace|" \
              r"Crescent|Gardens|Grove|Row|Square|Boulevard|Blvd|Parkway|Marg|Line|East|West|North|South)"
-_ADDR_NUM_BEFORE_RE = re.compile(r"(?:^|(?<=[\s,(#]))(\d{1,6}[A-Za-z]?)[ \t\u00a0]{1,2}$")
+# Round 3 fix (N25): the number starts at a real edge of the text (a space, a comma, a bracket, "#", or the start of
+# the text), never inside a longer number that the search window cut
+_ADDR_NUM_BEFORE_RE = re.compile(r"(?:(?<=[\s,(#])|(?<![\s\S]))(\d{1,6}[A-Za-z]?)[ \t\u00a0]{1,2}$")
 _ADDR_NUM_AFTER_RE = re.compile(r"^[ \t\u00a0]{1,2}#?[ \t\u00a0]?\d{1,6}[A-Za-z]?(?![\w/.\-]|,\d)")
 _POSTCODE_AFTER_RE = re.compile(
     r"^,?[ \t\u00a0\u202f]{1,2}\(?(?:[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?"
@@ -739,9 +818,9 @@ def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
     """0.4.6: an address find of the English set grows over the parts that touch it on its line (see above). A part
     that is a stop word, a month or a year is never taken."""
     ls = text.rfind("\n", 0, s) + 1
-    m = _ADDR_NUM_BEFORE_RE.search(text[max(ls, s - 12):s])
+    m = _ADDR_NUM_BEFORE_RE.search(text, max(ls, s - 12), s)
     if m and not _YEAR_RE.match(m.group(1)) and text[s:s + 1].isalpha():
-        s = s - (len(text[max(ls, s - 12):s]) - m.start(1))
+        s = m.start(1)
     for _ in range(4):
         rest = text[e:e + 60].split("\n", 1)[0]
         m = None
@@ -752,8 +831,8 @@ def _grow_address(text: str, s: int, e: int) -> tuple[int, int]:
             if m is not None and _YEAR_RE.match(m.group().strip(",( )\t\u00a0")):
                 m = None
         if m is None and not _ENDS_WITH_POSTCODE_RE.search(text[s:e]):
-            # a town comes before the postcode: after "CA 95602" or "ZZ9 9ZZ" the next capitalised words are no
-            # town ("..., CA 95602, Assessor's Parcel No")
+            # a town comes before the postcode: after "CA 99999" or "ZZ9 9ZZ" the next capitalised words are no
+            # town ("..., CA 99999, Parcel No")
             t = _TOWN_AFTER_RE.match(rest)
             if t is not None and t.group(1).split()[0].lower() not in _TOWN_STOP:
                 m = t
@@ -775,15 +854,12 @@ _BUILDING_END_RE = re.compile(r"(?i)(?:house|building|centre|center|tower|court|
 SURE_ADDRESS_MIN = 0.80
 #: 0.4.6 (English set): the score from which a model address of one member alone is sure
 SURE_ADDRESS_SOLO_MIN = 0.97
-#: 0.4.6 (English set): the score from which one model alone is sure of a code of capitals with one digit
-#: ("NCDOU9LHLL"): no word or acronym of English (``_value_ok``); a code of capitals with no digit needs 0.85
-SURE_CODE_MIN = 0.60
 
 
-def _street_misreads(text: str, s: int, e: int, hits, *, sure: bool = False) -> bool:
+def _street_misreads(text: str, s: int, e: int, hits, *, sure: bool = False, L: Optional[Lists] = None) -> bool:
     """0.4.6: True when every rule span inside a model address ``[s, e)`` is a name span read on a street name: it
-    lies inside the address, a house number follows it ("Kuitukatu 4"), and the address holds a second number
-    group (a postcode): "Kuitukatu 4 , 53500 Lappeenranta". ``sure`` (English set: two models agree on the
+    lies inside the address, a house number follows it ("Quarvelkatu 4"), and the address holds a second number
+    group (a postcode): "Quarvelkatu 4 , 99500 Dunbrook". ``sure`` (English set: two models agree on the
     address): one number group is enough, and the other street and town readings of ``_sure_street_misread``
     count too."""
     if not hits or "\n" in text[s:e]:
@@ -797,15 +873,15 @@ def _street_misreads(text: str, s: int, e: int, hits, *, sure: bool = False) -> 
         if two and re.match(r"[ \t\u00a0]{1,2}\d{1,5}[A-Za-z]?(?![\w])", text[he:e]):
             continue  # a street name before its house number
         if two and _BUILDING_END_RE.search(text[hs:he]) and re.match(r"[ \t\u00a0]{0,2},", text[he:e]):
-            continue  # the name of the building at the head of the address ("Skyway House , ...")
-        if sure and _sure_street_misread(text, s, e, hs, he):
+            continue  # the name of the building at the head of the address ("Quarvel House , ...")
+        if sure and _sure_street_misread(text, s, e, hs, he, hk, L):
             continue
         return False
     return True
 
 
-# 0.4.6 (English set): the street words at the end of a street name ("Basingstoke Road", "Bridge Street East"), at
-# its head ("Rang du Vingt", "Chemin du Lac"), or just after a name that the rules read ("John Lee | Road")
+# 0.4.6 (English set): the street words at the end of a street name ("Quarvel Road", "Hindlip Street East"), at
+# its head ("Rang du Quarvel", "Chemin du Quarvel"), or just after a name that the rules read ("Orwin Lee | Road")
 _EN_STREET_ALT = r"(?:road|rd|street|st|lane|ln|avenue|ave|highway|hwy|way|drive|dr|close|court|ct|place|pl|" \
                 r"terrace|crescent|gardens|grove|row|square|boulevard|blvd|parkway|marg|expressway|bypass|trail|" \
                 r"path|circle|loop|alley|mews|walk)"
@@ -813,26 +889,51 @@ _STREET_END_RE = re.compile(r"(?i)\b" + _EN_STREET_ALT + r"(?:[ \t\u00a0]+(?:eas
 _STREET_HEAD_RE = re.compile(r"(?i)^(?:rang|chemin|rue|route|calle|via|rua|all\u00e9e|impasse)\b")
 _STREET_AFTER_RE = re.compile(r"(?i)^[ \t\u00a0]{1,2}" + _EN_STREET_ALT + r"\b")
 _HOUSE_AFTER_RE = re.compile(r"^[ \t\u00a0]{1,2}#?[ \t\u00a0]?\d{1,6}(?:st|nd|rd|th|[A-Za-z])?(?![\w])")
-_HOUSE_BEFORE_RE = re.compile(r"(?<![\w])\d{1,6}[A-Za-z]?[ \t\u00a0]{1,2}(?:[A-Z][a-z]+[ \t\u00a0]{1,2}){0,2}$")
-# the words of a town before the name the rules read ("..., Southampton Bishop's | Waltham")
-_TOWN_WORDS_RE = re.compile(r"(?:[ \t\u00a0]*[A-Z][\w'\u2019\-]*){0,3}[ \t\u00a0]*")
-_TOWN_TAIL_RE = re.compile(r"[ \t\u00a0,]*(?:(?:[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0]?\d[A-Z]{2})?|[A-Z]\d[A-Z]"
-                           r"(?:[ \u00a0]?\d[A-Z]\d)?|\d{5,6})[ \t\u00a0]*)?[.,]?")
 
 
-def _sure_street_misread(text: str, s: int, e: int, hs: int, he: int) -> bool:
+def _sure_street_misread(text: str, s: int, e: int, hs: int, he: int, hk: str = "",
+                         L: Optional[Lists] = None) -> bool:
     """0.4.6 (English set): a rule name ``[hs, he)`` inside a sure model address ``[s, e)`` is its street or its
-    town: a street word ends it, heads it or follows it; a house number follows it ("Bunkers Hill | 163") or comes
-    before it ("371 Old | Oliver Lane"); or it is the town after a comma at the end of a numbered address
-    ("Palmerita Road 8955, | Tracy", "Mill Lane 642, Southampton Bishop's | Waltham")."""
-    name, before, after = text[hs:he], text[s:hs], text[he:e]
+    building: a street word ends it, heads it or follows it ("Quarvel | Road"), its house number follows it
+    ("Quarvel Hill | 12"), or a building word ends it ("Quarvel House").
+
+    Round 3 fix (N07): nothing else. A name that only stands next to a number, or after a comma at the end of the
+    address, may be a person or a company at that address: the rules keep it (and its entry for the later short
+    mentions), and the address is kept around it (``_address_around_names``). A person whose first word is a given
+    name is no building ("Orla Hall")."""
+    name, after = text[hs:he], text[he:e]
     if _STREET_END_RE.search(name) or _STREET_HEAD_RE.match(name) or _STREET_AFTER_RE.match(after):
         return True
-    if _HOUSE_AFTER_RE.match(after) or _HOUSE_BEFORE_RE.search(before):
+    if _HOUSE_AFTER_RE.match(after):
         return True
-    k = before.rfind(",")
-    return bool(k >= 0 and _DIGIT_GROUP_RE.search(before[:k]) and _TOWN_WORDS_RE.fullmatch(before[k + 1:])
-                and _TOWN_TAIL_RE.fullmatch(after))
+    if _BUILDING_END_RE.search(name):
+        first = _words_of(name)[:1]
+        return not (hk == "PERSON" and L is not None and first and fold_word(first[0]) in L.all_first_names)
+    return False
+
+
+def _address_around_names(text: str, s: int, e: int, hits, L: Lists):
+    """Round 3 fix (N07): a sure model address ``[s, e)`` that holds rule names which are no street and no building
+    (``_street_misreads`` is False). Returns ``(parts, misread)``: the parts of the address around those names (each
+    with a digit or a street word), and the rule names inside it that are streets or buildings. ``([], [])`` when a
+    rule span is no name or crosses an edge of the address: the rules win then, as before."""
+    if "\n" in text[s:e] or any(hk not in NAME_KINDS or hs < s or he > e for hs, he, hk in hits):
+        return [], []
+    names, misread = [], []
+    for h in hits:
+        (misread if _sure_street_misread(text, s, e, h[0], h[1], h[2], L) else names).append(h)
+    parts, pos = [], s
+    for hs, he, _hk in sorted(names) + [(e, e, "")]:
+        a, b = pos, hs
+        while a < b and text[a] in _PIECE_EDGE + ".":
+            a += 1
+        while b > a and text[b - 1] in _PIECE_EDGE + ".":
+            b -= 1
+        seg = text[a:b]
+        if b - a >= 3 and (any(c.isdigit() for c in seg) or any(w in _STREET_WORDS for w in _folded_words(seg))):
+            parts.append((a, b))
+        pos = max(pos, he)
+    return parts, [m for m in misread if any(a <= m[0] and m[1] <= b for a, b in parts)]
 
 
 _EXT_WORD_RE = re.compile(r"[^\W\d_][\w'’\-]*")
@@ -841,16 +942,32 @@ _EXT_LOWER_OK = frozenset({"de", "du", "la", "le", "upon", "on", "in", "of", "th
 
 # 0.4.6 (English set): the label words and the connectors inside a model address find: a postcode label ("ZIP",
 # "postal code"), a dash or a bracket between parts, lower-case words that join a street to a number or a town
-# ("Hindlip Lane number 3449 in Stroud"). They are no part of the address.
+# ("Hindlip Lane number 3499 in Dunbrook"). They are no part of the address.
 _ADDR_SPLIT_RE = re.compile(r"[ \t\u00a0\u202f]*(?:[()\[\]]|[–—]|(?<=\s)-(?=\s)|(?i:\b(?:zip(?:[ \-\u2010\u2011]?code)?|"
                             r"post(?:al)?[ \-\u2010\u2011]?code|postcode|pin[ \-\u2010\u2011]?code)\b[:#.]?)|"
-                            r"\b(?:near|in|on|at|number|building|and|eg)\b|\b(?:e\.g|i\.e)\.?(?!\w)|"
+                            r"\b(?:near|number|building|eg)\b|\b(?P<join>in|on|at|and)\b|\b(?:e\.g|i\.e)\.?(?!\w)|"
                             r"\b(?i:no)\.?(?=[ \u00a0\u202f]*\d)|(?<=\s)#(?=\s))[ \t\u00a0\u202f:,]*")
 _PIECE_EDGE = " \t\u00a0\u202f,;:"
-# 0.4.6 (English set): a room of a venue before the address ("Conference Room, 2166 Bury New Road"): no part of it
-_ROOM_LEAD_RE = re.compile(r"(?:Conference|Meeting|Board|Seminar|Training|Function|Banquet|Exhibition|Lecture)"
-                           r"[ \u00a0](?:Room|Hall|Suite)s?[ \t\u00a0]*,[ \t\u00a0]*(?=\d)")
-# 0.4.6 (English set): a list of postcodes ("DN3 3EH, DN3 3EQ"): one find per postcode
+# 0.4.6 (English set): a room of a venue before the address ("Conference Room, 2199 Quarvel New Road"): no part of it.
+# Round 3 fix (N22): a general test in place of a list of room names: one to four capitalised words of the
+# dictionary that end with a room word, then a comma and the house number (``_room_lead_end``).
+_ROOM_LEAD_RE = re.compile(r"((?:[A-Z][a-z]+[ \u00a0]){0,3}[A-Z][a-z]+)[ \t\u00a0]*,[ \t\u00a0]*(?=\d)")
+_ROOM_HEAD_WORDS = frozenset({"room", "rooms", "hall", "suite", "suites", "boardroom", "lobby", "reception", "desk",
+                              "floor"})
+
+
+def _room_lead_end(text: str, s: int, e: int) -> int:
+    """The end of the room named at the head of a model address, or ``s`` when it names none."""
+    m = _ROOM_LEAD_RE.match(text, s, e)
+    if m is None:
+        return s
+    words = _folded_words(m.group(1))
+    if not words or words[-1] not in _ROOM_HEAD_WORDS or not all(_en_dict_cached(w) for w in words):
+        return s
+    return m.end()
+
+
+# 0.4.6 (English set): a list of postcodes ("ZZ3 9ZA, ZZ3 9ZB"): one find per postcode
 _LIST_SEP_RE = re.compile(r"[ \t\u00a0]*(?:[,;/]|\b(?:and|or|to)\b)[ \t\u00a0]*")
 
 
@@ -858,16 +975,27 @@ _PIECE_LOWER_LEAD_RE = re.compile(r"(?:[a-z][a-z'\u2019]*[ \t\u00a0]+)+(?=[A-Z0-
 _PIECE_LOWER_TAIL_RE = re.compile(r"(?:[ \t\u00a0]+[a-z][a-z'\u2019]*)+$")
 
 
+def _street_word_in(words: str) -> bool:
+    return any(fold_word(w) in _STREET_WORDS for w in words.split())
+
+
 def _piece_edges(text: str, a: int, b: int) -> tuple[int, int]:
     """0.4.6 (English set): the edges of a part of a model address: no edge punctuation, no lower-case word at its
-    head ("area LE12") or at its end ("Siraspur Road street", "Sohna Road office"), when the part goes on
-    without it; "de", "du", "la", "le" and the like are kept inside a street name."""
+    head ("area ZZ12") or at its end ("Quarvel Road street", "Quarvel Road office"), when the part goes on
+    without it; "de", "du", "la", "le" and the like are kept inside a street name.
+
+    Round 3 fix (N18): a street word in lower case stays when it heads the part ("avenue Quarvel 12"), and a part
+    with a street word and no capital letter is an address typed in lower case: it keeps its edges ("12 main
+    street", "quarvel cottage, baker street, dunbrook")."""
     while a < b and text[a] in _PIECE_EDGE:
         a += 1
     while b > a and text[b - 1] in _PIECE_EDGE:
         b -= 1
+    if not re.search(r"[A-Z]", text[a:b]) and _street_word_in(re.sub(r"[,;:.]", " ", text[a:b])):
+        return a, b
     m = _PIECE_LOWER_LEAD_RE.match(text, a, b)
-    if m and m.end() < b and not any(w in _EXT_LOWER_OK for w in m.group().split()):
+    if m and m.end() < b and not any(w in _EXT_LOWER_OK for w in m.group().split()) \
+            and not _street_word_in(m.group()):
         a = m.end()
     m = _PIECE_LOWER_TAIL_RE.search(text, a, b)
     if m and m.start() > a and not any(w in _EXT_LOWER_OK for w in m.group().split()):
@@ -875,9 +1003,24 @@ def _piece_edges(text: str, a: int, b: int) -> tuple[int, int]:
     return a, b
 
 
+_JOIN_PREV_WORD_RE = re.compile(r"([^\W\d_][\w'\u2019\-]*)$")
+
+
+def _joins_a_place_name(text: str, s: int, e: int, m) -> bool:
+    """Round 3 fix (N18): "in", "on", "at" or "and" between two capitalised words is a part of a place name
+    ("Quarvel on Trent", "Dunbrook and Hove") when the word before it is no street word ("Quarvel Road in Dunbrook"
+    is a street, then a town)."""
+    if not m.group("join"):
+        return False
+    prev = _JOIN_PREV_WORD_RE.search(text, s, m.start())
+    nxt = text[m.end():min(e, m.end() + 2)]
+    return bool(prev and prev.group(1)[0].isupper() and len(nxt) == 2 and nxt[0].isupper() and nxt[1].islower()
+                and not _STREET_END_RE.search(prev.group(1)))
+
+
 def _postcode_list(text: str, s: int, e: int) -> list[tuple[int, int]]:
     """0.4.6 (English set): the postcodes of a model find that is a list of two or more postcodes and nothing else
-    ("DN3 3EH, DN3 3EQ", "SO42 7XH and SO42 7XJ"), else []."""
+    ("ZZ3 9ZA, ZZ3 9ZB", "ZZ42 9ZA and ZZ42 9ZB"), else []."""
     seps = list(_LIST_SEP_RE.finditer(text, s, e))
     if not seps:
         return []
@@ -896,7 +1039,7 @@ def _postcode_list(text: str, s: int, e: int) -> list[tuple[int, int]]:
             continue
         v = text[a:b]
         # a UK or Canadian postcode (letters and digits) or a US ZIP code: a list of plain numbers is no list of
-        # postcodes ("2935, 3630")
+        # postcodes ("2999, 3999")
         if not _POSTCODE_RE.match(v) or not any(c.isdigit() for c in v) \
                 or not (any(c.isalpha() for c in v) or re.fullmatch(r"\d{5}(?:-\d{4})?", v)):
             return []
@@ -904,10 +1047,17 @@ def _postcode_list(text: str, s: int, e: int) -> list[tuple[int, int]]:
     return out if len(out) >= 2 else []
 
 
-def _split_model_addresses(text: str, spans, votes):
+def _address_marks(seg: str) -> bool:
+    """Round 3 fix (N10): the find holds a street word, a whole postcode or a house number before a street name."""
+    return bool(any(w in _STREET_WORDS for w in _folded_words(seg)) or _ADDR_POSTCODE_RE.search(seg)
+                or _HOUSE_NUMBER_RE.search(seg))
+
+
+def _split_model_addresses(text: str, spans, votes, in_address: Optional[set] = None):
     """0.4.6 (English set): each model ADDRESS find (no postcode label) in the parts between its label words and
     connectors (``_ADDR_SPLIT_RE``); a part with the shape of a postcode gets the postcode label. The votes of the
-    find go to its parts."""
+    find go to its parts. ``in_address`` (round 3 fix N10) receives the postcode parts of a find that holds the
+    marks of an address in another part (``_address_marks``): only those are postcodes on their shape alone."""
     out, new_votes = [], dict(votes or {})
     for s, e, kind, label, score in spans:
         if kind == "ADDRESS" and 0 <= s < e <= len(text):
@@ -919,15 +1069,16 @@ def _split_model_addresses(text: str, spans, votes):
                     if v is not None:
                         new_votes[(a, b)] = v
                 continue
-            rm = _ROOM_LEAD_RE.match(text, s, e)
-            if rm and not label.endswith(_POSTCODE_LABELS):
+            rm = _room_lead_end(text, s, e)
+            if rm > s and not label.endswith(_POSTCODE_LABELS):
                 if votes and (s, e) in votes:
-                    new_votes[(rm.end(), e)] = votes[(s, e)]
-                s = rm.end()
+                    new_votes[(rm, e)] = votes[(s, e)]
+                s = rm
         if kind != "ADDRESS" or label.endswith(_POSTCODE_LABELS) or not (0 <= s < e <= len(text)):
             out.append((s, e, kind, label, score))
             continue
-        cuts = [(m.start(), m.end()) for m in _ADDR_SPLIT_RE.finditer(text, s, e) if m.end() > m.start()]
+        cuts = [(m.start(), m.end()) for m in _ADDR_SPLIT_RE.finditer(text, s, e)
+                if m.end() > m.start() and not _joins_a_place_name(text, s, e, m)]
         if not cuts:
             a, b = _piece_edges(text, s, e)
             if (a, b) != (s, e) and b > a:
@@ -942,13 +1093,14 @@ def _split_model_addresses(text: str, spans, votes):
             pos = b
         pieces.append((pos, e))
         v = new_votes.get((s, e))
+        pieces = [_piece_edges(text, a, b) for a, b in pieces]
+        pieces = [(a, b) for a, b in pieces if b - a >= 1 and any(c.isalnum() for c in text[a:b])]
         for a, b in pieces:
-            a, b = _piece_edges(text, a, b)
-            if b - a < 1 or not any(c.isalnum() for c in text[a:b]):
-                continue
             lab = label
             if _POSTCODE_RE.match(text[a:b]) and not _YEAR_RE.match(text[a:b]):
                 lab = label.rsplit(":", 1)[0] + ":postal code"
+                if in_address is not None and any((x, y) != (a, b) and _address_marks(text[x:y]) for x, y in pieces):
+                    in_address.add((a, b))
             out.append((a, b, kind, lab, score))
             if v is not None:
                 new_votes[(a, b)] = v
@@ -956,12 +1108,12 @@ def _split_model_addresses(text: str, spans, votes):
 
 
 def _address_extends(text: str, s: int, e: int, struct, rules, protected, *, sure: bool = False,
-                     misread: Optional[list] = None) -> bool:
+                     misread: Optional[list] = None, L: Optional[Lists] = None) -> bool:
     """0.4.6: True when a model address ``[s, e)`` strictly holds every structured span it overlaps, they are all
     addresses, no rule name or protected text overlaps it, and the parts it adds are address words (numbers,
     capitalised words, postcodes; no other lower-case word). ``sure`` (two models, or one at a very high score):
     a rule name or a protected phrase inside a detector's address does not count (the detector reads it as a part
-    of the address: "4450 Boyce Tower Road"), and a rule name outside it may be a street or a town that the rules
+    of the address: "4499 Orwin Tower Road"), and a rule name outside it may be a street or a town that the rules
     misread (``_street_misreads``); those names go to ``misread`` (the masker drops them)."""
     inside = _overlapping(struct, s, e)
     if not inside or any(k != "ADDRESS" or a < s or b > e for a, b, k in inside):
@@ -973,7 +1125,7 @@ def _address_extends(text: str, s: int, e: int, struct, rules, protected, *, sur
     hits = _overlapping(rules, s, e)
     if hits and sure:
         hits = [h for h in hits if not any(x[0] <= h[0] and h[1] <= x[1] for x in inside)]
-        if hits and not _street_misreads(text, s, e, hits, sure=True):
+        if hits and not _street_misreads(text, s, e, hits, sure=True, L=L):
             return False
     elif hits:
         return False
@@ -1007,32 +1159,68 @@ _TOWN_STOP = frozenset({"the", "and", "or", "but", "please", "thanks", "thank", 
                         "january", "february", "march", "april", "may", "june", "july", "august", "september",
                         "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
                         "saturday", "sunday", "mr", "mrs", "ms", "dr", "inc", "ltd", "llc", "llp", "plc",
-                        # the label of the next field is no town ("..., ZIP 229306", "..., Tel 0161")
+                        # the label of the next field is no town ("..., ZIP 999306", "..., Tel 0199")
                         "zip", "postcode", "post", "postal", "pin", "code", "no", "number", "tel", "phone", "fax",
                         "email", "mobile", "ref"})
 
 
-def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, sure: bool = False) -> bool:
-    """Shape checks for identifier-like kinds the NER adds on its own."""
+# Round 3 fixes (N03, N04): a sum of money. A currency sign or code before the value ("$ 150,000", "EUR 25,000"),
+# or groups of three digits cut by commas ("1,500,000", "250,000.00").
+_AMOUNT_BEFORE_RE = re.compile(r"(?:[\u20ac$\u00a3\u00a5\u20b9]|(?<![^\W_])(?:EUR|USD|GBP|CHF|JPY|CAD|AUD|NZD|INR|SEK|NOK|"
+                               r"DKK|PLN|CZK|HUF|RON|BGN|US\$|Rs\.?))[ \t\u00a0]?$")
+_COMMA_GROUPS_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+#: Round 3 fix (N04): from this count of digits a value with no letter is an identity number on its shape (a sum, a
+#: year, a count or a paragraph number is shorter); a shorter one needs two models or a label word before it
+ID_DIGITS_ALONE_MIN = 8
+
+
+_NUMBER_ONLY_RE = re.compile(r"\d[\d.,'\u2019 \u00a0\u202f]*[kKmM]?")
+
+
+def _money(v: str, text: str, s: int, e: int) -> bool:
+    """A sum of money. A currency sign before a value that is no number is no sum ("$" before a payment handle)."""
+    return bool(_COMMA_GROUPS_RE.fullmatch(v) or _AMOUNT_AFTER_RE.match(text[e:e + 8])
+                or (_NUMBER_ONLY_RE.fullmatch(v) and _AMOUNT_BEFORE_RE.search(text[max(0, s - 6):s])))
+
+
+def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *, voted: bool = False,
+              cue: bool = False, in_address: bool = False, near_address: bool = False) -> bool:
+    """Shape checks for identifier-like kinds the NER adds on its own. For the English set: ``voted`` (two models
+    found the value), ``cue`` (a label word of an identifier stands before it), ``in_address`` (a postcode part of a
+    model address) and ``near_address`` (another address find stands next to it) are the evidence beside the
+    shape."""
     v = value.strip()
     digits = sum(c.isdigit() for c in v)
     letters = sum(c.isalpha() for c in v)
     if kind == "EMAIL":
         return "@" in v[1:] and "." in v.split("@", 1)[-1]
     if kind == "PHONE":
+        if L.dict_vocab:
+            # round 3 fix (N03): a date, a sum of money and a public or record reference are no phone number
+            vs = e - len(value)
+            if _YEAR_RE.match(v) or _DATE_RE.match(v) or _money(v, text, vs, e) or _REFERENCE_CODE_RE.match(v) \
+                    or _PUBLIC_REF_CODE_RE.match(v) or _COMMODITY_CUE_RE.search(text[max(0, vs - 40):vs]):
+                return False
         return digits >= 6 and letters <= 4
     if kind == "ADDRESS":
         if label.endswith(_POSTCODE_LABELS):
-            # 0.4.6 (English set): a postcode alone ("ZZ9 9ZZ", "99999-0001", "311801"): a short code with digits
+            # 0.4.6 (English set): a postcode alone ("ZZ9 9ZZ", "99999-0001", "999801"): a short code with digits
             pw = _POSTCODE_WORD_RE.match(v)
             v = v[pw.end():] if pw else v
-            return bool(_POSTCODE_RE.match(v)) and not _YEAR_RE.match(v) and not _AMOUNT_AFTER_RE.match(text[e:e + 8])
+            if not _POSTCODE_RE.match(v) or _YEAR_RE.match(v) or _AMOUNT_AFTER_RE.match(text[e:e + 8]):
+                return False
+            if not L.dict_vocab or pw or in_address or near_address or _FULL_POSTCODE_RE.fullmatch(v):
+                return True
+            return _postcode_evidence(text, e - len(value), e)  # round 3 fix (N10): never on the label alone
         words = _folded_words(v)
         if L.dict_vocab and _BARE_NUMBER_RE.fullmatch(v):
-            # 0.4.6 (English set): a building number alone after its cue ("building number 1422", "No.: 5599",
-            # "Hindlip Lane number 3449"): a part of an address
+            # 0.4.6 (English set): a building number alone after its cue ("building number 12", "Quarvel Lane
+            # number 3499"): a part of an address; never a year (round 3 fix N11)
+            if _YEAR_RE.match(v.lstrip("#")):
+                return False
             before = text[max(0, e - len(value) - 32):e - len(value)].rsplit("\n", 1)[-1]
-            return bool(_ADDR_NUM_CUE_RE.search(before) or _ADDR_NOUN_AFTER_RE.match(text, e))
+            return bool(_ADDR_NUM_CUE_RE.search(before) or _ADDR_NOUN_AFTER_RE.match(text, e)
+                        or (near_address and _NUMBER_WORD_BEFORE_RE.search(before)))
         if L.dict_vocab and any(w in _ROOM_WORDS for w in words) \
                 and not (any(w in _STREET_WORDS for w in words) or _ADDR_POSTCODE_RE.search(v)
                          or _HOUSE_NUMBER_RE.search(v)):
@@ -1051,8 +1239,10 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, su
         return False
     if _YEAR_RE.match(v) or _DATE_RE.match(v) or _AMOUNT_AFTER_RE.match(text[e:e + 8]):
         return False
+    if L.dict_vocab and _money(v, text, e - len(value), e):
+        return False  # round 3 fix (N04): "$ 150,000", "EUR 25,000", "1,500,000": a sum, with its currency before it
     if L.dict_vocab and _REFERENCE_CODE_RE.match(v):
-        return False  # 0.4.6 (English set): a document, ticket or fiscal-year reference ("AUD-CRM-2025-0022")
+        return False  # 0.4.6 (English set): a document, ticket or fiscal-year reference ("AUD-CRM-2025-0099")
     if L.dict_vocab and _PUBLIC_REF_CODE_RE.match(v):
         return False  # 0.4.6 (English set): an EU case number, a CELEX number or a CAS number of a chemical
     if L.dict_vocab and _COMMODITY_CUE_RE.search(text[max(0, e - len(value) - 40):e - len(value)]):
@@ -1060,22 +1250,30 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, su
     if L.dict_vocab:
         # 0.4.6 (English set): a value with the shape of a US Social Security number or of a UK National Insurance
         # number is one only when the rules of that number accept it (reserved and invalid ranges stay clear, as
-        # the rules keep them); a short code with three digits is no identity number ("401(k)")
+        # the rules keep them); a short code with three digits is no identity number ("99(k)")
         if _SSN_SHAPE_RE.fullmatch(v) and not (_det.ssn_valid(v) or _det.itin_valid(v)):
             return False
         nino = _NINO_SHAPE_RE.fullmatch(v)
         if nino and not _det.nino_valid(v if nino.group(1) else v + "A"):
-            return False  # a reserved prefix ("TN 47 19 82 B", "BG 38 72 15"), also without its suffix letter
+            return False  # a reserved prefix ("TN 99 99 99 B", "BG 99 99 99"), also without its suffix letter
         if _SECTION_REF_RE.match(v):
-            return False  # a section of a statute or of a contract ("s.47B ERA 1996", "s 213.758 Fla Stat")
+            return False  # a section of a statute or of a contract ("s.99B ERA 1996", "s 999.999 Fla Stat")
         if _EIN_SHAPE_RE.fullmatch(v) and v[:2] in _EIN_UNUSED_PREFIXES:
-            return False  # a US employer number with a prefix the IRS never gives ("08-2219047")
-        if digits >= 4 or (letters >= 2 and digits >= 2):
-            return True
-        # a code of 6 to 20 capitals and at most one digit ("EMOZWBJUBC", "TM1SONFIMA"): an identity number only
-        # when the models are sure or a label word is before it, and no word or acronym of English
-        return bool(sure and _CAPS_CODE_RE.fullmatch(v) and letters >= 4
-                    and not _en_dictionary_word(fold_word(v), L) and fold_word(v) not in L.acronyms)
+            return False  # a US employer number with a prefix the IRS never gives ("08-9999999")
+        if letters >= 2 and digits >= 2:
+            return True  # letters and digits: the shape of a code
+        if digits >= 4:
+            # round 3 fix (N04): digits alone. The shape of an identity number (a long number, or a letter and
+            # six digits or more), two models, or a label word before it; one model alone on a short number says
+            # too little (a count, a docket number, a paragraph)
+            return bool(voted or cue or digits >= ID_DIGITS_ALONE_MIN
+                        or (digits >= ID_DIGITS_ALONE_MIN - 2 and _ID_PREFIX_RE.match(v)))
+        # a code of 6 to 20 capitals and at most one digit ("QZXVTRWPLM", "QZ1VTRWPLM"): an identity number only
+        # when two models found it or a label word is before it (round 3 fix N21: never one model alone), and no
+        # word, acronym or place of English
+        return bool((voted or cue) and _CAPS_CODE_RE.fullmatch(v) and letters >= 4
+                    and not _en_dictionary_word(fold_word(v), L) and fold_word(v) not in L.acronyms
+                    and fold_word(v) not in L.places)
     return digits >= 3 or (letters >= 2 and digits >= 2)
 
 
@@ -1087,17 +1285,24 @@ _ADDR_POSTCODE_RE = re.compile(r"\b[A-Z]{2}[ \u00a0]+\d{5}(?:-\d{4})?\b|\b[A-Z]{
 _HOUSE_NUMBER_RE = re.compile(r"\b\d{1,6}[A-Za-z]?[ \u00a0]*,?[ \u00a0]+(?!(?:Room|Floor|Office|Conference|Desk|Suite|"
                               r"Level|Building|Unit|Apartment|Apt|Flat)\b)(?:[A-Z][a-z]|\d+(?:st|nd|rd|th)\b)")
 _BARE_NUMBER_RE = re.compile(r"#?\d{1,6}[A-Za-z]?")
-# 0.4.6 (English set): a building noun after a bare number of a model address ("the 7868 apartment")
+# 0.4.6 (English set): a building noun after a bare number of a model address ("the 7899 apartment")
 _ADDR_NOUN_AFTER_RE = re.compile(r"[ \t\u00a0]+(?:apartment|apartments|residence|building|house|flat|unit|suite|"
                                  r"block|villa|bungalow|cottage|home)\b")
-_ADDR_NUM_CUE_RE = re.compile(r"(?i)(?:\b(?:building|house|flat|apt|apartment|unit|suite|plot|door|block|floor|"
-                              r"street|st|road|rd|lane|ln|avenue|ave|drive|dr|way|close|court|ct|place|marg|nagar)\b"
-                              r"[^\n]{0,16}|\bno\.?|\bnumber|#)[ \t\u00a0:.#]*$")
+# Round 3 fix (N11): only a building word or a street word is a cue. "no.", "number" and "#" alone, and the words
+# "court", "place", "way" and "close", stand before many numbers that are no address ("application no. 12345",
+# "took place in 2019"); they still may stand between the cue and the number ("building number 12").
+_ADDR_NUM_CUE_RE = re.compile(r"(?i)\b(?:building|house|flat|apt|apartment|unit|suite|plot|door|block|floor|"
+                              r"street|st|road|rd|lane|ln|avenue|ave|drive|marg|nagar)\b[^\n]{0,16}$")
+# "number", "no." or "#" right before the number count next to another address find ("<address> at number 12")
+_NUMBER_WORD_BEFORE_RE = re.compile(r"(?i)(?:\bno\.?|\bnumber|#)[ \t\u00a0:.#]*$")
 _ROOM_WORDS = frozenset({"room", "rooms", "conference", "office", "offices", "floor", "desk", "boardroom", "meeting",
                          "reception", "lobby", "cubicle", "booth"})
 _COUNTRY_TAIL_RE = re.compile(r"(?i)[ \u00a0]*,?[ \u00a0]*(?:usa|u\.s\.a\.?|us|united states(?: of america)?|uk|u\.k\.|"
                               r"united kingdom|england|scotland|wales|ireland|northern ireland)[ \u00a0.]*$")
-_YEAR_BEFORE_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}[ \t\u00a0]+$")
+# Round 3 fix (N22): a year between a determiner and a name is the model year of a product ("a 2019 Quarvelle");
+# a year after a preposition is a date ("In 2023 Quarvelle bought it")
+_YEAR_BEFORE_RE = re.compile(r"(?i)(?<![^\W_])(?:a|an|the|this|that|my|your|his|her|our|their|its|new|used)"
+                             r"[ \t\u00a0]+(?:19|20)\d{2}[ \t\u00a0]+$")
 _CAPS_CODE_RE = re.compile(r"[A-Z0-9]{6,20}")
 _SSN_SHAPE_RE = re.compile(r"\d{3}[- ]\d{2}[- ]\d{4}")
 _NINO_SHAPE_RE = re.compile(r"[A-Za-z]{2}[ \-]?\d{2}[ \-]?\d{2}[ \-]?\d{2}(?:[ \-]?([A-Za-z]))?")
@@ -1109,12 +1314,12 @@ _EIN_UNUSED_PREFIXES = frozenset({"00", "07", "08", "09", "17", "18", "19", "28"
                                   "89", "96", "97"})
 
 # 0.4.6 (English set): the reference of a record of a workspace (an audit, a ticket, a plan): two groups of capital
-# letters or more, then a year ("AUD-CRM-2025-002214"), or a fiscal-year or quarter mark ("FY25-IF-019"). Such a code
+# letters or more, then a year ("AUD-CRM-2025-009999"), or a fiscal-year or quarter mark ("FY25-ZZ-099"). Such a code
 # names a record, not a person: the identity labels of the models fire on them in workspace exports. A claim or
-# invoice reference of one letter group ("KB-2026-999999") is left to the rules of references.
+# invoice reference of one letter group ("ZZ-2026-999999") is left to the rules of references.
 # 0.4.6 (English set): public reference numbers that the identity labels of the models read in EU texts: a case of
-# the Commission ("AT.40873", "SA.59211", "M.8713", "COMP/M.1234"), a CELEX number ("32016R0679") and the CAS
-# registry number of a chemical ("7732-18-5")
+# the Commission ("AT.99999", "SA.99999", "M.9999", "COMP/M.9999"), a CELEX number ("39999R9999") and the CAS
+# registry number of a chemical ("9999-99-9")
 _PUBLIC_REF_CODE_RE = re.compile(r"^(?:(?:COMP/)?(?:AT|SA|M)\.\d{3,6}|[1-9CE]\d{4}[A-Z]{1,2}\d{4}|\d{2,7}-\d{2}-\d)$")
 _REFERENCE_CODE_RE = re.compile(r"^(?:[A-Z]{2,5}[\-/](?:[A-Z]{2,5}[\-/])+(?:(?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*|\d{3,})"
                                 r"|FY\d{2}(?:[\-/][A-Z0-9]+)+|Q[1-4][\-/](?:19|20)\d{2}(?:[\-/][A-Z0-9]+)*)$")
@@ -1150,7 +1355,7 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     if (L.dict_vocab and kind == "PERSON" and seg[0].islower() and len(words) == 1 and SIGNAL_VOTE in signals
             and score >= one_word_sure_min and folded[0] in L.all_first_names
             and _GREETING_BEFORE_RE.search(text[max(0, s - 24):s])):
-        return True  # 0.4.6 (English set): "hey ivy", "thanks henrietta": two models read a given name after a greeting
+        return True  # 0.4.6 (English set): "hey orla", "thanks quillan": two models read a given name after a greeting
     if seg[0].islower() or not (seg[0].isalpha() or (kind == "ORG" and seg[0].isdigit())):
         return False
     ls, le = _line_bounds(text, s, e)
@@ -1171,8 +1376,12 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             return letters in org_initials or _defined_term_before(text, s)
         if f in L.places:
             return False
-        if kind == "PERSON" and L.dict_vocab and _en_rank_phrase([f]):
-            return False  # round 3 merge (English set): "Lieutenant-Governor": an office, no person
+        if kind == "PERSON" and L.dict_vocab and _en_rank_phrase([f]) and f not in L.all_first_names \
+                and not _TITLE_DOT_BEFORE_RE.search(text[max(0, s - 40):s]):
+            # round 3 merge (English set): "Lieutenant-Governor": an office, no person. Round 3 fix (M10): a word
+            # that is also a given name of the lists, or a surname after a title ("Mr Marshal"), goes on to the
+            # ordinary tests of a one-word person (a cue, two models)
+            return False
         if kind == "PERSON":
             if f in L.first_names and not L.vocabulary(f):
                 return True
@@ -1192,30 +1401,32 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             return cue and score >= one_word_person_min
         # ORG
         if f in L.org_generic or L.org_vocabulary(f):
-            if L.dict_vocab and f != "chambers":
+            if L.dict_vocab:
                 # 0.4.6: an ordinary English word as a company ("Sales", "Operations": a team of the text) needs a
                 # company word before it or a legal form after it; a bare preposition ("from Sales") is no cue, and
-                # a possessive is one only without a determiner before the word ("Conduit's", not "the
+                # a possessive is one only without a determiner before the word ("Harbour's", not "the
                 # Partnership's": a defined term).
-                # "Chambers" alone is the head of a barristers' set that the legal filter of the model finds
-                # extends over the name before it (en_model_legal.filter_model_cands, round 2 repair B1)
+                # Round 3 fix (N22): no word is an exception. The head word of a barristers' set had the older
+                # guard below, which accepted it after a bare preposition and never after the words of its name.
                 return _strong_cue(text, s, e, kind, L) or (_cue_after(text, e, kind, L)
                                                             and not _determiner_before(text, s))
             return _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
-        if L.dict_vocab and _YEAR_BEFORE_RE.search(text[max(0, s - 8):s]) and not _cue_after(text, e, kind, L):
-            return False  # 0.4.6 (English set): "a 2019 Subaru": a make or a product after its year, no company
+        if L.dict_vocab and _YEAR_BEFORE_RE.search(text[max(0, s - 20):s]) and not _cue_after(text, e, kind, L):
+            return False  # 0.4.6 (English set): "a 2019 Quarvelle": a make or a product after its year, no company
         if L.dict_vocab and SIGNAL_VOTE in signals and score >= vote_one_word_min:
             return True  # 0.4.6: two models of the English set read this word (no word of the dictionary) as a company
         if w.isupper() and len(w) > 5:
             return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
         return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
     # two words or more
-    if L.dict_vocab and kind == "ORG" and (any(f in _EN_JOB_TITLE_WORDS for f in folded) or _FUNDING_ROUND_RE.match(seg)):
-        return False  # 0.4.6 (English set): "Regional VP of Sales" (a job title), "Series B" (a funding round)
+    if L.dict_vocab and kind == "ORG" and (_job_title(words, folded, seg, L) or _enum_label(seg, folded, L, signals)):
+        return False  # 0.4.6 (English set): "Regional VP of Sales" (a job title), "Series B" (a round, a class)
     if L.dict_vocab and kind == "ORG" and _department_name(folded, L):
-        return bool(set(signals) & {"rule", "domain"})  # 0.4.6: "HR Team", "HR Department": a unit of the writer
+        # 0.4.6: "HR Team", "HR Department": a unit of the writer. Round 3 fix (N12): or a company named after its
+        # line of business, with a legal form or a company word next to it (``_sector_company``)
+        return bool(set(signals) & {"rule", "domain"}) or _sector_company(text, s, e, folded, L)
     if L.dict_vocab and kind == "ORG" and not signals and folded[-1] in _EN_EVENT_HEADS:
-        return False  # 0.4.6: "Collaborative Vegan Initiative", "Spiritual Retreat": one model alone, an event
+        return False  # 0.4.6: "Open Garden Initiative", "Winter Retreat": one model alone, an event
     if not distinctive:
         if kind == "PERSON":
             # "Jean Petit": a first name plus a common-word surname is a person when both are capitalised
@@ -1228,45 +1439,100 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
         if L.dict_vocab and _en_rank_phrase(folded):
             return False  # round 3 merge (English set): "Deputy Chief Constable", "Police Constable": a rank, no person
         # 0.4.6 (English set): a sure name of three words or more (two models, high score) may hold a capitalised
-        # stop word inside it ("Aman Mehrudin Terlien Be Kascho"): a part of the name, never its first or last word
+        # stop word inside it ("Quillan Orwin Be Threlkeld"): a part of the name, never its first or last word.
+        # Round 3 fix (M14): never a word that joins two names or two parts of a title ("And", "Of", "The", "For"),
+        # nor a word of the model's stop list
         sure_inner = bool(L.dict_vocab and SIGNAL_SURE in signals and SIGNAL_VOTE in signals and len(words) >= 3)
+        # round 3 fix (M13): a first word that is a role or a name ("Imam", "Sheriff"), left in the find at the start
+        # of a sentence (``_cut_role_lead``), is no reason to drop the name after it
+        lead_kept = bool(L.dict_vocab and len(words) >= 3 and words[0][0].isupper()
+                         and folded[0] in _EN_ROLE_LEAD_NAMELIKE)
         bad = [w for i, (w, f) in enumerate(zip(words, folded))
                if not (len(w) == 1 and w.isupper())  # a single capital letter is an initial
+               and not (i == 0 and lead_kept)
                and (not (w[0].isupper() or f in nm.PARTICLES) or f in L.legal or f in L.ner_stop_words
                     or f in L.titles or (f in L.stop and f not in nm.PARTICLES))
                and not (sure_inner and 0 < i < len(words) - 1 and w[0].isupper() and f in L.stop
-                        and f not in L.legal and f not in L.titles)]
+                        and f not in L.legal and f not in L.titles and f not in L.ner_stop_words
+                        and f not in L.connect and f not in _EN_LIST_WORDS)]
         if bad:
             return False
         if all(f in L.places or L.vocabulary(f) for f in folded):
             return False
         return True
     if L.dict_vocab and _PARTY_LIST_RE.search(seg):
-        return False  # 0.4.6 (English set): "Cascabel, Granite Hollow and the Estate of X": a list of parties
+        return False  # 0.4.6 (English set): "X, Y and the Estate of Z": a list of parties
     # ORG with a distinctive word: ordinary capitalisation checks; the last word is never a lower-case word of
     # the language ("Acme independent", "Acme center-store": a company name and the sentence that follows it)
     lower = [w for w, f in zip(words, folded) if w[0].islower() and f not in L.connect and f not in _PARTICLES]
     form_after = L.dict_vocab and (_cue_after(text, e, kind, L) or _dotted_form_after(text, e, L))
     if words[-1][0].islower() and fold_word(words[-1]) not in L.legal_forms:
         # 0.4.6 (English set): a company name of another language may end in lower case when its legal form
-        # follows ("Becvanska ocel a.s.", "Kovar obchod s.r.o."): the form is the evidence of the name's end
+        # follows ("Quarvelska ocel a.s.", "Orwin obchod s.r.o."): the form is the evidence of the name's end
         if not (form_after and not _en_dictionary_word(fold_word(words[-1]), L)):
             return False
     if form_after and words[0][0].isupper() and len(lower) > len(words) // 2:
         # 0.4.6 (English set): before its legal form, a company name of another language may hold several words in
-        # lower case ("Hanacka dopravni kancelar a.s."), when none is a word or a function word of English
+        # lower case ("Quarvelska dopravni kancelar a.s."), when none is a word or a function word of English
         return not any(_en_dictionary_word(fold_word(w), L) or fold_word(w) in L.stop for w in lower)
     return len(lower) <= len(words) // 2
 
 
-# 0.4.6 (English set): a greeting or a thanks word just before a given name written in lower case ("hey ivy")
+# 0.4.6 (English set): a greeting or a thanks word just before a given name written in lower case ("hey orla")
 _GREETING_BEFORE_RE = re.compile(r"(?i)(?:^|[\s,.!(])(?:hey|hi|hiya|hello|thanks|thank you|thx|cheers|ok|okay|dear|"
                                  r"morning|evening|sorry|bye|congrats|welcome)[ \t,]*$")
 
 
-_EN_JOB_TITLE_WORDS = frozenset({"vp", "svp", "evp", "avp"})
-_FUNDING_ROUND_RE = re.compile(r"Series[ \u00a0][A-H](?:[ \u00a0]?\d)?\b")
-_PARTY_LIST_RE = re.compile(r",[ \u00a0][^,\n]+[ \u00a0]and[ \u00a0]the[ \u00a0][A-Z]")
+# Round 3 fix (M14): the words that join two names or the parts of a title
+_EN_LIST_WORDS = frozenset({"and", "or", "nor", "of", "the", "for", "with", "in", "on", "to", "by", "at", "from",
+                            "as", "but", "versus"})
+# Round 3 fix (N22): general tests in place of the rules made for one form each.
+# A job title: its head is a role word or the short form of an office, at the end of the find or before "of", "for"
+# or a comma, and every other word is an ordinary word ("Regional VP of Sales", "Head of Legal", "Chief Operating
+# Officer").
+_EN_OFFICE_SHORT_FORMS = frozenset({"vp", "svp", "evp", "avp", "ceo", "cfo", "cto", "coo", "cio", "cmo", "cso", "gc",
+                                    "md", "gm"})
+# A numbered or lettered label: an ordinary word, then one capital letter, a number or a Roman numeral ("Series B",
+# "Phase 2", "Class A", "Tranche II"): a round, a class or a stage, no company.
+_ENUM_LABEL_RE = re.compile(r"([A-Z][a-z]+)[ \u00a0](?:[A-Z]|\d{1,3}|[IVX]{1,4})(?:[ \u00a0\-]?\d{1,2})?(?![\w])")
+# A list of parties: a determiner right after a comma or a conjunction inside the find ("X, Y and the Estate of Z",
+# "X or its Affiliates"): the name of one company holds none.
+_PARTY_LIST_RE = re.compile(r"(?:,|[ \u00a0](?:and|or|&))[ \u00a0](?:the|a|an|its|their|his|her|our|any|each|all)"
+                            r"[ \u00a0][A-Z]")
+
+
+def _job_title(words: list[str], folded: list[str], seg: str, L: Lists) -> bool:
+    """Round 3 fix (N22): see ``_EN_OFFICE_SHORT_FORMS``."""
+    def role(f: str) -> bool:
+        return f in _EN_OFFICE_SHORT_FORMS or ((f in _EN_ROLE_CUES or f in _EN_RANK_WORDS)
+                                               and f not in L.titles and f not in ("partner", "associate", "agent"))
+
+    heads = [i for i, f in enumerate(folded) if role(f)]
+    if not heads or len(folded) != len(words):
+        return False
+    if not all(role(f) or f in L.connect or L.org_vocabulary(f) or f in _EN_FUNCTION_ACRONYMS for f in folded):
+        return False
+    for i in heads:
+        if folded[i] in _EN_OFFICE_SHORT_FORMS and words[i].isupper():
+            return True  # "VP", "CFO" among ordinary words
+        if i == len(folded) - 1 and i > 0:
+            return True  # "... Officer", "... Manager"
+        if i < len(folded) - 1 and folded[i + 1] in ("of", "for"):
+            return True  # "Head of ...", "Director for ..."
+    return False
+
+
+def _enum_label(seg: str, folded: list[str], L: Lists, signals: tuple) -> bool:
+    """Round 3 fix (N22): see ``_ENUM_LABEL_RE``. The find is the label alone, or the label and ordinary words with
+    no second signal of a company."""
+    m = _ENUM_LABEL_RE.match(seg)
+    if m is None or not L.org_vocabulary(fold_word(m.group(1))):
+        return False
+    rest = _folded_words(seg[m.end():])
+    if not rest:
+        return True
+    return not (set(signals) & {"rule", "domain", "cue", "known"}) and all(
+        L.org_vocabulary(f) or f in L.connect or f in L.org_generic for f in rest)
 
 
 _SENT_START_RE = re.compile(r"(?:^|[.!?…:\n]|\n[ \t]*[-*•\d.)]+)[\s\u00a0\"“'(]*$")
@@ -1338,7 +1604,7 @@ def _skip_label_words(text: str, s: int, e: int) -> int:
 
 def _form_tail_start(text: str, s: int, e: int, L: Lists) -> Optional[int]:
     """0.4.6 (English set): the end of the name core when a model ORG find ends with a legal form written in short
-    tokens with dots ("Alzette Revision S.à r.l.", "Krenwald Trade sp. z o.o.", "Hanacka kancelar a.s."): the form
+    tokens with dots ("Quarvel Revision S.à r.l.", "Orwin Trade sp. z o.o.", "Quarvelska kancelar a.s."): the form
     stays readable, as the rules keep "Ltd" or "GmbH" readable. None when the find ends otherwise."""
     seg = text[s:e]
     toks = []  # the short tokens at the end of the find, last first
@@ -1390,6 +1656,11 @@ def _en_dictionary_word(f: str, L: Lists) -> bool:
 #: model when a second signal confirms it; the model alone confirms it only at this score in two chunks.
 STRONG_REPEAT_MIN = 0.85
 _VOCAB_ORG_SIGNALS = frozenset({"cue", "rule", "known", "domain", "vote"})
+# Round 3 fix (N06), English set: two models that agree on a phrase of ordinary words are one signal, not two (both
+# read the same capitals). The vote confirms such a company only with a cue at the mention (a company word or a
+# preposition before it, a possessive or a legal form after it), also when its first word is a rare word
+# (``_rare_head_org``); the rules, the dossier and an e-mail domain confirm it alone, as before.
+_VOCAB_ORG_SIGNALS_EN = frozenset({"cue", "rule", "known", "domain"})
 
 
 # 0.4.6 (English set): the last word of a department or team name ("Sales Operations", "Global Partnerships",
@@ -1415,19 +1686,46 @@ _EN_RANK_WORDS = frozenset({"deputy", "sheriff", "sergeant", "constable", "detec
 
 
 # Round 3 merge: the words of an office or a rank named without the person ("the Deputy Chief Constable", "a
-# Lieutenant-Governor", "the Assistant Chief Constable of Merseyside"): with the rank words above, the role cues, the
+# Lieutenant-Governor", "the Assistant Chief Constable of Dunbrook"): with the rank words above, the role cues, the
 # rank titles of the English rules and the services a rank belongs to.
-_EN_RANK_PHRASE_WORDS = frozenset({"assistant", "acting", "senior", "junior", "principal", "superintendent",
-                                   "commander", "general", "major", "colonel", "brigadier", "admiral", "officer",
-                                   "governor", "police", "army", "navy", "naval", "air", "force", "fire", "prison",
-                                   "coast", "guard", "lord", "high", "vice", "first", "second", "under"})
+# Round 3 fix (M10): two lists. A head is a rank or an office by itself ("General", "Police Officer", "Vice
+# Admiral"); a modifier or a service says nothing alone ("Police", "First", "Acting Senior").
+_EN_RANK_HEAD_WORDS = frozenset({"superintendent", "commander", "general", "major", "colonel", "brigadier",
+                                 "admiral", "officer", "governor", "guard", "lord"})
+_EN_RANK_MODIFIER_WORDS = frozenset({"assistant", "acting", "senior", "junior", "principal", "police", "army",
+                                     "navy", "naval", "air", "force", "fire", "prison", "coast", "high", "vice",
+                                     "first", "second", "under"})
 
 
-def _common_words_address(seg: str) -> bool:
+_QUOTE_EDGE = "\"'\u2018\u2019\u201c\u201d\u00ab\u00bb()[]{}<>"
+# the street words that are no other word of English ("place", "court", "way" and "close" are)
+_LOWER_STREET_WORDS = frozenset({"street", "road", "avenue", "lane", "boulevard", "highway", "terrace", "crescent",
+                                 "cottage", "mews", "rd", "ave", "blvd", "hwy"})
+
+
+def _common_words_address(seg: str, L: Optional[Lists] = None) -> bool:
     """Round 3 merge: a model address with no digit and no capitalised word ("place of residence", "his home
     address"): every postal address of English text holds a house number, a postcode or the name of a place or a
-    street."""
-    return not any(c.isdigit() for c in seg) and not any(w[:1].isupper() for w in seg.split())
+    street.
+
+    Round 3 fix (M06): a word in brackets or quotes is read without them ("(Dunbrook)" is capitalised), and an
+    address typed in lower case is kept when it holds the name of a place of the lists or a street word after
+    another word that is no function word ("quarvel street", not "place of residence")."""
+    if any(c.isdigit() for c in seg):
+        return False
+    words = [w.strip(_QUOTE_EDGE + ",;:.") for w in seg.split()]
+    words = [w for w in words if w]
+    if any(w[:1].isupper() or (len(w) > 2 and w[1] in "'\u2019" and w[2:3].isupper()) for w in words):
+        return False
+    if L is not None:
+        folded = [fold_word(w) for w in words]
+        for i, f in enumerate(folded):
+            if f in L.places:
+                return False
+            if i > 0 and f in _LOWER_STREET_WORDS and folded[i - 1] and folded[i - 1] not in L.stop \
+                    and folded[i - 1] not in _EN_DETERMINERS:
+                return False
+    return True
 
 
 def _en_rank_phrase(folded: list[str]) -> bool:
@@ -1435,14 +1733,18 @@ def _en_rank_phrase(folded: list[str]) -> bool:
     from . import locale as lc
 
     parts = [p for f in folded for p in re.split(r"[-‐‑]", f) if p]
-    if not parts or all(p in _EN_RANK_PHRASE_WORDS for p in parts):
+
+    def head(p: str) -> bool:
+        return (p in _EN_RANK_WORDS or p in _EN_RANK_HEAD_WORDS or p in _EN_ROLE_CUES or p in nm._ROLE_WORDS
+                or p in lc._RANK_TITLES_EN)
+
+    if not any(head(p) for p in parts):
         return False  # "Police" or "First" alone says nothing; a rank word is needed
-    return all(p in _EN_RANK_WORDS or p in _EN_ROLE_CUES or p in nm._ROLE_WORDS or p in _EN_RANK_PHRASE_WORDS
-               or p in lc._RANK_TITLES_EN for p in parts)
+    return all(head(p) or p in _EN_RANK_MODIFIER_WORDS for p in parts)
 
 
-# 0.4.6 (English set): the role, rank or family words that a model person find may hold before the name ("Chef
-# Vetsa Chiyo", "Mayoress Merinda Mogle", "Grandma Rosa Ibarra"): they stay clear, as the rules keep them
+# 0.4.6 (English set): the role, rank or family words that a model person find may hold before the name ("Chef Orla
+# Quillon", "Mayoress Vetra Orwin", "Grandma Orla Threlkeld"): they stay clear, as the rules keep them
 _EN_ROLE_LEAD_WORDS = frozenset({
     "chef", "artist", "coach", "pastor", "father", "brother", "sister", "mother", "uncle", "aunt", "auntie",
     "grandma", "grandpa", "granny", "nana", "mom", "mum", "dad", "mayor", "mayoress", "councillor", "councilor",
@@ -1451,12 +1753,20 @@ _EN_ROLE_LEAD_WORDS = frozenset({
     "manager", "president", "secretary", "officer", "nurse", "doctor", "engineer", "coordinator", "consultant",
     "supervisor", "teacher", "professor", "lecturer", "pharmacist", "therapist", "counsellor", "counselor",
 }) | _EN_RANK_WORDS
+# Round 3 fix (M13): the lead words that are also given names or the first word of a name in some naming customs and
+# are missing from the lists of given names. They are cut only inside a sentence (after a word in lower case): at
+# the start of a line or of a sentence nothing tells the role from the name, so the whole find stays masked.
+_EN_ROLE_LEAD_NAMELIKE = frozenset({"nana", "imam", "rabbi", "sheriff", "marshal", "pastor", "master", "mstr",
+                                    "pres", "premier", "warden", "chief", "captain", "private", "chair", "dean",
+                                    "principal", "guardian", "constable", "sergeant", "corporal", "clerk"})
 _ROLE_LEAD_RE = re.compile(r"([A-Z][a-z]+)\.?[  ]+(?=[A-Z])")
+_LOWER_WORD_BEFORE_RE = re.compile(r"(?<![^\W_])[a-z][a-z'\u2019\-]*[ \t\u00a0]+$")
 
 
 def _cut_role_lead(text: str, s: int, e: int, L: Lists) -> int:
     """0.4.6 (English set): the start of a model person find after its leading role words, when two name words or
     more stay after them; a role word that is also a given name ("Dean") stays a part of the name."""
+    inside = bool(_LOWER_WORD_BEFORE_RE.search(text, max(0, s - 24), s))
     while True:
         m = _ROLE_LEAD_RE.match(text, s, e)
         if not m:
@@ -1464,12 +1774,14 @@ def _cut_role_lead(text: str, s: int, e: int, L: Lists) -> int:
         f = fold_word(m.group(1))
         if f not in _EN_ROLE_LEAD_WORDS or f in L.all_first_names or len(_words_of(text[m.end():e])) < 2:
             return s
+        if f in _EN_ROLE_LEAD_NAMELIKE and not inside:
+            return s
         s = m.end()
 
 
 def _sure_name_word(word: str, L: Lists) -> bool:
     """0.4.6 (English set): a word that two sure models put in a person's name next to the name the rules read
-    ("Wren" of "Wren Iverson"): capitalised, two letters or more, no function, legal, title, greeting, role or place
+    ("Wren" of "Wren Threlkeld"): capitalised, two letters or more, no function, legal, title, greeting, role or place
     word; an ordinary word of the language is accepted (many given names are words: Wren, Ivy, Hope)."""
     f = fold_word(word)
     return bool(f) and word[0].isupper() and sum(c.isalpha() for c in word) >= 2 and not L.excluded(f) \
@@ -1479,8 +1791,8 @@ def _sure_name_word(word: str, L: Lists) -> bool:
 
 def _unit_extension(text: str, s: int, e: int, rs: int, re_: int, extra: list[str], L: Lists) -> bool:
     """0.4.6 (English set): a model ORG find that would extend a company of the rules over ordinary words of a team
-    or a unit: words of the dictionary only, cut from the company by a comma ("Payments Partnerships, Stripe"), or
-    ending with a department word ("Sabre Distribution Partnerships"). The rule company stays alone."""
+    or a unit: words of the dictionary only, cut from the company by a comma ("Payments Partnerships, Quarvelle"), or
+    ending with a department word ("Quarvelle Distribution Partnerships"). The rule company stays alone."""
     if not extra or not all(L.org_vocabulary(fold_word(w)) or fold_word(w) in L.connect for w in extra):
         return False
     if "," in text[s:rs] or "," in text[re_:e]:
@@ -1490,8 +1802,8 @@ def _unit_extension(text: str, s: int, e: int, rs: int, re_: int, extra: list[st
         fold_word(w) for w in extra}
 
 
-# 0.4.6 (English set): the head word of a programme, an event or a campaign ("Bioenergy Development Programme",
-# "Adaptogenic Food and Beverage Fest"): a company of the English set that one model alone reads with no second
+# 0.4.6 (English set): the head word of a programme, an event or a campaign ("Harvest Development Programme",
+# "Garden Food and Drink Fest"): a company of the English set that one model alone reads with no second
 # signal is no company when its last word is one of them
 _EN_EVENT_HEADS = frozenset("""
 initiative initiatives programme programmes program programs retreat retreats festival festivals fest workshop
@@ -1504,6 +1816,35 @@ clubs forum
 
 
 _EN_FUNCTION_ACRONYMS = frozenset({"hr", "it", "pr", "qa", "ops", "rd", "ar", "ap", "ux", "ui", "bd"})
+# Round 3 fix (N12): the department words that also name the line of business of a company ("Ventures", "Energy",
+# "Logistics", "Security"). The other department words name a unit or a function of the writer's own organisation
+# ("Team", "Department", "Sales", "Payroll").
+_EN_SECTOR_WORDS = frozenset("""
+ventures energy logistics security engineering construction communications design analytics data research
+development products strategy services payments banking property infrastructure
+distribution sourcing licensing underwriting trusts networks network labs lab projects management facilities
+maintenance safety planning talent resources partnerships partnership
+""".split())
+# The words before a name that say it is a company in a business relation ("our supplier Harbour Logistics"). A word
+# for a person of a firm ("Partner, Banking and Energy") or for a kind of body ("bank", "agency") is none: a team or
+# a practice group of the writer follows it as well.
+_EN_SECTOR_CUES = frozenset({"company", "firm", "client", "vendor", "supplier", "customer", "employer", "dealer",
+                             "carrier", "insurer", "manufacturer", "retailer", "distributor", "startup", "acquired",
+                             "contractor", "subcontractor", "landlord", "lender", "borrower", "creditor", "debtor"})
+_SECTOR_CUE_BEFORE_RE = re.compile(r"(?<![^\W_])([^\W\d_]+)[ \t\u00a0]+$")
+
+
+def _sector_company(text: str, s: int, e: int, folded: list[str], L: Lists) -> bool:
+    """Round 3 fix (N12): a name of ordinary words that ends with a department word is still a company when a legal
+    form follows it ("Harbour Payroll Ltd"), or when it ends with a sector word and a company word stands right
+    before it ("our supplier Harbour Logistics")."""
+    m = _TOKEN_RE.match(text[e:e + 24].lstrip(" \u00a0,"))
+    if (m and _legal_form_here(m.group(), L) and not m.group().islower()) or _dotted_form_after(text, e, L):
+        return True
+    if not folded or folded[-1] not in _EN_SECTOR_WORDS:
+        return False
+    b = _SECTOR_CUE_BEFORE_RE.search(text, max(0, s - 24), s)
+    return bool(b and fold_word(b.group(1)) in _EN_SECTOR_CUES)
 
 
 def _department_name(folded: list[str], L: Lists) -> bool:
@@ -1536,7 +1877,7 @@ def _determiner_before(text: str, s: int) -> bool:
 
 def _rare_head_org(words: list[str], folded: list[str], L: Lists, signals: tuple, text: str, s: int, e: int) -> bool:
     """0.4.6 (English set): two models agree on a company whose first word is a rare word of the dictionary
-    ("Vesper Print Works", "Candlewick Office Interiors"): its other words may then be ordinary, legal or document
+    ("Larkspur Print Works", "Larkspur Office Interiors"): its other words may then be ordinary, legal or document
     words. Never after a determiner (a defined term, a public body) nor for a name that ends with the head word of a
     public body."""
     if not (L.dict_vocab and SIGNAL_VOTE in signals and words and words[0][0].isupper()):
@@ -1571,14 +1912,21 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
     if _department_name(folded, L):
         # 0.4.6: a team of ordinary words needs the rules, the dossier or an e-mail domain (a vote, a repeat or a
         # bare cue of the model is no evidence that it is a company); for the English set the dossier is no
-        # evidence either: an earlier find of the same team made it known
+        # evidence either: an earlier find of the same team made it known. Round 3 fix (N12): ``_sector_company``
+        if L.dict_vocab and text and _sector_company(text, s, e, folded, L):
+            return True
         return bool(set(signals) & ({"rule", "domain"} if L.dict_vocab else {"rule", "known", "domain"}))
     if L.dict_vocab and text and (_determiner_before(text, s) or folded[0] in _EN_DETERMINERS
                                   or any(f in _EN_PUBLIC_INSTITUTION_WORDS for f in folded)):
-        # 0.4.6 (English set): "the Freehold Field", "The Partnership Agreement" (defined terms), "University
-        # Hospital Galway" (a public institution): ordinary words after a determiner need the rules or a domain
+        # 0.4.6 (English set): "the Lower Field", "The Partnership Agreement" (defined terms), "University Hospital
+        # Dunbrook" (a public institution): ordinary words after a determiner need the rules or a domain
         return bool(set(signals) & {"rule", "domain"})
-    if set(signals) & _VOCAB_ORG_SIGNALS:
+    if L.dict_vocab:
+        if set(signals) & _VOCAB_ORG_SIGNALS_EN:
+            return True
+        if SIGNAL_VOTE in signals and text and (_cue_before(text, s, "ORG", L) or _cue_after(text, e, "ORG", L)):
+            return True
+    elif set(signals) & _VOCAB_ORG_SIGNALS:
         return True
     return strong_repeat and score >= STRONG_REPEAT_MIN
 
@@ -1722,7 +2070,7 @@ def _strong_cue(text: str, s: int, e: int, kind: str, L: Lists) -> bool:
         before = text[max(0, s - 40):s]
         if _TITLE_DOT_BEFORE_RE.search(before):
             return True
-        if L.lang == "en" and _EN_NAME_FIELD_RE.search(before):
+        if L.lang == "en" and _en_name_field_before(text, s):
             return True  # 0.4.6: the label of a name field
         if _NICK_CUE_RE.search(text[max(0, s - 60):s]):
             return True
@@ -1876,12 +2224,19 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
 
     kept: list[MergedSpan] = []
     superseded: list[tuple[int, int, str]] = []  # 0.4.6: rule spans that a model address replaces
+    in_address: set = set()  # round 3 fix (N10): the postcode parts of a model address
+    addresses: list = []     # round 3 fixes (N10, N11): the address finds that a short code or a number may touch
     if en_set:
-        ner_spans, votes = _split_model_addresses(text, ner_spans, votes)
+        ner_spans, votes = _split_model_addresses(text, ner_spans, votes, in_address)
+        addresses = [(a, b) for a, b, k in struct if k == "ADDRESS"]
+        addresses += [(a, b) for a, b, k, lab, _sc in ner_spans
+                      if k == "ADDRESS" and 0 <= a < b <= len(text) and not lab.endswith(_POSTCODE_LABELS)
+                      and _address_marks(text[a:b])]
     for s, e, kind, label, score in ner_spans:
         if not (0 <= s < e <= len(text)) or kind not in want:
             continue
         voted = bool(votes) and len(votes.get((s, e), ())) >= min_votes
+        addr_part = (s, e) in in_address
         s0, e0 = s, e
         if en_set and kind == "ORG":
             ft = _form_tail_start(text, s, e, L)
@@ -1889,30 +2244,30 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 e = ft  # 0.4.6 (English set): a legal form written with dots ends the name ("S.à r.l.", "sp. z o.o.")
         s, e = trim_span(text, s, e, kind, lang, lists=L)
         if en_set and kind == "PERSON" and s > s0 and _INITIALS_BEFORE_RE.fullmatch(text[s0:s]):
-            s = s0  # 0.4.6 (English set): "M. Quintanar": an initial, not the French title M. (Monsieur)
+            s = s0  # 0.4.6 (English set): "M. Threlkeld": an initial, not the French title M. (Monsieur)
         if en_set and kind == "PERSON":
-            s = _cut_role_lead(text, s, e, L)  # 0.4.6: "Chef Vetsa Chiyo": the role before the name stays clear
+            s = _cut_role_lead(text, s, e, L)  # 0.4.6: "Chef Orla Quillon": the role before the name stays clear
         if e - s < 2:
             continue
         if en_set and kind in ("ID_CODE", "ACCOUNT_NUMBER", "EMPLOYEE_ID", "PHONE"):
             if kind != "PHONE" and _SECTION_REF_RE.match(text, s):
-                continue  # 0.4.6: a section of a statute or a contract ("s 213.758 Fla Stat"), no identifier
-            s = _skip_label_words(text, s, e)  # 0.4.6: "New York driver license no. 418 227 093": the number only
-            e = _cut_trailing_words(text, s, e)  # 0.4.6: "1680862976 so I": the words after the number
+                continue  # 0.4.6: a section of a statute or a contract ("s 999.999 Fla Stat"), no identifier
+            s = _skip_label_words(text, s, e)  # 0.4.6: "driver license no. 999 000 123": the number only
+            e = _cut_trailing_words(text, s, e)  # 0.4.6: "9990009990 so I": the words after the number
         if en_set and kind == "ADDRESS" and not label.endswith(_POSTCODE_LABELS):
-            e = _cut_after_postcode(text, s, e)  # 0.4.6: "..., CA 95602, Assessor's Parcel No": the address only
+            e = _cut_after_postcode(text, s, e)  # 0.4.6: "..., CA 99999, Parcel No": the address only
             s, e = _grow_address(text, s, e)  # 0.4.6: the number, the town and the postcode that touch it
         elif en_set and kind == "ADDRESS":
             pw = _POSTCODE_WORD_RE.match(text, s, e)
             if pw and pw.end() < e:
-                s = pw.end()  # 0.4.6: "ZIP 246734": the word ZIP is no part of the postcode
-        if en_set and kind == "ADDRESS" and _common_words_address(text[s:e]):
+                s = pw.end()  # 0.4.6: "ZIP 999734": the word ZIP is no part of the postcode
+        if en_set and kind == "ADDRESS" and _common_words_address(text[s:e], L):
             continue  # round 3 merge (English set): "place of residence", "the family home": no number, no name
         sure_addr = en_set and kind == "ADDRESS" and ((voted and score >= SURE_ADDRESS_MIN)
                                                      or score >= SURE_ADDRESS_SOLO_MIN)
         ext_misread: list = []
         if en_set and kind == "ADDRESS" and _address_extends(text, s, e, struct, rules, protected, sure=sure_addr,
-                                                             misread=ext_misread):
+                                                             misread=ext_misread, L=L):
             superseded.extend(ext_misread)
             # 0.4.6: the address of a detector is inside the model's address: the masker widens the detector's
             # span to it (origin "extend"); the find itself is never a candidate of its own
@@ -1921,12 +2276,21 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
         if _overlapping(struct, s, e) or (kind != "BIRTHDATE" and protected.overlaps(s, e)):
             continue  # a date is made of a month word, which the whitelist keeps clear
         hits = _overlapping(rules, s, e)
-        if hits and en_set and kind == "ADDRESS" and _street_misreads(text, s, e, hits, sure=sure_addr):
-            # 0.4.6: the rules read the street of this address as a name ("Ankerplaatsstraat 61 , 2030 Antwerp"):
+        if hits and en_set and kind == "ADDRESS" and _street_misreads(text, s, e, hits, sure=sure_addr, L=L):
+            # 0.4.6: the rules read the street of this address as a name ("Quarvelstraat 61 , 9990 Dunbrook"):
             # the model's address wins over those rule spans (the masker drops them)
             superseded.extend((h[0], h[1], h[2]) for h in hits)
             kept.append(MergedSpan(s, e, kind, label, score, "ner", ()))
             continue
+        if hits and sure_addr:
+            # round 3 fix (N07): a rule name inside a sure address that is no street: the name stays with the rules
+            # and the address is kept around it
+            parts, misread = _address_around_names(text, s, e, hits, L)
+            parts = [(a, b) for a, b in parts if not _overlapping(struct, a, b) and not protected.overlaps(a, b)]
+            if parts:
+                superseded.extend(m for m in misread if any(a <= m[0] and m[1] <= b for a, b in parts))
+                kept.extend(MergedSpan(a, b, kind, label, score, "ner", ()) for a, b in parts)
+                continue
         if hits:
             exact = [h for h in hits if h[0] == s and h[1] == e]
             if exact:
@@ -1937,14 +2301,14 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 extra = _words_of(text[s:rs]) + _words_of(text[re_:e])
                 if en_set and rk == "PERSON" and _INITIALS_BEFORE_RE.fullmatch(text[s:rs]):
                     extra = [w for w in extra if not (len(w) == 1 and w.isupper())] or ["X" + "y"]
-                    # 0.4.6 (English set): "M. Sanchez Ortega", "G. Van Overmeire": the initial before the name
+                    # 0.4.6 (English set): "M. Orwin Threlkeld", "G. Van Quillon": the initial before the name
                     # that the rules read is a part of the name (the placeholder word keeps the test below true)
                 sure_ext = en_set and voted and kind == rk == "PERSON" and score >= sure_min
                 if en_set and rk == "ORG" and _unit_extension(text, s, e, rs, re_, extra, L):
-                    continue  # 0.4.6: "Payments Partnerships, Stripe": a team before the company stays clear
+                    continue  # 0.4.6: "Payments Partnerships, Quarvelle": a team before the company stays clear
                 if en_set and rk == "PERSON" and any(fold_word(w) in _EN_ROLE_CUES or fold_word(w) in _EN_RANK_WORDS
                                                      or fold_word(w) in nm._ROLE_WORDS for w in extra):
-                    continue  # 0.4.6: "Deputy Sterling Marchbanks": the rank stays readable, the rule name alone
+                    continue  # 0.4.6: "Deputy Quillan Brevard": the rank stays readable, the rule name alone
                 if extra and all(is_name_word(w, lang, rk, lists=L) or (sure_ext and _sure_name_word(w, L))
                                  for w in extra) \
                         and not (rk == "PERSON" and "\n" in text[s:e].strip()):
@@ -1964,9 +2328,9 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                                lenient_first_names=lenient_first_names, signals=signals, strong_repeat=strong,
                                vote_one_word_min=vote_one_word_min, one_word_sure_min=one_word_sure_min):
                 continue
-        elif not _value_ok(kind, label, text[s:e], text, e, L,
-                           sure=en_set and (voted or score >= 0.85 or _id_cue(text, s, e)
-                                            or (score >= SURE_CODE_MIN and any(c.isdigit() for c in text[s:e])))):
+        elif not _value_ok(kind, label, text[s:e], text, e, L, voted=voted, cue=en_set and _id_cue(text, s, e),
+                           in_address=addr_part,
+                           near_address=en_set and kind == "ADDRESS" and _address_neighbour(text, s, e, addresses)):
             continue
         elif kind == "USERNAME" and not _handle_shape(text, s, e, L, idx.person_tokens):
             continue  # a model "username" that is a plain name is a person's name, never a handle

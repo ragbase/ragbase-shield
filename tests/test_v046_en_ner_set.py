@@ -468,8 +468,9 @@ def test_a_lower_case_function_word_after_a_name_is_no_legal_form():
 
 
 def test_a_department_of_ordinary_words_is_no_company_of_the_english_set_even_when_repeated():
+    # round 3 review fix N06: two votes confirm a company of ordinary words only with a cue ("from")
     text = ("The enquiry reached Sales Operations by email. Please copy Sales Operations again. "
-            "Bright Path Foods confirmed. Bright Path Foods paid.")
+            "The offer from Bright Path Foods stands. Bright Path Foods paid.")
     spans = []
     for needle in ("Sales Operations", "Bright Path Foods"):
         for nth in (0, 1):
@@ -954,7 +955,10 @@ def test_a_sure_model_address_replaces_the_street_and_town_names_the_rules_read(
     spans = [(*a1, "ADDRESS", "urchade:full address", 0.99), (*a2, "ADDRESS", "urchade:full address", 0.95)]
     out = _merged(text, spans, _two(*spans), rules)
     assert ("Quarvel Road 224", "ADDRESS", "ner") in out and ("Quarvel Road", "ORG", "supersede") in out, out
-    assert ("Orwin", "PERSON", "supersede") in out, out
+    # round 3 review fix N07: a name after a comma at the end of the address may be a person: the rules keep it,
+    # and the address is kept around it
+    assert ("Hindlip Lane 642, Dunbrook Bishop's", "ADDRESS", "ner") in out, out
+    assert ("Orwin", "PERSON", "supersede") not in out, out
     # one member at an ordinary score is not sure: the rule name stays and the address goes
     solo = [(*a1, "ADDRESS", "urchade:full address", 0.9)]
     out1 = _merged(text, solo, _one(*solo), rules[:1])
@@ -1025,9 +1029,12 @@ def test_public_reference_numbers_are_no_identity_numbers_and_a_letter_code_need
     refs = [(*_find(text, v), "ID_CODE", "knowledgator:id card number", 0.9)
             for v in ("AT.40873", "32016R0679", "7732-18-5")]
     assert _merged(text, refs, _one(*refs)) == []
+    # round 3 review fix N21: a code of capitals needs two models (or a label word), never one model alone
     one_digit = [(*_find(text, "NCDOU9LHLX"), "ID_CODE", "knowledgator:id card number", 0.7)]
-    assert [o[0] for o in _merged(text, one_digit, _one(*one_digit))] == ["NCDOU9LHLX"]
+    assert _merged(text, one_digit, _one(*one_digit)) == []
+    assert [o[0] for o in _merged(text, one_digit, _two(*one_digit))] == ["NCDOU9LHLX"]
     letters = [(*_find(text, "QZXVTRWPLM"), "ID_CODE", "knowledgator:id card number", 0.7)]
     assert _merged(text, letters, _one(*letters)) == []
     letters_sure = [(*_find(text, "QZXVTRWPLM"), "ID_CODE", "knowledgator:id card number", 0.9)]
-    assert [o[0] for o in _merged(text, letters_sure, _one(*letters_sure))] == ["QZXVTRWPLM"]
+    assert _merged(text, letters_sure, _one(*letters_sure)) == []
+    assert [o[0] for o in _merged(text, letters_sure, _two(*letters_sure))] == ["QZXVTRWPLM"]
