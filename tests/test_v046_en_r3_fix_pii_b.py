@@ -74,27 +74,44 @@ GLOSSARY = ("Scope: the work we do\nBudget: the money we spend\nZarvo: the tool 
 
 
 def test_lines_of_a_glossary_with_different_head_words_are_no_dialogue():
-    assert ens._dialogue(GLOSSARY) is False
+    assert ens._dialogue(GLOSSARY) == (False, True)
     assert not [n for n in names(GLOSSARY + PROSE) if n[0] == "short_speaker"], names(GLOSSARY + PROSE)
 
 
 def test_a_repeated_english_heading_is_no_speaker():
     text = "Note: the work we do\nNote: the money we spend\nZarvo: the tool we use\n"
-    assert ens._dialogue(text) is False
+    assert ens._dialogue(text) == (False, False)
     assert not [n for n in names(text + PROSE) if n[0] == "short_speaker"]
 
 
 def test_a_speaker_that_repeats_makes_a_dialogue_and_each_speaker_is_masked():
-    text = ("Zarvenka: are you there now\nKaverion: yes I am here\nZarvenka: good see you soon\n")
-    assert ens._dialogue(text) is True
+    text = ("Zarvenka: the file is on the desk\nKaverion: the desk is locked now\n"
+            "Zarvenka: the key is with the guard\n")
+    assert ens._dialogue(text) == (True, True)
     found = [v for r, v in names(text + PROSE) if r == "short_speaker"]
     assert found == ["Zarvenka", "Kaverion", "Zarvenka"]
     out = masked(text + PROSE)
     assert "Zarvenka" not in out and "Kaverion" not in out
 
 
+@pytest.mark.parametrize("text", [
+    "Zarvenka: are you there now?\nKaverion: yes I am here\n",
+    "Zarvenka: hello, the file is ready\nKaverion: thanks, send it to me\n",
+    "Zarvenka: can we meet at noon?\nKaverion: sure, noon is fine!\n",
+])
+def test_two_lines_of_speech_with_two_speakers_are_masked(text):
+    assert [v for r, v in names(text + PROSE) if r == "short_speaker"] == ["Zarvenka", "Kaverion"]
+    out = masked(text + PROSE)
+    assert "Zarvenka" not in out and "Kaverion" not in out
+
+
+def test_one_line_of_speech_in_a_glossary_names_its_own_speaker_only():
+    text = "Zarvo: the tool of the team\nKaverion: I will send you the file\n"
+    assert [v for r, v in names(text + PROSE) if r == "short_speaker"] == ["Kaverion"]
+
+
 def test_a_first_name_of_the_lexicon_before_a_colon_is_a_speaker_with_no_repeat():
-    text = "Oliver: are you there now\nMargaret: yes I am here\n"
+    text = "Oliver: the file is on the desk\nMargaret: the desk is locked now\n"
     assert [v for r, v in names(text + PROSE) if r == "short_speaker"] == ["Oliver", "Margaret"]
 
 

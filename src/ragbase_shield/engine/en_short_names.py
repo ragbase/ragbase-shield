@@ -627,22 +627,35 @@ _DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*(?P<head>[A-Z][\w'’\-]+(?:[
                                r"[ \t]+\S+")
 
 
-def _dialogue(text: str) -> bool:
-    """The text is a dialogue or a chat log: one speaker stands before a colon on two lines or more. Two lines
-    with two different head words are as often a glossary or a list of fields ("Term: three words or more"), and
-    a repeated English heading ("Note: ...", "Note: ...") is no speaker."""
+def _speaker_head(head: str) -> bool:
+    first = re.split(r"[ \t]", head, 1)[0]
+    if fold_word(first).lower() in _b().all_first_names:
+        return True
+    return name_like(first) and not _plain(first) and not _coined(first)
+
+
+def _dialogue(text: str) -> tuple[bool, bool]:
+    """(a speaker repeats, the text has two lines or more with a name before a colon). One speaker before a colon
+    on two lines or more makes a dialogue or a chat log. Two lines with two different head words are as often a
+    glossary or a list of fields ("Term: three words or more"): a head word of such a text is a speaker only when
+    its own line reads as speech (``_SPEECH_WORDS_RE``). A repeated English heading ("Note: ...") is no speaker."""
     seen: set[str] = set()
+    repeat = False
     for m in _DIALOGUE_LINE_RE.finditer(text):
-        head = m.group("head")
-        first = re.split(r"[ \t]", head, 1)[0]
-        low = fold_word(first).lower()
-        if low not in _b().all_first_names and (not name_like(first) or _plain(first) or _coined(first)):
+        if not _speaker_head(m.group("head")):
             continue
-        key = fold_word(head).lower()
+        key = fold_word(m.group("head")).lower()
         if key in seen:
-            return True
+            repeat = True
+            break
         seen.add(key)
-    return False
+    return repeat, repeat or len(seen) >= 2
+
+
+# words and marks of speech in the line of a chat: the first and the second person, an answer word, a greeting,
+# a question or an exclamation. A glossary line is written in the third person.
+_SPEECH_WORDS_RE = re.compile(r"(?:\bI\b|(?i:\b(?:you|your|yours|me|my|mine|i['’](?:m|ll|ve|d)|yes|yeah|yep|nope|ok|okay"
+                              r"|thanks|thank|please|hi|hello|hey|sorry|sure|bye|lol)\b)|[?!])")
 _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[   ]+(?=[A-Z])")
 # a speaker after the date or the time stamp of a chat export ("11/02/2026 Kaverion Thistlewood (10:32 AM): ...",
 # "2nd March 2026 Kaverion Thistlewood: '...'", "2026-03-02T10:32:00 Kaverion: '...'")
@@ -737,7 +750,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             if n >= 2 or fold_word(text[s:e]).lower() in _b().all_first_names or _title_re().match(text, m.end()):
                 yield s, e, "short_by"
     # 5. speakers and writers
-    dialogue = None  # read once: a speaker of the text repeats (:func:`_dialogue`)
+    dialogue = None  # read once (:func:`_dialogue`)
     for rx in (_SPEAKER_RE, _SPEAKER_MID_RE, _SPEAKER_STAMP_RE):
         for m in rx.finditer(text):
             if not _SPEECH_NEAR_RE.match(text, m.end()):
@@ -763,8 +776,10 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                         continue  # "Escalation: we ...": a heading word
                     if dialogue is None:
                         dialogue = _dialogue(text)
-                    if fold_word(word).lower() not in _b().all_first_names and not dialogue:
-                        continue  # one unknown word before a colon names a speaker when a speaker of the text repeats
+                    if fold_word(word).lower() not in _b().all_first_names and not dialogue[0] and not (
+                            dialogue[1] and _SPEECH_WORDS_RE.search(text[sp.end():sp.end() + 240].split("\n", 1)[0])):
+                        continue  # one unknown word before a colon names a speaker when a speaker of the text
+                        # repeats, or when the text has two such lines and this one reads as speech
             elif rx is _SPEAKER_MID_RE or rx is _SPEAKER_STAMP_RE:
                 continue
             elif r[2] < 2 and not sp.group("vcolon") and fold_word(text[r[0]:r[1]]).lower() not in _b().all_first_names:
