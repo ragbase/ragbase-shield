@@ -266,6 +266,24 @@ _SET_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?!(?:The|In|At|To|Of|From|By|For|A
                             r"[  ])(?P<name>(?:[A-Z][\w'’\-]*[  ]){1,3})$")
 
 
+# 0.4.6 (round 3, lane "ner"): the numbers of EU acts and the European Case Law Identifier as EUR-Lex writes them
+# ("Directive 2006/126/EC", "Regulation (EU) 2016/679", "Regulation ( EU ) No 883/2004", "Decision 2011/278/EU",
+# "ECLI:EU:C:2026:812"): public law. A model find of any kind over one is dropped (a licence or an identity number
+# of the model in "Directive 2006/126/EC on driving licences").
+_EU_ACT_RE = re.compile(
+    r"(?<![\w/])(?:(?:Directive|Regulation|Decision|Recommendation)s?[  ]*(?:\([  ]*(?:EU|EC|EEC|Euratom|CFSP)[  ]*\)"
+    r"[  ]*)?(?:No\.?[  ]*)?\d{1,4}/\d{1,4}(?:/(?:EU|EC|EEC|CE|Euratom|CFSP))?"
+    r"|\d{2,4}/\d{1,4}/(?:EU|EC|EEC|CE|Euratom|CFSP)"
+    r"|(?:ECLI:)?[A-Z]{2}:[A-Z]{1,6}:\d{4}:\d{1,6}(?:\.\d{1,6})?)(?![\w/])")
+
+
+def eu_act_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of EU act numbers and ECLI identifiers (see :data:`_EU_ACT_RE`)."""
+    if "/" not in text and ":" not in text:
+        return []
+    return [(m.start(), m.end()) for m in _EU_ACT_RE.finditer(text)]
+
+
 def si_spans(text: str) -> list[tuple[int, int]]:
     """Spans of statutory instrument numbers (see :data:`_SI_RE`)."""
     if "I" not in text and "SR" not in text and "S.R" not in text:
@@ -310,16 +328,105 @@ def public_body_words(surface: str) -> bool:
     return True
 
 
+# 0.4.6 (round 3, lane "ner"): the formations of the European Court of Human Rights as its judgments name them
+# ("the Grand Chamber", "the First Section", "a Chamber of the Second Section", "the plenary Court", "a Committee
+# of three judges"): parts of a court, never a private name.
+_FORMATION_RE = re.compile(
+    r"(?i)(?:the[ ]+|a[ ]+)?(?:grand[ ]+chamber|plenary(?:[ ]+court)?|"
+    r"(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)[ ]+section|"
+    r"chamber(?:[ ]+of[ ]+the[ ]+(?:first|second|third|fourth|fifth)[ ]+section)?|"
+    r"committee[ ]+of[ ]+(?:three|five|seven)[ ]+judges)")
+# an acronym defined in brackets right after a name ("Employment Appeal Tribunal (“EAT”)")
+_DEF_OPEN_RE = re.compile(r"[(\[][ ]*[“\"'‘]?[ ]*$")
+
+
+def court_formation(surface: str) -> bool:
+    """True when ``surface`` names a formation of a court (see ``_FORMATION_RE``)."""
+    s = _SPACES_RE.sub(" ", surface.strip().strip("\"“”'‘’()[],.;:")).strip()
+    return bool(s) and len(s) <= 60 and _FORMATION_RE.fullmatch(s) is not None
+
+
+def court_acronym(text: str, s: int, e: int) -> bool:
+    """True when ``text[s:e]`` is the acronym of a court or tribunal name defined right before it in brackets:
+    the acronym is the initials of court words ("Employment Appeal Tribunal (“EAT”)", "Upper Tribunal (“UT”)")."""
+    surface = text[s:e]
+    if not (2 <= len(surface) <= 8 and surface.isalpha() and surface.isupper()):
+        return False
+    m = _DEF_OPEN_RE.search(text, max(0, s - 6), s)
+    if m is None:
+        return False
+    words = _WORD_RE.findall(text[max(0, m.start() - 100):m.start()])[-8:]
+    for k in range(len(words), 0, -1):
+        tail = words[-k:]
+        initials = "".join(w[0].upper() for w in tail if w.lower() not in _FUNCTION_WORDS)
+        if initials == surface and court_words_only(" ".join(tail)):
+            return True
+    return False
+
+
+# 0.4.6 (round 3, lane "ner"): the bodies of the European Union ("European Commission", "European Medicines
+# Agency", "Directorate-General for Competition", "DG MOVE") and the courts and public bodies of the Member States
+# named in their own language ("Consiglio di Stato", "Amtsgericht Düsseldorf", "Wojewódzki Sąd Administracyjny",
+# "Kúria", "Sociale Verzekeringsbank"), as EUR-Lex texts name them: public bodies and courts, never a private name.
+# Head words from the court structures of the Member States (e-Justice portal "Ordinary courts" pages) and the EU
+# institutions and agencies (europa.eu "Institutions and bodies").
+_EU_BODY_RE = re.compile(
+    r"(?i)^(?:the[ ]+)?(?:european|eu)[ ](?:[\w'’\-]+[ ]){0,6}(?:commission|parliament|council|union|agency|authority|"
+    r"bank|ombudsman|court|office|board|committee|centre|center|institute|foundation|service|fund|"
+    r"data[ ]protection[ ]supervisor|economic[ ]area|investment[ ]fund|public[ ]prosecutor's[ ]office)(?:[ ]\(.{0,20})?$"
+    r"|^(?:the[ ]+)?(?:directorate[- ]general|dg)\b")
+_MS_BODY_WORDS = frozenset("""
+sąd sądu sądowy trybunał tribunale tribunal tribunalul tribunalului corte consiglio conseil cour gericht amtsgericht
+landgericht oberlandesgericht bundesgericht bundesgerichtshof bundesfinanzhof bundesverwaltungsgericht
+verwaltungsgericht finanzgericht arbeitsgericht sozialgericht verfassungsgerichtshof rechtbank gerechtshof hof raad
+juzgado audiencia soud súd sodišče sud suda bíróság törvényszék kúria cégbírósága tiesa teismas kohus oikeus
+hallinto-oikeus korkein domstol tingsrätt hovrätt förvaltningsrätt kammarrätt højesteret landsret byret areios
+symvoulio dikastirio supremo supremă curtea curte judecătoria vrhovni ustavni nejvyšší najvyšší správní
+verzekeringsbank belastingdienst agenzia ministero ministerio ministère ministerstwo bundesamt bundesagentur
+ufficio urząd hivatal amt agentur agencia
+""".split())
+
+
+def public_or_court_body(surface: str) -> bool:
+    """True when ``surface`` (a model name find) is a body of the European Union or a court or public body of a
+    Member State named in its own language (see above)."""
+    s = _SPACES_RE.sub(" ", surface.strip())
+    if _EU_BODY_RE.search(s):
+        return True
+    words = [w.lower() for w in _WORD_RE.findall(s)]
+    return any(w in _MS_BODY_WORDS for w in words)
+
+
+# 0.4.6 (round 3): a model name find that is only the name of a legal document ("Codicil", "Schedule") or that
+# opens with a division of a statute or of a document and its number ("Subchapter V", "Chapter 11", "Title VII")
+_DOC_WORDS = frozenset("""
+codicil deed affidavit schedule annex annexe exhibit appendix memorandum agreement contract lease addendum recital
+recitals indenture testament conveyance declaration
+""".split())
+_DIVISION_RE = re.compile(r"(?i)(?:sub)?(?:chapter|title|part|section|article|schedule|rule|regulation|paragraph|"
+                          r"clause|division|subpart|subparagraph|subsection)s?[ \u00a0]+(?:[IVXLCDM]+|\d+[A-Za-z]?)\b")
+
+
+def document_or_division(surface: str) -> bool:
+    """0.4.6: a legal document word alone, or a division of a statute with its number, read as a name."""
+    v = surface.strip(" \t\u00a0\"'“”‘’()[].,;:")
+    if _DIVISION_RE.match(v):
+        return True
+    return " " not in v and v.lower() in _DOC_WORDS
+
+
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
     """True when a model name find (PERSON or ORG) of English text is law, not a name: a role label, a find over
-    a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), or a name made only of
-    court words. Finds of other kinds are never dropped here."""
+    a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), a name made only of
+    court words, a formation of a court, or the acronym of a court defined in brackets. Finds of other kinds are
+    never dropped here."""
     if kind not in _NAME_KINDS:
         return False
     if _overlaps_legal(text, s, e, spans):
         return True
     surface = text[s:e]
-    if role_label(surface):
+    if role_label(surface) or court_formation(surface) or court_acronym(text, s, e) \
+            or (kind == "ORG" and public_or_court_body(surface)) or document_or_division(surface):
         return True
     # "the Respondents": the model span may leave "the" outside; the label alone is checked above
     return court_words_only(surface) or public_body_words(surface)
@@ -426,7 +533,7 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
     first loses a side made only of court words, ``cut_court_lines``, and a name loses its post-nominal letters,
     ``cut_post_nominals``)."""
     out = []
-    si = si_spans(text)
+    si = si_spans(text) + eu_act_spans(text)  # 0.4.6: EU act numbers and ECLI identifiers too
     for c in cands:
         if si and _overlaps(si, c.start, c.end):
             continue  # repair of round 2 (law_french S2): a statutory instrument number is public law
@@ -437,6 +544,9 @@ def filter_model_cands(text: str, cands: Iterable, spans: Sequence[tuple[int, in
             if m is not None:
                 c.start = m.start("name")
         if c.kind in _NAME_KINDS:
+            b = text.find(" (", c.start, c.end)
+            if b > c.start and c.end - b <= 24 and ")" not in text[b:c.end]:
+                c.end = b  # 0.4.6: "European Medicines Agency ( EMA": the open bracket and what follows go
             if "\n" in text[c.start:c.end]:
                 c.start, c.end = cut_court_lines(text, c.start, c.end)
             c.start, c.end = cut_post_nominals(text, c.start, c.end)

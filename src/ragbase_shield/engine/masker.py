@@ -42,6 +42,7 @@ from . import locale as lc
 from . import merge as mg
 from . import names as nm
 from . import ner as nr
+from . import ner_en
 from . import synthetic as syn
 from .normalize import Folded, PhraseMatcher, fold, fold_word, normalize, phrase_tokens, split_windows, tokens
 from .types import (CODE_RE, MAX_DIGITS, MAX_LETTERS, PREFIXES, SHAPE_KINDS, Entity, EntityStore, MaskResult, Span,
@@ -668,6 +669,7 @@ class Masker:
         self._backend: Optional[nr.NerBackend] = None
         self._backend_tried = False
         self._ner_skipped = False
+        self._ner_name = ""  # 0.4.6: the backend or English model set of the last NER call
         self._watch: list[tuple[int, int, str, str]] = []  # v0.3 (S7): review-step finds of the last mask call
         if replacement not in ("codes", "synthetic"):
             raise ValueError("replacement must be 'codes' or 'synthetic'")
@@ -686,7 +688,8 @@ class Masker:
         elif use_ner is False:
             self.use_ner = False
         else:
-            installed = ner_installed(self.ner_model)
+            # 0.4.6: the English model set of Précis counts too (it reads English text only)
+            installed = ner_installed(self.ner_model) or ner_en.installed()
             if use_ner and not installed:
                 log.warning("RAGbase Shield: NER requested but no model is installed; rules only "
                             "(run: ragbase-shield ner download)")
@@ -721,6 +724,8 @@ class Masker:
         else:
             name = self._backend.name if self._backend is not None else nr.backend_name(self.ner_model)
             base = "rules+ner:" + name if name else "rules+ner"
+            if ner_en.installed():  # 0.4.6: the English model set reads English text
+                base += "+en:" + "+".join(m.model_key for m in ner_en.active_members())
         return base + "+synthetic" if self.replacement == "synthetic" else base
 
     # ------------------------------------------------------------------
@@ -747,7 +752,7 @@ class Masker:
         if self._backend is None and not self._backend_tried:
             self._backend_tried = True
             self._backend = nr.load_backend(self.ner_model)
-            if self._backend is None:
+            if self._backend is None and not ner_en.installed():
                 self.use_ner = False
         return self._backend
 
@@ -1634,17 +1639,33 @@ class Masker:
     def _backend_candidates(self, text: str, protected: det.IntervalSet, rules: list[_Cand], regex: list[_Cand],
                             lang: str, ents: list[Entity]) -> list[_Cand]:
         self._ner_skipped = False
-        backend = self._ner_backend()
-        if backend is None:
-            return []
+        self._ner_name = ""
+        # 0.4.6 (English Précis): an English text gets the English model set when it is installed (ner_en.py);
+        # every other text, and English text without the set, gets the multilingual model as before
+        # (the local name ``en_set``: ``ens`` is the module en_short_names of the round 3 pii lane)
+        en_set = ner_en.load_ensemble() if lang == "en" else None
+        backend = None
+        if en_set is None:
+            backend = self._ner_backend()
+            if backend is None:
+                return []
         limit = nr.ner_max_chars()
         if limit and len(text) > limit:
             self._ner_skipped = True  # rules only on a very long paste: the result says so
             return []
+        votes: Optional[dict] = None
         try:
-            spans = nr.run_ner(text, backend)
+            if en_set is not None:
+                found = en_set.run(text)
+                spans = [(f.start, f.end, f.kind, f.label, f.score) for f in found]
+                votes = {(f.start, f.end): f.votes for f in found}
+                self._ner_name = en_set.name
+            else:
+                spans = nr.run_ner(text, backend)
+                self._ner_name = backend.name
         except Exception as exc:  # noqa: BLE001 - NER is optional: never fail the masking because of it
-            log.warning("RAGbase Shield: NER backend %s failed (%s); rules only", backend.name, type(exc).__name__)
+            name = en_set.name if en_set is not None else backend.name
+            log.warning("RAGbase Shield: NER backend %s failed (%s); rules only", name, type(exc).__name__)
             return []
         if not spans:
             return []
@@ -1656,16 +1677,35 @@ class Masker:
             if e.source != "ner":
                 known_values.append((e.kind, e.value))
         try:
-            merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
-                                  known_values=known_values)
+            if votes is not None:  # 0.4.6: the English set (its votes, its kinds)
+                merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
+                                      known_values=known_values, votes=votes, model_kinds=mg.EN_SET_KINDS,
+                                      en_set=True, **ner_en.MERGE_KW)
+            else:
+                merged = mg.merge_ner(text, spans, rules, regex, protected, lang=lang, org_acronyms=acronyms,
+                                      known_values=known_values)
         except Exception as exc:  # noqa: BLE001
             log.warning("RAGbase Shield: NER merge failed (%s); rules only", type(exc).__name__)
             return []
         try:  # v0.3 (S7): the model finds the merge never masks on its own, for the review step
             self._watch = [(w.start, w.end, w.kind, w.label)
-                           for w in mg.watch_ner(text, spans, rules, protected, lang=lang)]
+                           for w in mg.watch_ner(text, spans, rules, protected, lang=lang,
+                                                 model_kinds=mg.EN_SET_KINDS if votes is not None else None)]
         except Exception:  # noqa: BLE001 - the watch list is an aid, never a masking failure
             self._watch = []
+        # 0.4.6 (English set): a model address that holds a detector's address widens that detector span to it
+        for m in merged:
+            if m.origin == "extend":
+                for c in regex:
+                    if c.kind == "ADDRESS" and m.start <= c.start and c.end <= m.end:
+                        c.start, c.end = min(c.start, m.start), max(c.end, m.end)
+        # 0.4.6 (English set): a model address replaces the rule names read on its street name
+        drop = {(m.start, m.end, m.kind) for m in merged if m.origin == "supersede"}
+        if drop:
+            for c in rules:
+                if (c.start, c.end, c.kind) in drop:
+                    c.dropped = True
+        merged = [m for m in merged if m.origin not in ("extend", "supersede")]
         out = [_Cand(m.start, m.end, m.kind, "ner", 1, signals=tuple(getattr(m, "signals", ()) or ()))
                for m in merged]
         if lang != "en":
@@ -1770,7 +1810,7 @@ class Masker:
         elif self._ner_skipped:
             res.ner = "skipped: text too long"
         else:
-            res.ner = self._backend.name if self._backend is not None else ""
+            res.ner = self._ner_name or (self._backend.name if self._backend is not None else "")
         return res
 
     def _detect(self, text: str, ents: list[Entity], idx: dict[tuple[str, str], Entity],
@@ -1837,7 +1877,12 @@ class Masker:
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
+        if lang == "en" and any(c.dropped for c in rule_cands):
+            # 0.4.6 (English set): rule names that a model address replaced (a street read as a name) are gone
+            rule_cands = [c for c in rule_cands if not c.dropped]
+            cands = [c for c in cands if not (c.source == "rule" and c.dropped)]
         if pairs:
+            # round 3 merge: the name pairs come back after the model merge, where no model find overlaps them
             pairs = [p for p in pairs if not any(n.start < p.end and p.start < n.end for n in ner_cands)]
             rule_cands = rule_cands + pairs
             cands.extend(pairs)
