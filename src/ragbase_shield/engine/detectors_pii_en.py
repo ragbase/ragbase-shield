@@ -181,8 +181,18 @@ def find_digit_chains(text: str) -> Iterator[Candidate]:
     if runs is not None and len(runs) == 0:
         return
     starts: set[int] = set()
+    cands: list["re.Match[str]"] = []
     if runs is None:
-        cands = _CHAIN_RE.finditer(text)
+        pos = 0
+        while True:
+            mm = _CHAIN_RE.search(text, pos)
+            if mm is None:
+                break
+            if _glued_start_ok(text, mm.start()):
+                cands.append(mm)
+                pos = max(mm.end(), mm.start() + 1)
+            else:
+                pos = mm.start() + 1  # as when the pattern itself refused this start: the next start is tried
     else:
         for p in runs:
             starts.add(p)
@@ -192,19 +202,18 @@ def find_digit_chains(text: str) -> Iterator[Candidate]:
                 starts.add(p - 1)
             if p >= 2 and text[p - 2] == "+" and text[p - 1] in "   ":
                 starts.add(p - 2)
-        cands = []
         last = -1
         for p in sorted(starts):
             if p < last:
                 continue
             mm = _CHAIN_RE.match(text, p)
-            if mm is not None:
+            # a start after ".", ":" or "-" with no label is no start: the next run of digits is tried, as when
+            # the pattern itself refused it ("at 12:30 482211093": the number after the time is read)
+            if mm is not None and _glued_start_ok(text, mm.start()):
                 cands.append(mm)
                 last = mm.end()
     for m in cands:
         s = m.start()
-        if not _glued_start_ok(text, s):
-            continue
         if not _chain_ok(text, m) or _product_before(text, s):
             continue
         v = m.group()
@@ -857,7 +866,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
                 yield Candidate(m.start("num"), end, "ADDRESS", True, pr, "pii_street_num")
             else:
                 yield Candidate(m.start(), end, "ADDRESS", True, pr, "pii_street_num")
-        if "ox" in text or "OX" in text or "ag" in text or "AG" in text:
+        if "Box" in text or "BOX" in text or "Bag" in text or "BAG" in text or "POB" in text:
             for m in _PO_BOX_RE.finditer(text):
                 yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_po_box")
         for m in _RURAL_ROAD_RE.finditer(text):

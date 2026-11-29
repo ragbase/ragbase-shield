@@ -325,6 +325,15 @@ def test_number_after_a_mark_with_no_label_is_no_chain(text):
     assert not [f for f in pii_finds(text) if f[0] == "pii_digits"], pii_finds(text)
 
 
+@pytest.mark.parametrize("text,value", [
+    ("Logged at 12:30 482211093 by the desk.", "482211093"),
+    ("Chat 14:05 07700 900123 left a message.", "07700 900123"),
+    ("Pages 4-6 482211093 hold the number.", "482211093"),
+])
+def test_number_after_a_time_or_a_range_is_still_read(text, value):
+    assert ("pii_digits", value) in pii_finds(text), pii_finds(text)
+
+
 # ------------------------------------------------------------------------------------------------ P12 spaced codes
 
 def test_two_letters_before_a_spaced_code_are_a_part_of_it():

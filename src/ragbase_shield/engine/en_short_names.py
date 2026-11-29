@@ -835,7 +835,7 @@ _CAP_NEXT_RE = re.compile(_SP + r"(?:(?:of|and|for|&)" + _SP + r")?([A-ZÀ-Þ]["
 
 def _company_after(text: str, e: int) -> bool:
     """One of the two capital words right after ``e`` is a company word of the bundle ("<Name> <Name> Commercial
-    Banking", "<Name> <Name> Estates"): the words before it are a part of the name of a company."""
+    Banking", "<Name> <Name> Properties"): the words before it are a part of the name of a company."""
     for _ in range(2):
         m = _CAP_NEXT_RE.match(text, e)
         if m is None:
