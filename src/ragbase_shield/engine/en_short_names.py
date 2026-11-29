@@ -88,7 +88,7 @@ _NOT_NAME = frozenset({
 # A product, a tool or a trade name is read by general signals only, never by a list of brands (:func:`_coined`):
 # a public tool of the bundle (``vendor_phrases``), a capital inside the word ("PlayStation", "VendorConnect"; not
 # after a name prefix: "McDonald", "DeShawn"), three capitals or more before the small letters, an English prefix
-# before an English word. A company word after the words refuses the pair (``_ORG_AFTER_RE``).
+# before an English word. A company word after the words refuses the pair (``_ORG_AFTER_RE``, ``_company_after``).
 _NAME_PREFIXES = frozenset({"mc", "mac", "de", "di", "du", "da", "la", "le", "lo", "van", "von", "fitz", "o", "d",
                             "al", "el", "ap", "ab", "st", "del", "des", "dos", "ben", "bin", "ibn", "ter", "ten",
                             "san", "ni", "nic", "vander", "vande", "der"})
@@ -243,7 +243,7 @@ _MODERN = frozenset({
     "metadata", "smartwatch", "touchscreen", "keyboard", "headset", "headphones", "earbuds", "livestream",
     "streaming", "download", "downloads", "upload", "uploads", "update", "updates", "upgrade", "upgrades",
     "eco", "vegan", "keto", "detox", "carpool", "rideshare", "coworking", "telehealth", "telemedicine",
-    "microgreens", "upcycling", "pilates", "yoga", "crossfit", "hackathon", "meetup", "meetups",
+    "microgreens", "upcycling", "pilates", "yoga", "hackathon", "meetup", "meetups",
     "esports", "gamification", "microlearning", "nanodegree", "bootcamp", "bootcamps", "escalation",
     "escalations", "disambiguation", "logline", "loglines", "standup", "standups", "carryover", "redline",
     "redlines", "submarket", "submarkets", "workstream", "workstreams", "rollout", "rollouts", "signoff", "kickoff",
@@ -371,8 +371,8 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
     name may be written in capitals as a whole ("KAVERION THISTLEWOOD"); it then needs two words, or an initial,
     or a first name or a surname of the lexicon, one word that is no plain English word or a first name, and no
     company word after it (``lone``: one unknown word in capitals is accepted, for the caller that reads the given
-    name after a comma); ``loose`` does not apply to a name in capitals. Returns (start of the name, end of the name, number of name words; an initial with a
-    surname counts as two) or None."""
+    name after a comma); ``loose`` does not apply to a name in capitals. Returns (start of the name, end of the
+    name, number of name words; an initial with a surname counts as two) or None."""
     if title:
         t = _title_re().match(text, p)
         if t:
@@ -780,8 +780,8 @@ _THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[  �
 _SHORT_TEXT = 1200
 #: a line of a form, a list or a table: the pair starts it or follows a field mark, or the line is a few words long
 _FORM_LINE_WORDS = 6
-_FIELD_MARK_BEFORE_RE = re.compile(r"(?:^|[\n\r|\t•;]|:[ \u00a0\u202f]|[ \u00a0\u202f]{2}|[ \u00a0\u202f][–—\-][ \u00a0\u202f])"
-                                   r"[ \u00a0\u202f>*\-•]*\Z")
+_FIELD_MARK_BEFORE_RE = re.compile(r"(?:^|[\n\r|\t•;]|:" + _SP + r"|" + _SP + r"{2}|" + _SP + r"[–—\-]" + _SP + r")"
+                                   + _SP[:-1] + r">*\-•]*\Z")
 _BRACKET_BEFORE_RE = re.compile(r"[(\[][ \u00a0\u202f]?\Z")
 # a line of a table or a schedule: leader dots, a tab, or a column gap inside the line
 _TABLE_LINE_RE = re.compile(r"\.{3,}|…|\t|\S[ \u00a0\u202f]{3,}\S")
