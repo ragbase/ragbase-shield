@@ -442,6 +442,16 @@ def test_public_bodies_of_europe_are_no_name_pair(text):
     assert not any(r == "short_pair" for _s, _e, r in ens.short_text_names(text))
 
 
+@pytest.mark.parametrize("text", [
+    "the Supreme Military Court (Quillvark Dunbrevi Mahkemesi) held",
+    "the Prosecutor's Office (Quillvarka Dunbrevska) said",
+    "the Regional Governor (Quillvarka Dunbrevska) decided",
+    "born in the village of Ayios Quillvarkos near the coast",
+])
+def test_body_names_in_brackets_and_saint_places_are_no_name_pair(text):
+    assert not any(r == "short_pair" for _s, _e, r in ens.short_text_names(text)), ens.short_text_names(text)
+
+
 def test_pair_needs_one_word_that_is_no_english_word():
     assert not any(r == "short_pair" for _s, _e, r in ens.short_text_names("We met Rose Brown at the fair."))
 

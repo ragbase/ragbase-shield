@@ -104,7 +104,9 @@ _PUBLIC_BODY = frozenset("""
     bíróság kúria fővárosi törvényszék igazgatóság agenția națională administrare fiscală direcția generală
     tribunalul curtea ministerul primăria skatteverket förvaltningsrätten kammarrätten högsta tullverket kommun
     verohallinto korkein hallinto-oikeus kaupunki ministeriö skatteministeriet højesteret landsret
-    kommune juzgado primera instancia première instance prima istanza erste instanz
+    kommune juzgado primera instancia première instance prima istanza erste instanz prokurator prokuratura
+    rejonowy okręgowy okregowy wojewoda mahkemesi mahkeme askeri idare verwaltungssenat schiedskommission
+    staatliche staatlich landesgericht bezirksgericht gerichtshof kommission
 """.split())
 # legal Latin of English legal writing (the list of bench/tools/build_en_first_names_broad.py, LEGAL_LATIN)
 _LATIN = frozenset("""
@@ -128,7 +130,8 @@ _POSTNOMINALS = frozenset({
 _PLACE_FIRST = frozenset({"san", "santa", "santo", "sao", "los", "las", "el", "la", "le", "new", "port", "fort",
                           "saint", "st", "ste", "sainte", "lake", "mount", "mt", "cape", "camp", "point", "north",
                           "south", "east", "west", "upper", "lower", "great", "little", "old", "royal", "grand",
-                          "bad", "den", "des", "del", "di", "da", "rio", "porto", "puerto", "costa", "ciudad"})
+                          "bad", "den", "des", "del", "di", "da", "rio", "porto", "puerto", "costa", "ciudad",
+                          "ayios", "agios", "aghios", "ayia", "agia", "aghia", "sankt", "sint", "sveti", "sveta"})
 # cities of two or three words that read as a name pair ("Ho Chi Minh", "Kuala Lumpur")
 _CITIES = frozenset({"ho chi minh", "kuala lumpur", "tel aviv", "buenos aires", "hong kong", "abu dhabi",
                      "addis ababa", "dar es salaam", "phnom penh", "sri lanka", "costa rica", "baton rouge",
@@ -620,6 +623,14 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
 _RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[   ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
                      + r")[   ]{1,2})?" + _WORD + r")+")  # never across a table column
 _NUM_BEFORE_RE = re.compile(r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[   ]+\Z|\b\d{1,5}[A-Za-z]?[   ]+\Z")
+# the name of a public body in its own language, in brackets after the English name ("the Court (Askeri ...)",
+# "the Governor (Wojewoda ...)"): a translation, not a person (parties and unions are companies of the data sets)
+_BODY_BRACKET_RE = re.compile(
+    r"(?:Court|Courts|Prosecutor|Prosecutors|Office|Committee|Commission|Panel|Governor|Board|Council|Ministry|"
+    r"Minister|Agency|Tribunal|Authority|Authorities|Service|Services|Fund|Institute|Institution|Inspectorate|"
+    r"Department|Directorate|Chamber|Assembly|Parliament|Senate|Administration|Registry|Register|Police|Prison|"
+    r"Municipality|Prefecture|Region|Province|District|County|Journal|Gazette|Act|Code|Law)"
+    r"[ \u00a0\u202f]*\([ \u00a0\u202f]*\Z")
 _THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[   ]the)[   ]+\Z")
 
 
@@ -643,6 +654,7 @@ def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
                 first_low = fold_word(words[k].group()).lower()
                 last_low = fold_word(words[last].group()).lower()
                 if not _THE_BEFORE_RE.search(text, max(0, s - 12), s) and _ORG_AFTER_RE.match(text, e) is None \
+                        and not _BODY_BRACKET_RE.search(text, max(0, s - 24), s) \
                         and first_low not in _RANK_WORDS and last_low not in _PLACE_END \
                         and first_low not in _PLACE_FIRST and fold_word(text[s:e]).lower() not in _CITIES \
                         and not _NUM_BEFORE_RE.search(text, max(0, s - 10), s):
