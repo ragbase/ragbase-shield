@@ -110,9 +110,9 @@ def test_m03_a_person_named_by_a_title_keeps_the_other_uses():
 # --------------------------------------------------------------------------------------------------------------
 
 def test_l12_two_or_three_capitals_after_a_courtesy_title():
-    text = "The court heard Mr KD in private. The report of Ms TRW of 3 May 2031 was read.\n"
+    text = "The court heard Mr KD in private. The report of Ms TRW of 3 May 2031 was read. It was sent to Mrs GV.\n"
     people = _rule(text, "PERSON")
-    assert "KD" in people and "TRW" in people
+    assert "KD" in people and "TRW" in people and "GV" in people
 
 
 def test_l12_a_group_declared_after_a_person_word_is_that_person():

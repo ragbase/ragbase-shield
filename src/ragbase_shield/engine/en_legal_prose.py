@@ -150,7 +150,7 @@ _LETTER_LABELS = frozenset("""
     letter photo photograph document doc tape cassette exhibit annex vitamin hepatitis protocol
     order subparagraph sub-paragraph subclause sub-clause indent limb ground question answer recital criterion
     condition step scenario variant lot attachment enclosure entry heading issue proposition finding conclusion
-    principle factor element requirement test alternative situation hypothesis example head limb proviso
+    principle factor element requirement test alternative situation hypothesis example proviso
 """.split())
 # Fix of the round 3 review (L10): the nouns of a place before a letter ("the town of N.", "the village K.", "in the
 # district of S."): the letter stands for a place, so it is no person and no other use of it is learned from there.
@@ -244,7 +244,7 @@ _TITLE_LETTER_RE = re.compile(
 # Initials glued to the surname: "Mr M.Fennbach", "MrL.Brannwick" (a text extracted from a PDF).
 # Fix of the round 3 review (L12): two or three capitals after a courtesy title ("Mr AB", "Ms KLM said"): the initials
 # of a person written without full stops. Roman numerals are left out ("Mr II" is no person).
-_TITLE_CAPS_RE = re.compile(_SP + r"{1,2}(?P<ini>[A-Z]{2,3})(?![\w.'’\-/&])")
+_TITLE_CAPS_RE = re.compile(_SP + r"{1,2}(?P<ini>[A-Z]{2,3})(?![\w'’\-/&])(?!\.[\w])")
 _GLUED_RE = re.compile(_SP + r"?(?P<name>(?:[" + _UC + r"]\.){1,3}(?:Ma?c|O['’])?[" + _UC + r"][" + _LC
                        + r"][\w'’\-]+)")
 # A group of initials alone: two to four initials with no space ("A.K.", "Kh.A.", "J.-P."), or single capitals with
