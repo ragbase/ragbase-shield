@@ -571,7 +571,14 @@ _EN_FIELD_START_CHARS = "\n\r|;,(>*\u2022\u00b7-"
 _EN_PERSON_FIELD_WORDS = frozenset({
     "contact", "holder", "member", "person", "individual", "signatory", "beneficiary", "insured", "spouse", "parent",
     "guardian", "student", "author", "recipient", "sender", "cardholder", "payee", "payer", "passenger", "traveller",
-    "traveler", "occupant", "resident", "my", "your", "his", "her", "their"})
+    "traveler", "occupant", "resident", "my", "your", "his", "her", "their",
+    # round 3 repair (N17): the words of a family tie and of a party to a legal matter ("Mother's Name:", "Debtor
+    # Name:")
+    "mother", "father", "son", "daughter", "child", "wife", "husband", "brother", "sister", "sibling", "kin",
+    "relative", "partner", "grandmother", "grandfather", "aunt", "uncle", "victim", "deceased", "debtor", "creditor",
+    "borrower", "lender", "guarantor", "heir", "executor", "trustee", "physician", "representative", "testator",
+    "settlor", "grantor", "donor", "attorney", "employer", "employee", "nominee", "dependant", "dependent",
+    "complainant", "appellant", "petitioner", "accused", "suspect", "offender", "prisoner", "detainee"})
 
 
 def _en_name_field_before(text: str, s: int) -> bool:
@@ -785,17 +792,42 @@ def _postcode_evidence(text: str, s: int, e: int) -> bool:
 _SENTENCE_END_CHARS_RE = re.compile(r"[.!?;\n]")
 
 
+class _AddressIndex:
+    """Round 3 fixes (N10, N11): the address finds of a text, to ask whether another one stands right next to
+    ``[s, e)`` in its sentence: it ends at most 16 characters before it ("<address> at number 12", "<address>,
+    ZZ12") or starts at most 4 after it.
+
+    Round 3 repair (N10): the finds are sorted once and each question reads only the finds at that place (bisect),
+    so a text with thousands of addresses costs no quadratic time."""
+
+    def __init__(self, text: str, spans: Iterable[tuple[int, int]]):
+        self._text = text
+        uniq = set(spans)
+        self._by_start = sorted(uniq)
+        self._starts = [a for a, _b in self._by_start]
+        self._by_end = sorted(uniq, key=lambda x: (x[1], x[0]))
+        self._ends = [b for _a, b in self._by_end]
+
+    def near(self, s: int, e: int) -> bool:
+        text = self._text
+        i = bisect.bisect_left(self._ends, s - 16)
+        while i < len(self._ends) and self._ends[i] <= s:
+            a, b = self._by_end[i]
+            if not (a < e and b > s) and not _SENTENCE_END_CHARS_RE.search(text, b, s):
+                return True
+            i += 1
+        j = bisect.bisect_left(self._starts, e)
+        while j < len(self._starts) and self._starts[j] <= e + 4:
+            a, b = self._by_start[j]
+            if not (a < e and b > s) and not _SENTENCE_END_CHARS_RE.search(text, e, a):
+                return True
+            j += 1
+        return False
+
+
 def _address_neighbour(text: str, s: int, e: int, addresses) -> bool:
-    """Round 3 fixes (N10, N11): another address find stands right next to ``[s, e)`` in its sentence: it ends at
-    most 16 characters before it ("<address> at number 12", "<address>, ZZ12") or starts at most 4 after it."""
-    for a, b in addresses:
-        if a < e and b > s:
-            continue
-        if 0 <= s - b <= 16 and not _SENTENCE_END_CHARS_RE.search(text, b, s):
-            return True
-        if 0 <= a - e <= 4 and not _SENTENCE_END_CHARS_RE.search(text, e, a):
-            return True
-    return False
+    """See ``_AddressIndex`` (kept for callers that hold a plain list of address finds)."""
+    return _AddressIndex(text, addresses).near(s, e)
 
 
 # 0.4.6 (English set): the parts of an address that a model address find often leaves out, read on the line of the
@@ -889,6 +921,9 @@ _STREET_END_RE = re.compile(r"(?i)\b" + _EN_STREET_ALT + r"(?:[ \t\u00a0]+(?:eas
 _STREET_HEAD_RE = re.compile(r"(?i)^(?:rang|chemin|rue|route|calle|via|rua|all\u00e9e|impasse)\b")
 _STREET_AFTER_RE = re.compile(r"(?i)^[ \t\u00a0]{1,2}" + _EN_STREET_ALT + r"\b")
 _HOUSE_AFTER_RE = re.compile(r"^[ \t\u00a0]{1,2}#?[ \t\u00a0]?\d{1,6}(?:st|nd|rd|th|[A-Za-z])?(?![\w])")
+_HOUSE_BEFORE_RE = re.compile(r"(?<![\w])\d{1,6}[A-Za-z]?[ \t\u00a0]{1,2}(?:[A-Z][a-z]+[ \t\u00a0]{1,2}){0,2}$")
+# round 3 repair (N07): the words of a town after a comma, as a part of a sure address around a rule name
+_TOWN_PART_RE = re.compile(r"[A-Z][\w'\u2019\-]+(?:[ \u00a0](?:[A-Z][\w'\u2019\-]+|de|du|la|le|upon|on|in)){0,3}")
 
 
 def _sure_street_misread(text: str, s: int, e: int, hs: int, he: int, hk: str = "",
@@ -906,6 +941,10 @@ def _sure_street_misread(text: str, s: int, e: int, hs: int, he: int, hk: str = 
         return True
     if _HOUSE_AFTER_RE.match(after):
         return True
+    if hk == "ORG" and _HOUSE_BEFORE_RE.search(text[s:hs]):
+        # round 3 repair (N07): a company name that the rules read right after the house number is the street ("7 |
+        # Daisy Bank"); the whole address is masked as one. A person's name there stays with the rules.
+        return True
     if _BUILDING_END_RE.search(name):
         first = _words_of(name)[:1]
         return not (hk == "PERSON" and L is not None and first and fold_word(first[0]) in L.all_first_names)
@@ -914,9 +953,13 @@ def _sure_street_misread(text: str, s: int, e: int, hs: int, he: int, hk: str = 
 
 def _address_around_names(text: str, s: int, e: int, hits, L: Lists):
     """Round 3 fix (N07): a sure model address ``[s, e)`` that holds rule names which are no street and no building
-    (``_street_misreads`` is False). Returns ``(parts, misread)``: the parts of the address around those names (each
-    with a digit or a street word), and the rule names inside it that are streets or buildings. ``([], [])`` when a
-    rule span is no name or crosses an edge of the address: the rules win then, as before."""
+    (``_street_misreads`` is False). Returns ``(parts, misread)``: the parts of the address around those names, and
+    the rule names inside it that are streets or buildings. ``([], [])`` when a rule span is no name or crosses an
+    edge of the address: the rules win then, as before.
+
+    Round 3 repair (N07): a part is kept when it holds a digit (a house number of one digit too), a street word, or
+    the capitalised words of a town after a comma ("9 | <name> | , Dunbrook"). No part of a sure address stays
+    readable beside the name."""
     if "\n" in text[s:e] or any(hk not in NAME_KINDS or hs < s or he > e for hs, he, hk in hits):
         return [], []
     names, misread = [], []
@@ -930,7 +973,10 @@ def _address_around_names(text: str, s: int, e: int, hits, L: Lists):
         while b > a and text[b - 1] in _PIECE_EDGE + ".":
             b -= 1
         seg = text[a:b]
-        if b - a >= 3 and (any(c.isdigit() for c in seg) or any(w in _STREET_WORDS for w in _folded_words(seg))):
+        town = b > a and "," in text[pos:a] and _TOWN_PART_RE.fullmatch(seg) is not None \
+            and fold_word(seg.split()[0]) not in _TOWN_STOP
+        if b > a and (any(c.isdigit() for c in seg) or town
+                      or (b - a >= 3 and any(w in _STREET_WORDS for w in _folded_words(seg)))):
             parts.append((a, b))
         pos = max(pos, he)
     return parts, [m for m in misread if any(a <= m[0] and m[1] <= b for a, b in parts)]
@@ -952,7 +998,9 @@ _PIECE_EDGE = " \t\u00a0\u202f,;:"
 # Round 3 fix (N22): a general test in place of a list of room names: one to four capitalised words of the
 # dictionary that end with a room word, then a comma and the house number (``_room_lead_end``).
 _ROOM_LEAD_RE = re.compile(r"((?:[A-Z][a-z]+[ \u00a0]){0,3}[A-Z][a-z]+)[ \t\u00a0]*,[ \t\u00a0]*(?=\d)")
-_ROOM_HEAD_WORDS = frozenset({"room", "rooms", "hall", "suite", "suites", "boardroom", "lobby", "reception", "desk",
+# Round 3 repair: "hall" is no room word here: it also ends the name of a house or a building ("Quarvel Hall,
+# 12 ..."), which is a part of the address.
+_ROOM_HEAD_WORDS = frozenset({"room", "rooms", "suite", "suites", "boardroom", "lobby", "reception", "desk",
                               "floor"})
 
 
@@ -1004,6 +1052,13 @@ def _piece_edges(text: str, a: int, b: int) -> tuple[int, int]:
 
 
 _JOIN_PREV_WORD_RE = re.compile(r"([^\W\d_][\w'\u2019\-]*)$")
+_JOIN_NEXT_WORD_RE = re.compile(r"[^\W\d_]+")
+_EN_TIME_WORDS = frozenset({"today", "tomorrow", "tonight", "yesterday", "noon", "midnight", "midday", "morning",
+                            "afternoon", "evening", "night", "christmas", "easter", "spring", "summer", "autumn",
+                            "fall", "winter", "weekdays", "weekends", "mondays", "tuesdays", "wednesdays",
+                            "thursdays", "fridays", "saturdays", "sundays", "mon", "tue", "tues", "wed", "thu",
+                            "thur", "thurs", "fri", "sat", "sun", "jan", "feb", "mar", "apr", "jun", "jul", "aug",
+                            "sep", "sept", "oct", "nov", "dec"})
 
 
 def _joins_a_place_name(text: str, s: int, e: int, m) -> bool:
@@ -1014,8 +1069,13 @@ def _joins_a_place_name(text: str, s: int, e: int, m) -> bool:
         return False
     prev = _JOIN_PREV_WORD_RE.search(text, s, m.start())
     nxt = text[m.end():min(e, m.end() + 2)]
-    return bool(prev and prev.group(1)[0].isupper() and len(nxt) == 2 and nxt[0].isupper() and nxt[1].islower()
-                and not _STREET_END_RE.search(prev.group(1)))
+    if not (prev and prev.group(1)[0].isupper() and len(nxt) == 2 and nxt[0].isupper() and nxt[1].islower()
+            and not _STREET_END_RE.search(prev.group(1))):
+        return False
+    # round 3 repair (N18): a month, a weekday or a time word after the join word is a date, no part of a place
+    # name ("Dunbrook on Monday", "Dunbrook in March"); nor is a greeting, a title or the label of a next field
+    w = _JOIN_NEXT_WORD_RE.match(text, m.end(), e)
+    return not (w and fold_word(w.group()) in _JOIN_NO_PLACE_WORDS)
 
 
 def _postcode_list(text: str, s: int, e: int) -> list[tuple[int, int]]:
@@ -1164,6 +1224,9 @@ _TOWN_STOP = frozenset({"the", "and", "or", "but", "please", "thanks", "thank", 
                         "email", "mobile", "ref"})
 
 
+_JOIN_NO_PLACE_WORDS = _TOWN_STOP | _EN_TIME_WORDS
+
+
 # Round 3 fixes (N03, N04): a sum of money. A currency sign or code before the value ("$ 150,000", "EUR 25,000"),
 # or groups of three digits cut by commas ("1,500,000", "250,000.00").
 _AMOUNT_BEFORE_RE = re.compile(r"(?:[\u20ac$\u00a3\u00a5\u20b9]|(?<![^\W_])(?:EUR|USD|GBP|CHF|JPY|CAD|AUD|NZD|INR|SEK|"
@@ -1184,11 +1247,15 @@ def _money(v: str, text: str, s: int, e: int) -> bool:
 
 
 def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *, voted: bool = False,
-              cue: bool = False, in_address: bool = False, near_address: bool = False) -> bool:
+              cue: bool = False, in_address: bool = False, near_address=False) -> bool:
     """Shape checks for identifier-like kinds the NER adds on its own. For the English set: ``voted`` (two models
     found the value), ``cue`` (a label word of an identifier stands before it), ``in_address`` (a postcode part of a
     model address) and ``near_address`` (another address find stands next to it) are the evidence beside the
-    shape."""
+    shape. ``near_address`` is a bool or a function with no argument: it is asked only in the two branches that use
+    it (round 3 repair N10)."""
+    def near() -> bool:
+        return bool(near_address() if callable(near_address) else near_address)
+
     v = value.strip()
     digits = sum(c.isdigit() for c in v)
     letters = sum(c.isalpha() for c in v)
@@ -1209,9 +1276,9 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *,
             v = v[pw.end():] if pw else v
             if not _POSTCODE_RE.match(v) or _YEAR_RE.match(v) or _AMOUNT_AFTER_RE.match(text[e:e + 8]):
                 return False
-            if not L.dict_vocab or pw or in_address or near_address or _FULL_POSTCODE_RE.fullmatch(v):
+            if not L.dict_vocab or pw or in_address or _FULL_POSTCODE_RE.fullmatch(v):
                 return True
-            return _postcode_evidence(text, e - len(value), e)  # round 3 fix (N10): never on the label alone
+            return _postcode_evidence(text, e - len(value), e) or near()  # round 3 fix (N10): never on the label alone
         words = _folded_words(v)
         if L.dict_vocab and _BARE_NUMBER_RE.fullmatch(v):
             # 0.4.6 (English set): a building number alone after its cue ("building number 12", "Quarvel Lane
@@ -1220,7 +1287,7 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *,
                 return False
             before = text[max(0, e - len(value) - 32):e - len(value)].rsplit("\n", 1)[-1]
             return bool(_ADDR_NUM_CUE_RE.search(before) or _ADDR_NOUN_AFTER_RE.match(text, e)
-                        or (near_address and _NUMBER_WORD_BEFORE_RE.search(before)))
+                        or (_NUMBER_WORD_BEFORE_RE.search(before) and near()))
         if L.dict_vocab and any(w in _ROOM_WORDS for w in words) \
                 and not (any(w in _STREET_WORDS for w in words) or _ADDR_POSTCODE_RE.search(v)
                          or _HOUSE_NUMBER_RE.search(v)):
@@ -1419,7 +1486,8 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
             return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
         return score >= one_word_org_min or _cue_before(text, s, kind, L) or _cue_after(text, e, kind, L)
     # two words or more
-    if L.dict_vocab and kind == "ORG" and (_job_title(words, folded, seg, L) or _enum_label(seg, folded, L, signals)):
+    if L.dict_vocab and kind == "ORG" and (_job_title(words, folded, seg, L, text=text, e=e, signals=signals)
+                                           or _enum_label(seg, folded, L, signals)):
         return False  # 0.4.6 (English set): "Regional VP of Sales" (a job title), "Series B" (a round, a class)
     if L.dict_vocab and kind == "ORG" and _department_name(folded, L):
         # 0.4.6: "HR Team", "HR Department": a unit of the writer. Round 3 fix (N12): or a company named after its
@@ -1492,6 +1560,11 @@ _EN_LIST_WORDS = frozenset({"and", "or", "nor", "of", "the", "for", "with", "in"
 # Officer").
 _EN_OFFICE_SHORT_FORMS = frozenset({"vp", "svp", "evp", "avp", "ceo", "cfo", "cto", "coo", "cio", "cmo", "cso", "gc",
                                     "md", "gm"})
+# Round 3 repair (N22): two-letter short forms that also head many company names ("MD Interiors"). They are an
+# office only before "of", "for", a comma or a department word, or at the end of the find after another word
+# ("Regional GM"). And no find is a job title when the rules or the dossier know it as a company or a legal form
+# follows it or ends it.
+_EN_OFFICE_OR_NAME_FORMS = frozenset({"gc", "md", "gm"})
 # A numbered or lettered label: an ordinary word, then one capital letter, a number or a Roman numeral ("Series B",
 # "Phase 2", "Class A", "Tranche II"): a round, a class or a stage, no company.
 _ENUM_LABEL_RE = re.compile(r"([A-Z][a-z]+)[ \u00a0](?:[A-Z]|\d{1,3}|[IVX]{1,4})(?:[ \u00a0\-]?\d{1,2})?(?![\w])")
@@ -1501,8 +1574,15 @@ _PARTY_LIST_RE = re.compile(r"(?:,|[ \u00a0](?:and|or|&))[ \u00a0](?:the|a|an|it
                             r"[ \u00a0][A-Z]")
 
 
-def _job_title(words: list[str], folded: list[str], seg: str, L: Lists) -> bool:
-    """Round 3 fix (N22): see ``_EN_OFFICE_SHORT_FORMS``."""
+def _legal_form_after(text: str, e: int, L: Lists) -> bool:
+    """A legal form stands right after ``e`` ("... Ltd", "... S.A.")."""
+    m = _TOKEN_RE.match(text[e:e + 24].lstrip(" \u00a0"))
+    return bool(m and _legal_form_here(m.group(), L)) or _dotted_form_after(text, e, L)
+
+
+def _job_title(words: list[str], folded: list[str], seg: str, L: Lists, *, text: str = "", e: int = 0,
+               signals: tuple = ()) -> bool:
+    """Round 3 fix (N22): see ``_EN_OFFICE_SHORT_FORMS`` and ``_EN_OFFICE_OR_NAME_FORMS``."""
     def role(f: str) -> bool:
         return f in _EN_OFFICE_SHORT_FORMS or ((f in _EN_ROLE_CUES or f in _EN_RANK_WORDS)
                                                and f not in L.titles and f not in ("partner", "associate", "agent"))
@@ -1510,9 +1590,21 @@ def _job_title(words: list[str], folded: list[str], seg: str, L: Lists) -> bool:
     heads = [i for i, f in enumerate(folded) if role(f)]
     if not heads or len(folded) != len(words):
         return False
+    if set(signals) & {SIGNAL_RULE, SIGNAL_KNOWN} or (text and _legal_form_after(text, e, L)):
+        return False  # round 3 repair: a company that the rules or the dossier know, or a name before its legal form
+    before_of = any(i < len(folded) - 1 and folded[i + 1] in ("of", "for") for i in heads)
+    if not before_of and _legal_form_here(words[-1], L) and not words[-1].islower():
+        return False  # round 3 repair: the find ends with its legal form ("... Holdings Ltd")
     if not all(role(f) or f in L.connect or L.org_vocabulary(f) or f in _EN_FUNCTION_ACRONYMS for f in folded):
         return False
+    spans = list(_WORD_RE.finditer(seg))
     for i in heads:
+        if folded[i] in _EN_OFFICE_OR_NAME_FORMS and words[i].isupper():
+            nxt = folded[i + 1] if i < len(folded) - 1 else ""
+            comma = len(spans) == len(words) and seg[spans[i].end():].lstrip(" \u00a0").startswith(",")
+            if nxt in ("of", "for") or nxt in _EN_DEPARTMENT_WORDS or comma or (i == len(folded) - 1 and i > 0):
+                return True  # "MD of ...", "GC, Europe", "GM Operations", "Regional GM"
+            continue  # "MD Interiors": the head of a company name
         if folded[i] in _EN_OFFICE_SHORT_FORMS and words[i].isupper():
             return True  # "VP", "CFO" among ordinary words
         if i == len(folded) - 1 and i > 0:
@@ -1926,6 +2018,10 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
             return True
         if SIGNAL_VOTE in signals and text and (_cue_before(text, s, "ORG", L) or _cue_after(text, e, "ORG", L)):
             return True
+        if SIGNAL_VOTE in signals and words[0].isupper() and folded[0] in _EN_OFFICE_SHORT_FORMS:
+            # round 3 repair (N22): initials at the head of capitalised words that ``_job_title`` did not read as
+            # an office ("MD Interiors"): with two models, a company name
+            return True
     elif set(signals) & _VOCAB_ORG_SIGNALS:
         return True
     return strong_repeat and score >= STRONG_REPEAT_MIN
@@ -1947,6 +2043,16 @@ _ID_CUE_RE = re.compile(
     r"contractor|matricule|compte|salari[ée]e?|adh[ée]rent|identifiant|identifier|id|no|number|num|ref|reference)"
     r"\.?(?![\w])[^\n\d]{0,24}|#[ \t ]*)$")
 _ID_PREFIX_RE = re.compile(r"^[A-Z]{1,5}[\-/. ]?\d{4,}")
+# Round 3 repair (N04): the label words of an identity document or of a personal record, for a model find of the
+# kind ID_CODE ("Residence permit: 7654321", "Medical record 7654321"). The list above stays the one of account and
+# staff identifiers.
+_ID_DOC_CUE_RE = re.compile(
+    r"(?i)(?<![\w/])(?:passports?|licen[cs]es?|drivers?|driving|permits?|visas?|residence|residency|certificates?|"
+    r"records?|medical|patients?|health|healthcare|insurance|insurer|nhs|ssn|nino|tin|itin|tax|taxpayer|national|"
+    r"nationality|voter|birth|identity|identification|citizenship|citizen|immigration|naturali[sz]ation|"
+    r"social[ \u00a0]security|mrn|registry|enrol(?:l)?ment|prescription|hospital|"
+    r"medicare|medicaid|pension|military|veteran|asylum|refugee)"
+    r"(?:['\u2019]s)?\.?(?![\w])[^\n\d]{0,24}$")
 
 
 def _value_key(value: str) -> str:
@@ -1975,6 +2081,12 @@ def _id_cue(text: str, s: int, e: int) -> bool:
     """A label word of an identifier on the same line before a model-found value ("account", "badge", "#"...)."""
     before = text[max(0, s - 48):s].rsplit("\n", 1)[-1]
     return bool(_ID_CUE_RE.search(before))
+
+
+def _id_doc_cue(text: str, s: int, e: int) -> bool:
+    """Round 3 repair (N04): a label word of an identity document on the same line before a model-found value."""
+    before = text[max(0, s - 48):s].rsplit("\n", 1)[-1]
+    return bool(_ID_DOC_CUE_RE.search(before))
 
 
 def _id_shape(text: str, s: int, e: int) -> bool:
@@ -2226,12 +2338,14 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
     superseded: list[tuple[int, int, str]] = []  # 0.4.6: rule spans that a model address replaces
     in_address: set = set()  # round 3 fix (N10): the postcode parts of a model address
     addresses: list = []     # round 3 fixes (N10, N11): the address finds that a short code or a number may touch
+    addr_index: Optional[_AddressIndex] = None
     if en_set:
         ner_spans, votes = _split_model_addresses(text, ner_spans, votes, in_address)
         addresses = [(a, b) for a, b, k in struct if k == "ADDRESS"]
         addresses += [(a, b) for a, b, k, lab, _sc in ner_spans
                       if k == "ADDRESS" and 0 <= a < b <= len(text) and not lab.endswith(_POSTCODE_LABELS)
                       and _address_marks(text[a:b])]
+        addr_index = _AddressIndex(text, addresses)
     for s, e, kind, label, score in ner_spans:
         if not (0 <= s < e <= len(text)) or kind not in want:
             continue
@@ -2328,9 +2442,11 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                                lenient_first_names=lenient_first_names, signals=signals, strong_repeat=strong,
                                vote_one_word_min=vote_one_word_min, one_word_sure_min=one_word_sure_min):
                 continue
-        elif not _value_ok(kind, label, text[s:e], text, e, L, voted=voted, cue=en_set and _id_cue(text, s, e),
+        elif not _value_ok(kind, label, text[s:e], text, e, L, voted=voted,
+                           cue=en_set and (_id_cue(text, s, e) or (kind == "ID_CODE" and _id_doc_cue(text, s, e))),
                            in_address=addr_part,
-                           near_address=en_set and kind == "ADDRESS" and _address_neighbour(text, s, e, addresses)):
+                           near_address=(lambda s=s, e=e: addr_index.near(s, e))
+                           if addr_index is not None and kind == "ADDRESS" else False):
             continue
         elif kind == "USERNAME" and not _handle_shape(text, s, e, L, idx.person_tokens):
             continue  # a model "username" that is a plain name is a person's name, never a handle

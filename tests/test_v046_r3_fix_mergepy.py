@@ -245,15 +245,18 @@ def test_n22_a_list_of_parties_and_a_model_year():
 
 
 def test_n22_a_room_named_before_the_address_stays_readable_whatever_its_name():
-    text = ("Meet in the Garden Room, 2199 Quarvel New Road, Dunbrook, or in the Upper Reading Hall, 14 Bexlow Lane, "
-            "Dunbrook, or at Quarvel Hall, 9 Bexlow Lane, Dunbrook.")
+    text = ("Meet in the Garden Room, 2199 Quarvel New Road, Dunbrook, or in the Upper Reading Suite, 14 Bexlow Lane, "
+            "Dunbrook, or at Quarvel Hall, 9 Bexlow Lane, Dunbrook, or at Grand Hall, 12 Mirrin Lane, Dunbrook.")
     a = _find(text, "Garden Room, 2199 Quarvel New Road, Dunbrook")
-    b = _find(text, "Upper Reading Hall, 14 Bexlow Lane, Dunbrook")
+    b = _find(text, "Upper Reading Suite, 14 Bexlow Lane, Dunbrook")
     c = _find(text, "Quarvel Hall, 9 Bexlow Lane, Dunbrook")
-    spans = [(*x, "ADDRESS", "urchade:full address", 0.95) for x in (a, b, c)]
+    d = _find(text, "Grand Hall, 12 Mirrin Lane, Dunbrook")
+    spans = [(*x, "ADDRESS", "urchade:full address", 0.95) for x in (a, b, c, d)]
     kept = _kept(text, spans, _two(*spans))
     assert "2199 Quarvel New Road, Dunbrook" in kept and "14 Bexlow Lane, Dunbrook" in kept, kept
     assert "Quarvel Hall, 9 Bexlow Lane, Dunbrook" in kept, kept   # a named building is a part of the address
+    # repair: "hall" also ends the name of a house, so a house of ordinary words is never cut off the address
+    assert "Grand Hall, 12 Mirrin Lane, Dunbrook" in kept, kept
 
 
 # ------------------------------------------------------------------ M06: an address typed in lower case
@@ -358,3 +361,142 @@ def test_n25_the_number_before_an_address_is_never_the_end_of_a_longer_number():
     assert text[slice(*mg._grow_address(text, *b))] == "24 Bexlow Lane"
     t2 = "24 Bexlow Lane"
     assert mg._grow_address(t2, 3, len(t2)) == (0, len(t2))  # at the start of the text
+
+
+# ====================================================================== repairs after the independent check
+
+def _id(text, value, label="knowledgator:passport number"):
+    sp = [(*_find(text, value), "ID_CODE", label, 0.9)]
+    return _kept(text, sp, _one(*sp))
+
+
+def test_repair_n04_a_short_number_after_the_word_of_an_identity_document_is_kept_from_one_model():
+    for lead in ("Medical record", "Patient record", "Visa", "Residence permit:", "Work permit",
+                 "Insurance certificate", "Certificate", "Birth certificate no", "Passport", "Driving licence",
+                 "National identity card", "Social security", "Tax file", "Voter"):
+        text = "She gave " + lead + " 7654399 to the clerk."
+        assert _id(text, "7654399") == ["7654399"], lead
+    # controls: no label word, one model: still no identity number; a sum and a year stay readable after the word
+    assert _id("They counted 7654399 units in the store.", "7654399") == []
+    assert _id("The insurance paid $ 7654399 last year.", "7654399") == []
+    assert _id("The permit of 2019 was renewed.", "2019") == []
+    # the document words are a cue for ID_CODE only: an account or staff number keeps its own list
+    text = "Her passport holds 765439 stamps."
+    sp = [(*_find(text, "765439"), "ACCOUNT_NUMBER", "urchade:account number", 0.9)]
+    assert _kept(text, sp, _one(*sp)) == []
+
+
+def _org(text, name, votes=_two):
+    sp = _spans(text, "ORG", "urchade:organization", 0.95, name)
+    return _kept(text, sp, votes(*sp))
+
+
+def test_repair_n22_a_short_form_at_the_head_of_a_company_name_is_no_job_title():
+    L = mg.lists_for_set("en")
+    assert _org("We hired MD Interiors for the fit-out.", "MD Interiors") == ["MD Interiors"]
+    assert _org("We sued GC Bright Path last year.", "GC Bright Path") == ["GC Bright Path"]
+    assert _org("The fee went from GM Global Trading.", "GM Global Trading") == ["GM Global Trading"]
+    # a legal form after the find or at its end: a company, whatever its head
+    assert _org("The shares of MD Holdings Ltd were sold.", "MD Holdings") == ["MD Holdings"]
+    assert _org("The shares of VP Harbour Ltd were sold.", "VP Harbour") == ["VP Harbour"]
+    words = ["GC", "Capital", "LLC"]
+    assert not mg._job_title(words, [w.lower() for w in words], "GC Capital LLC", L)
+    # a company that the rules or the dossier know is no job title
+    words = ["CFO", "Direct"]
+    assert mg._job_title(words, [w.lower() for w in words], "CFO Direct", L)
+    assert not mg._job_title(words, [w.lower() for w in words], "CFO Direct", L, signals=(mg.SIGNAL_KNOWN,))
+    assert not mg._job_title(words, [w.lower() for w in words], "CFO Direct", L, signals=(mg.SIGNAL_RULE,))
+    # controls: the same short forms as an office stay readable
+    for title in ("MD of Sales", "GC for Europe", "GM Operations", "Regional GM", "GC, Legal Affairs", "Deputy GC",
+                  "Regional VP of Sales", "Group CFO"):
+        text = "She became " + title + " in May."
+        assert _org(text, title) == [], title
+
+
+def _address_out(text, addr, rules):
+    a = _find(text, addr)
+    return [(text[m.start:m.end], m.kind, m.origin)
+            for m in _run(text, [(*a, "ADDRESS", "urchade:full address", 0.95)], _two(a), rules)]
+
+
+def test_repair_n07_no_part_of_a_sure_address_stays_readable_beside_a_rule_name():
+    # the rules read the street as a person: the name stays with the rules, and the house number of one digit and
+    # the town with no postcode are still masked
+    text = "Write to 9 Tovic Mount, Dunbrook today."
+    out = _address_out(text, "9 Tovic Mount, Dunbrook", [(*_find(text, "Tovic Mount"), "PERSON")])
+    assert out == [("9", "ADDRESS", "ner"), ("Dunbrook", "ADDRESS", "ner")], out
+    text = "Write to 12 Tovic Mount, Dunbrook on Sea today."
+    out = _address_out(text, "12 Tovic Mount, Dunbrook on Sea", [(*_find(text, "Tovic Mount"), "PERSON")])
+    assert out == [("12", "ADDRESS", "ner"), ("Dunbrook on Sea", "ADDRESS", "ner")], out
+    # the rules read the street as a company right after the house number: the whole address is masked as one
+    text = "Write to 7 Mirrin Bank, Dunbrook today."
+    out = _address_out(text, "7 Mirrin Bank, Dunbrook", [(*_find(text, "Mirrin Bank"), "ORG")])
+    assert ("7 Mirrin Bank, Dunbrook", "ADDRESS", "ner") in out and ("Mirrin Bank", "ORG", "supersede") in out, out
+    # control: a person after the address keeps the entry of the rules (no "supersede"), a greeting is no town
+    text = "Write to 12 Quarvel Road, Dunbrook, Mirrin Jorvale, Thanks."
+    out = _address_out(text, "12 Quarvel Road, Dunbrook, Mirrin Jorvale, Thanks",
+                       [(*_find(text, "Mirrin Jorvale"), "PERSON")])
+    assert out == [("12 Quarvel Road, Dunbrook", "ADDRESS", "ner")], out
+
+
+def test_repair_n17_family_and_party_words_before_a_bare_name_label():
+    def cue(text, needle="Quillara"):
+        return mg._en_name_field_before(text, _find(text, needle)[0])
+
+    for lead in ("Mother's", "Father's", "Victim", "Deceased", "Debtor", "Creditor", "Guarantor", "Next of kin",
+                 "Husband's", "Executor", "Physician"):
+        assert cue("Form A " + lead + " Name: Quillara"), lead
+    for lead in ("Document", "Court", "Product", "Scheme"):
+        assert not cue("Form A " + lead + " Name: Quillara"), lead
+    text = "Form A\nMother's Name: Quillara\nScheme Name: Kestrev\n"
+    spans = [(*_find(text, "Quillara"), "PERSON", "urchade:person", 0.7),
+             (*_find(text, "Kestrev"), "PERSON", "urchade:person", 0.7)]
+    assert _kept(text, spans, _one(*spans)) == ["Quillara"]
+
+
+def test_repair_n18_a_date_after_the_town_is_no_part_of_the_address():
+    for tail, date in (("on Monday", "Monday"), ("in March", "March"), ("at Noon", "Noon"), ("on Fri", "Fri"),
+                       ("and Tomorrow", "Tomorrow")):
+        text = "Deliver to 12 Quarvel Road, Dunbrook " + tail + " please."
+        a = _find(text, "12 Quarvel Road, Dunbrook " + tail)
+        kept = _kept(text, [(*a, "ADDRESS", "urchade:full address", 0.95)], _two(a))
+        assert kept == ["12 Quarvel Road, Dunbrook"], (tail, kept)
+    # control: a place name with a join word is still one find
+    text = "Deliver to 12 Quarvel Road, Dunbrook on Sea today."
+    a = _find(text, "12 Quarvel Road, Dunbrook on Sea")
+    assert _kept(text, [(*a, "ADDRESS", "urchade:full address", 0.95)], _two(a)) == ["12 Quarvel Road, Dunbrook on Sea"]
+
+
+def test_repair_n10_the_neighbour_search_reads_only_the_finds_at_that_place():
+    import random
+    rnd = random.Random(7)
+    text = "".join(rnd.choice("abcdefgh ,.;\n") for _ in range(4000))
+    spans = sorted({(a, a + rnd.randint(1, 30)) for a in (rnd.randrange(0, 3960) for _ in range(300))})
+
+    def slow(s, e):  # the definition
+        for a, b in spans:
+            if a < e and b > s:
+                continue
+            if 0 <= s - b <= 16 and not mg._SENTENCE_END_CHARS_RE.search(text, b, s):
+                return True
+            if 0 <= a - e <= 4 and not mg._SENTENCE_END_CHARS_RE.search(text, e, a):
+                return True
+        return False
+
+    idx = mg._AddressIndex(text, spans)
+    for _ in range(3000):
+        s = rnd.randrange(0, 3990)
+        e = s + rnd.randint(1, 10)
+        assert idx.near(s, e) == slow(s, e), (s, e)
+    # the question is asked only for a short code or a bare number: a whole address find never asks it
+    calls = []
+    t = "Send it to 12 Quarvel Road, Dunbrook ZZ1 9ZZ and to 14 Bexlow Lane, Dunbrook ZZ1 9ZY."
+    sp = _spans(t, "ADDRESS", "urchade:full address", 0.95, "12 Quarvel Road, Dunbrook ZZ1 9ZZ",
+                "14 Bexlow Lane, Dunbrook ZZ1 9ZY")
+    real = mg._AddressIndex.near
+    try:
+        mg._AddressIndex.near = lambda self, s, e: calls.append((s, e)) or real(self, s, e)
+        assert len(_kept(t, sp, _two(*sp))) == 2
+    finally:
+        mg._AddressIndex.near = real
+    assert calls == []
