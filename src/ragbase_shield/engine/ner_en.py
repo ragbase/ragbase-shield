@@ -161,7 +161,11 @@ _K_SOLO = (("PERSON", 0.5), ("ORG", 0.6), ("ADDRESS", 0.5), ("EMAIL", 0.5), ("PH
 _K_VOTE = (("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.4),
            ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3))
 # The scores of urchade were tuned on the development sets of round 3 (tab_dev, pii1m_dev, privacybench and
-# holdout_en subsets): companies from 0.5, addresses from 0.45, identity numbers from 0.35 (0.3 as a vote).
+# holdout_en subsets) with the old demo prompt: companies from 0.5, addresses from 0.45, identity numbers from 0.35
+# (0.3 as a vote). They were checked again for the plain prompt of the review fix N15 on the split that no report
+# scores (data card NER_N15_SPLIT_CARD.txt, section 7): one score changed at a time over a grid, the whole engine in
+# Précis. No value moved the split by more than 0.02 F1 or masked one more item, so by the rule of the card the
+# values stay. ORG and PLACE were not checked (the split holds no company, the prompt asks no place).
 _U_SOLO = (("PERSON", 0.6), ("ORG", 0.5), ("ADDRESS", 0.45), ("EMAIL", 0.6), ("PHONE", 0.6), ("ID_CODE", 0.35),
            ("ACCOUNT_NUMBER", 0.55), ("USERNAME", 0.7), ("BIRTHDATE", 0.7), ("PLACE", 0.5))
 _U_VOTE = (("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.3),
