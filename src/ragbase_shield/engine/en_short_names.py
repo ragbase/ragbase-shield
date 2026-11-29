@@ -33,6 +33,9 @@ from .normalize import fold_word
 
 __all__ = ["short_text_names", "name_like", "id_label_words"]
 
+# the shared words that end the name of a place (bound here once, see the note at :func:`_in_dictionary`)
+_PLACE_END_SHARED = getattr(lc, "PLACE_END_EN", None) or lc._PLACE_END_EN
+
 _SP = "[   ]"
 _L = "A-Za-zÀ-ɏ"
 # one name word: a capital, at least one lower-case letter, inner apostrophes and hyphens ("Ng'ang'a", "Asante-Mensah").
@@ -177,8 +180,26 @@ def _shared_local(local: str) -> bool:
     pieces = [p for p in _LOCAL_SPLIT_RE.split(local) if p]
     if any(p in _ROLE_LOCALS for p in pieces):
         return True
+    if _company_local(pieces):
+        return True
     words = [p for p in pieces if len(p) >= 2]
     return len(words) >= 2 and all(_english_piece(p) for p in words)
+
+
+def _company_local(pieces: list) -> bool:
+    """A local part with a company word names a company, not a person ("quillfern.group", "dunvale-holdings",
+    "quillfernltd"): a piece is a company word or a legal form of the bundle, or the one piece ends with one (a
+    word of four letters or more, or a form of three letters with no vowel: "ltd", "llc", "plc")."""
+    org = _org_words()
+    if any(p in org and len(p) >= 2 for p in pieces):
+        return True
+    if len(pieces) == 1:
+        loc = pieces[0]
+        for n in range(3, min(len(loc) - 3, 12) + 1):
+            tail = loc[-n:]
+            if tail in org and (n >= 4 or not re.search(r"[aeiouy]", tail)):
+                return True
+    return False
 
 
 # ranks and offices that stand before a name (en_people_r2 ranks): never the first word of a name pair
@@ -186,7 +207,7 @@ _RANK_WORDS = frozenset({"deputy", "trooper", "inspector", "chief", "superintend
                          "sheriff", "undersheriff", "marshal", "investigator", "special", "police", "detective",
                          "sergeant", "officer", "agent", "warden", "ranger", "governor", "senator", "mayor"})
 # words that end the name of a building or a place ("Greywell Tower", "Rhosyn Cottage", "Clifford Castle")
-_PLACE_END = frozenset(lc._PLACE_END_EN | {
+_PLACE_END = frozenset(_PLACE_END_SHARED | {
     "tower", "towers", "cottage", "cottages", "house", "lodge", "hall", "court", "mill", "mills", "barn", "grange",
     "villa", "villas", "mansion", "mansions", "building", "buildings", "centre", "center", "plaza", "park",
     "estate", "estates", "close", "lane", "street", "drive", "way", "place", "row", "mews", "walk", "rise", "hill",
@@ -303,13 +324,28 @@ def _surname_slot(word: str) -> bool:
 
 
 def _dict_word(low: str) -> bool:
-    try:
-        from . import en_cross_guard as cg
-    except ImportError:  # pragma: no cover
-        return False
+    # no ``except ImportError``: with no dictionary module every unknown word would read as a name, in silence.
+    # The import is here because ``en_cross_guard`` imports modules that import this one.
+    from . import en_cross_guard as cg
+
     if len(low) < 4:
-        return low in _SHORT_WORDS or (low.isalpha() and cg._in_blob(low))  # "Sex", "Age", "Pet"
+        return low in _SHORT_WORDS or (low.isalpha() and _in_dictionary(cg)(low))  # "Sex", "Age", "Pet"
     return cg.dictionary_word(low)
+
+
+# Helpers of other engine modules that this module uses. Each is bound at ONE place: the public name when the
+# owner module has one, else its internal name (review of round 3, P15: the owner modules get public names at
+# the integration; only these lines change then).
+def _in_dictionary(cg):
+    """The raw look-up of the public dictionary (words of two and three letters; ``dictionary_word`` starts at
+    four)."""
+    return getattr(cg, "in_dictionary", None) or cg._in_blob
+
+
+def _scan_at_stems(rx: "re.Pattern[str]", text: str, stems: tuple, cased: tuple = ()):
+    det = _det()
+    return (getattr(det, "scan_at_stems", None) or det._scan_at_stems)(rx, text, stems, cased)
+
 
 
 # English words of two and three letters (the public dictionary file of the engine starts at four letters)
@@ -551,6 +587,31 @@ _SIGNOFF_STEMS = ("regards", "wishes", "sincerely", "yours", "respectfully", "co
 _GREET_STEMS = ("Dear", "Hello", "Hi", "Hey", "Greetings", "Good", "Welcome", "Congrat", "Thank", "Many")
 
 
+# letters after a name on the line of a sign-off (a degree, an honour, an office: "PhD", "M.B.A.", "CEO") and a
+# bracket ("(she/her)", "(Head of Sales)"): the name ends before them and the line may go on to its end
+_LETTERS_AFTER_RE = re.compile(r",?" + _SP + r"{1,2}(?P<t>[A-Za-z](?:\.?[A-Za-z]){1,8}\.?)(?![" + _L + r"\d])")
+_BRACKET_AFTER_RE = re.compile(_SP + r"{0,2}\([^()\n\r]{1,40}\)")
+
+_NEXT_LINE_END_RE = re.compile(r"[   ]*(?:$|\r?\n|,|[   ][–—\-|][   ]|\|)")
+
+
+def _after_letters(text: str, e: int) -> int:
+    """The end of the letters and of the bracket that follow a name ending at ``e`` (``e`` when none follows).
+    Letters: a listed post-nominal, or two to six capitals that are no company word."""
+    k = e
+    for _ in range(4):
+        m = _LETTERS_AFTER_RE.match(text, k)
+        if m is None:
+            break
+        tok = m.group("t").replace(".", "")
+        low = tok.lower()
+        if low not in _POSTNOMINALS and not (tok.isupper() and 2 <= len(tok) <= 6 and low not in _org_words()):
+            break
+        k = m.end()
+    m = _BRACKET_AFTER_RE.match(text, k)
+    return m.end() if m else k
+
+
 def _det():
     from . import detectors as det  # here: detectors imports modules that import this one
 
@@ -562,7 +623,26 @@ _SPEECH_NEAR_RE = re.compile(r"[^\n:]{0,70}?(?::|\b(?:wrote|writes|said|says|rep
                              r"texted|messaged)\b)")
 _SPEAKER_RE = re.compile(r"(?m)^[   \t>*\-•]*(?=[A-Z])")
 # a line of a dialogue or a chat log: a name of one or two words, then a colon and a message of three words or more
-_DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?[ \t]*:[ \t]*\S+[ \t]+\S+[ \t]+\S+")
+_DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*(?P<head>[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?)[ \t]*:[ \t]*\S+[ \t]+\S+"
+                               r"[ \t]+\S+")
+
+
+def _dialogue(text: str) -> bool:
+    """The text is a dialogue or a chat log: one speaker stands before a colon on two lines or more. Two lines
+    with two different head words are as often a glossary or a list of fields ("Term: three words or more"), and
+    a repeated English heading ("Note: ...", "Note: ...") is no speaker."""
+    seen: set[str] = set()
+    for m in _DIALOGUE_LINE_RE.finditer(text):
+        head = m.group("head")
+        first = re.split(r"[ \t]", head, 1)[0]
+        low = fold_word(first).lower()
+        if low not in _b().all_first_names and (not name_like(first) or _plain(first) or _coined(first)):
+            continue
+        key = fold_word(head).lower()
+        if key in seen:
+            return True
+        seen.add(key)
+    return False
 _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[   ]+(?=[A-Z])")
 # a speaker after the date or the time stamp of a chat export ("11/02/2026 Kaverion Thistlewood (10:32 AM): ...",
 # "2nd March 2026 Kaverion Thistlewood: '...'", "2026-03-02T10:32:00 Kaverion: '...'")
@@ -575,9 +655,12 @@ _SPEECH_AFTER_RE = re.compile(
     r"replied|replies|asked|asks|added|adds|exclaimed|whispered|shouted|joked|laughed|smiled|sighed|"
     r"nodded|told|tells|emailed|texted|messaged)\b(?P<vcolon>[   ]?:)?)")
 _TIME_RE = re.compile(r"\d{1,2}:\d{2}")
+# ``weak``: "I am", "I'm" and "this is" stand as often before a project, a team, a product or a place as before a
+# person ("This is Kestrel.", "I am Head of Sales"): one unknown word after them is no name (see rule 6)
 _SELF_RE = re.compile(
-    r"(?i)(?<![\w])(?:my[   ]+(?:full[   ]+)?name[   ]+is|name['’]s|i[   ]+am|i['’]m|call[   ]+me|"
-    r"this[   ]+is|signed(?:[   ]*,)?|undersigned(?:[   ]*,)?)[   ]+(?=[A-Z])")
+    r"(?i)(?<![\w])(?:my" + _SP + r"+(?:full" + _SP + r"+)?name" + _SP + r"+is|name['’]s|(?P<weak>i" + _SP
+    + r"+am|i['’]m|this" + _SP + r"+is)|call" + _SP + r"+me|signed(?:" + _SP + r"*,)?|undersigned(?:" + _SP
+    + r"*,)?)" + _SP + r"+(?=[A-Z])")
 _I_COMMA_RE = re.compile(r"(?:(?<=^)|(?<=[\n\r.!?\"“])|(?<=[\n\r.!?\"“][   ]))[   ]*I,[   ]+(?=[A-Z])")
 _EMAIL_RE = re.compile(r"(?<![\w.+\-])([\w.+\-]{2,64})@[\w\-]+(?:\.[\w\-]+)+")
 _CONTACT_BRACKET_RE = re.compile(
@@ -587,7 +670,7 @@ _CONTACT_BRACKET_RE = re.compile(
 
 def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 1. greetings
-    for m in _det()._scan_at_stems(_GREET_RE, text, (), _GREET_STEMS):
+    for m in _scan_at_stems(_GREET_RE, text, (), _GREET_STEMS):
         r = _run(text, m.end(), 3, loose=True, caps=True)
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
@@ -596,21 +679,22 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
     # 2. sign-offs: the name alone on the next line (or before ", role"), or at the end of the same line
-    for m in _det()._scan_at_stems(_SIGNOFF_RE, text, _SIGNOFF_STEMS):
+    for m in _scan_at_stems(_SIGNOFF_RE, text, _SIGNOFF_STEMS):
         p = m.end()
         r = _run(text, p, 5, loose=True, caps=True)
         if not r:
             continue
         s, e, n = r
         same_line = "\n" not in m.group("nl")
+        e2 = _after_letters(text, e)  # "Kaverion Thistlewood MBA", "Zarvenka (she/her)": the name ends at ``e``
         after = text[e:e + 3]
         if same_line:
-            if not re.match(r"[   ]*(?:[.!]?[   ]*(?:\r?\n|$))", text[e:e + 4]):
+            if not any(re.match(r"[   ]*(?:[.!]?[   ]*(?:\r?\n|$))", text[k:k + 4]) for k in {e, e2}):
                 continue
             if m.group("s").lower() in ("best", "love", "signed") and n < 2 and \
                     fold_word(text[s:e]).lower() not in _b().all_first_names:
                 continue
-        elif not re.match(r"[   ]*(?:$|\r?\n|,|[   ][–—\-|][   ]|\|)", after):
+        elif not _NEXT_LINE_END_RE.match(after) and not (e2 > e and _NEXT_LINE_END_RE.match(text, e2, e2 + 3)):
             continue
         if _ORG_AFTER_RE.match(text, e):
             continue
@@ -653,7 +737,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
             if n >= 2 or fold_word(text[s:e]).lower() in _b().all_first_names or _title_re().match(text, m.end()):
                 yield s, e, "short_by"
     # 5. speakers and writers
-    dialogue = None  # read once: the text has two dialogue lines or more
+    dialogue = None  # read once: a speaker of the text repeats (:func:`_dialogue`)
     for rx in (_SPEAKER_RE, _SPEAKER_MID_RE, _SPEAKER_STAMP_RE):
         for m in rx.finditer(text):
             if not _SPEECH_NEAR_RE.match(text, m.end()):
@@ -678,9 +762,9 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     if (_plain(word) or _coined(word)) and fold_word(word).lower() not in _b().all_first_names:
                         continue  # "Escalation: we ...": a heading word
                     if dialogue is None:
-                        dialogue = len(_DIALOGUE_LINE_RE.findall(text)) >= 2
+                        dialogue = _dialogue(text)
                     if fold_word(word).lower() not in _b().all_first_names and not dialogue:
-                        continue  # one unknown word before a colon names a speaker in a dialogue of two lines or more
+                        continue  # one unknown word before a colon names a speaker when a speaker of the text repeats
             elif rx is _SPEAKER_MID_RE or rx is _SPEAKER_STAMP_RE:
                 continue
             elif r[2] < 2 and not sp.group("vcolon") and fold_word(text[r[0]:r[1]]).lower() not in _b().all_first_names:
@@ -697,6 +781,9 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 continue
             if rx is _SELF_RE and not _ends_clean(text, e) and n < 2:
                 continue
+            if rx is _SELF_RE and m.group("weak") and n < 2 and s == m.end() \
+                    and fold_word(text[s:e]).lower() not in _b().all_first_names:
+                continue  # "This is Kestrel.": one unknown word with no title needs a first name of the lexicon
             yield s, e, "short_self"
     # 7. e-mail local parts, and a full name before a contact bracket
     locals_ = [m.group(1).lower() for m in _EMAIL_RE.finditer(text)] if "@" in text else []
@@ -704,18 +791,26 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         locals_ = [loc for loc in locals_ if not _shared_local(loc)]
         # pieces of a local part of two pieces or more ("zarvenka.q", "z.quillfeather"); a one-piece local part
         # ("denver@", "zarvenkaq@") is read only as the joined form of two name words (below)
-        pieces = {p for loc in locals_ for p in re.split(r"[._\-+\d]+", loc)
-                  if len(p) >= 3 and len([q for q in re.split(r"[._\-+\d]+", loc) if q]) >= 2}
-        joined = [re.sub(r"[._\-+\d]+", "", loc) for loc in locals_]
+        split = {loc: [q for q in _LOCAL_SPLIT_RE.split(loc) if q] for loc in set(locals_)}
+        pieces = {p for parts in split.values() if len(parts) >= 2 for p in parts if len(p) >= 3}
+        # the name words that start or end a joined local part ("zarvenka" of "zarvenkaquill"), read from the
+        # local parts once: the test of a word of the text is then one look-up (it was one test per address)
+        ends: set[str] = set()
+        for parts in split.values():
+            j = "".join(parts)
+            for n in range(4, len(j) - 2):
+                ends.add(j[:n])
+                ends.add(j[-n:])
         hits: list[list[int]] = []
-        for m in _WORD_RE.finditer(text):
-            w = m.group()
-            low = fold_word(w).lower()
-            if len(low) < 3 or not name_like(w) or (_plain(w) and low not in _b().all_first_names):
-                continue  # "Field" of "field.ops@...": an English word, not a name
-            if low in pieces or any(len(low) >= 4 and len(j) >= len(low) + 3 and (j.startswith(low) or j.endswith(low))
-                                    for j in joined):
-                if hits and re.fullmatch(r"[   ]{1,2}", text[hits[-1][1]:m.start()]):
+        if pieces or ends:
+            for m in _WORD_RE.finditer(text):
+                w = m.group()
+                low = fold_word(w).lower()
+                if len(low) < 3 or (low not in pieces and low not in ends):
+                    continue
+                if not name_like(w) or (_plain(w) and low not in _b().all_first_names):
+                    continue  # "Field" of "field.ops@...": an English word, not a name
+                if hits and _GAP_RE.fullmatch(text, hits[-1][1], m.start()):
                     hits[-1][1] = m.end()  # "Zarvenka Quillfeather": one name, one code
                 else:
                     hits.append([m.start(), m.end()])
