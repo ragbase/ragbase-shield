@@ -1247,7 +1247,8 @@ def _money(v: str, text: str, s: int, e: int) -> bool:
 
 
 def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *, voted: bool = False,
-              cue: bool = False, in_address: bool = False, near_address=False) -> bool:
+              cue: bool = False, in_address: bool = False, near_address=False,
+              voted_or_label: Optional[bool] = None) -> bool:
     """Shape checks for identifier-like kinds the NER adds on its own. For the English set: ``voted`` (two models
     found the value), ``cue`` (a label word of an identifier stands before it), ``in_address`` (a postcode part of a
     model address) and ``near_address`` (another address find stands next to it) are the evidence beside the
@@ -1338,7 +1339,10 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *,
         # a code of 6 to 20 capitals and at most one digit ("QZXVTRWPLM", "QZ1VTRWPLM"): an identity number only
         # when two models found it or a label word is before it (round 3 fix N21: never one model alone), and no
         # word, acronym or place of English
-        return bool((voted or cue) and _CAPS_CODE_RE.fullmatch(v) and letters >= 4
+        # (round 3 repair N04: the word of an identity document is a cue for a number, not for a word of capitals;
+        # ``voted_or_label`` leaves it out)
+        return bool(((voted or cue) if voted_or_label is None else voted_or_label)
+                    and _CAPS_CODE_RE.fullmatch(v) and letters >= 4
                     and not _en_dictionary_word(fold_word(v), L) and fold_word(v) not in L.acronyms
                     and fold_word(v) not in L.places)
     return digits >= 3 or (letters >= 2 and digits >= 2)
@@ -2444,6 +2448,7 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 continue
         elif not _value_ok(kind, label, text[s:e], text, e, L, voted=voted,
                            cue=en_set and (_id_cue(text, s, e) or (kind == "ID_CODE" and _id_doc_cue(text, s, e))),
+                           voted_or_label=voted or (en_set and _id_cue(text, s, e)),
                            in_address=addr_part,
                            near_address=(lambda s=s, e=e: addr_index.near(s, e))
                            if addr_index is not None and kind == "ADDRESS" else False):

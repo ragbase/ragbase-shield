@@ -380,6 +380,10 @@ def test_repair_n04_a_short_number_after_the_word_of_an_identity_document_is_kep
     assert _id("They counted 7654399 units in the store.", "7654399") == []
     assert _id("The insurance paid $ 7654399 last year.", "7654399") == []
     assert _id("The permit of 2019 was renewed.", "2019") == []
+    # a word of capitals after a document word is no identity number from one model (a name of a system, a short
+    # form); after a label word of an identifier it still is one
+    assert _id("They share it through the driving licence network (QZXVTRWPLM) today.", "QZXVTRWPLM") == []
+    assert _id("Her reference QZXVTRWPLM is on file.", "QZXVTRWPLM") == ["QZXVTRWPLM"]
     # the document words are a cue for ID_CODE only: an account or staff number keeps its own list
     text = "Her passport holds 765439 stamps."
     sp = [(*_find(text, "765439"), "ACCOUNT_NUMBER", "urchade:account number", 0.9)]
