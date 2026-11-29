@@ -300,7 +300,7 @@ def test_l17_an_ordinary_word_a_place_or_an_acronym_is_no_alias():
 
 def test_l17_control_a_word_of_the_name_and_its_initials_are_aliases():
     assert enlp._alias_of("Druvenko", "Druvenko Teknik")
-    assert enlp._alias_of("VF", "Velmarra Finance")
+    assert enlp._alias_of("ZF", "Zorvessa Finance")
     text = "Druvenko Teknik sp. z o.o. (' Druvenko ') brought an action. The court heard Druvenko on 3 May 2031.\n"
     assert _rule(text, "ORG").count("Druvenko") >= 2
 
@@ -595,9 +595,9 @@ def test_l21_a_given_name_at_a_sentence_end_and_a_lettered_heading_are_two_thing
 
 
 def test_l21_control_a_given_name_and_the_initial_of_the_surname():
-    text = "Ms Zalvina B. and Evander Kh. were heard. Ayla B. stated that she left.\n"
+    text = "Ms Zalvina B. and Evander Zh. were heard. Ayla B. stated that she left.\n"
     got = _by_rule(text, "trailing_initial")
-    assert "Zalvina B" in got and "Evander Kh" in got and "Ayla B" in got
+    assert "Zalvina B" in got and "Evander Zh" in got and "Ayla B" in got
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -613,7 +613,7 @@ def test_l38_a_legal_form_after_a_given_name_is_no_initial():
 
 
 def test_l38_control_two_small_letters_that_are_no_form_are_an_initial():
-    assert _by_rule("Evander Kh. was heard on the next day.\n", "trailing_initial") == ["Evander Kh"]
+    assert _by_rule("Evander Zh. was heard on the next day.\n", "trailing_initial") == ["Evander Zh"]
 
 
 # --------------------------------------------------------------------------------------------------------------
