@@ -384,7 +384,7 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
                 yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code_chain")
         elif lead:
             pos = m.start() + lead.end()  # the letters are no part of a code: read the groups after them
-    for m in _NINO_GROUPS_RE.finditer(text):
+    for m in det._scan_at_digit_runs(_NINO_GROUPS_RE, text, (3,)):  # two letters and a space before the digits
         if det.nino_valid(m.group()):
             yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_nino_groups")
 
@@ -550,6 +550,8 @@ _TOWN_BRACKET_PC_RE = re.compile(
 _AU_TOWN_PC_RE = re.compile(
     r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24})(?:" + _SP + r"?,)?" + _SP + r"(?:NSW|VIC|QLD|TAS|ACT|WA|SA|NT)(?:" + _SP
     + r"?,)?" + _SP + r"(?P<pc>\d{4})(?![\w\-])")
+_AU_STATE_MARKS = ("NSW", "VIC", "QLD", "TAS", "ACT", "WA ", "SA ", "NT ", "WA\u00a0", "SA\u00a0", "NT\u00a0",
+                   "WA,", "SA,", "NT,")
 _AU_STATE_PC_RE = re.compile(r"(?<![\w'’\-])(?:NSW|VIC|QLD|TAS)" + _SP + r"(?P<pc>\d{4})(?![\w\-])")
 
 
@@ -566,14 +568,15 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
     for rx, name in ((_UK_POSTCODE_RE, "pii_postcode_uk"), (_CA_POSTCODE_RE, "pii_postcode_ca")):
         for m in rx.finditer(text):
             yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, name)
-    seen_au: set[int] = set()
-    for m in _AU_TOWN_PC_RE.finditer(text):
-        if _town_word_ok(m.group("town")) and not _amount_at(text, m.start("pc"), m.end("pc")):
-            seen_au.add(m.start("pc"))
-            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
-    for m in _AU_STATE_PC_RE.finditer(text):
-        if m.start("pc") not in seen_au and not _amount_at(text, m.start("pc"), m.end("pc")):
-            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
+    if any(st in text for st in _AU_STATE_MARKS):  # speed: most texts hold no state of Australia
+        seen_au: set[int] = set()
+        for m in _AU_TOWN_PC_RE.finditer(text):
+            if _town_word_ok(m.group("town")) and not _amount_at(text, m.start("pc"), m.end("pc")):
+                seen_au.add(m.start("pc"))
+                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
+        for m in _AU_STATE_PC_RE.finditer(text):
+            if m.start("pc") not in seen_au and not _amount_at(text, m.start("pc"), m.end("pc")):
+                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
     for rx, name in ((_TOWN_DASH_PIN_RE, "pii_town_pin"), (_TOWN_BRACKET_PC_RE, "pii_town_bracket_pc")):
         for m in rx.finditer(text):
             if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):

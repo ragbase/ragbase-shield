@@ -399,10 +399,14 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
         return _caps_name_like(m.group()) if in_caps else name_like(m.group())
 
     while n < max_words:
-        im = None
-        if initials < 3:
-            im = _INITIAL_DOT_RE.match(text, p) or (_INITIAL_BARE_RE.match(text, p) if n else None)
-        if im:
+        w = word_at(p)
+        if not w:
+            # no word here: an initial ("K. Thistlewood", "Kaverion J. Thistlewood", "Kaverion J Thistlewood")
+            im = None
+            if initials < 3:
+                im = _INITIAL_DOT_RE.match(text, p) or (_INITIAL_BARE_RE.match(text, p) if n else None)
+            if im is None:
+                break
             g = _GAP_RE.match(text, im.end())
             if g is None and text[im.end() - 1] != ".":
                 break
@@ -415,9 +419,6 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
                 continue
             if n and text[im.end() - 1] == "." and _INITIAL_END_RE.match(text, im.end()):
                 e = im.end()  # "Thistlewood, Kaverion J." at the end of a field: the initial closes the name
-            break
-        w = word_at(p)
-        if not w:
             break
         m, in_caps = w
         if not ok(m, in_caps):
