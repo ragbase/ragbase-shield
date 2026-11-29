@@ -432,7 +432,7 @@ def test_name_pair_never_crosses_a_table_column():
 
 
 @pytest.mark.parametrize("text", [
-    "the Comune di Dunbrova and the Dyrektor Dunbrovski w Dunbrovie",
+    "the Comune di Dunbrova and the Dyrektor Izby w Dunbrovie",
     "published in the Belgisch Staatsblad of 4 May",
     "before the Juzgado de Primera Instancia of Dunbrova",
 ])

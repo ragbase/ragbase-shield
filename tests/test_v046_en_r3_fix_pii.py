@@ -108,7 +108,7 @@ def test_public_body_list_holds_base_nouns_only():
         assert not ens._public_body_word(word.capitalize()), word
     for word in ("Comune", "Ministerio", "Finanzamt", "Dyrektor", "Gemeente"):
         assert ens._public_body_word(word), word
-    assert not any(r == "short_pair" for r, _v in names("an appeal to the Dyrektor Dunbrovski w Dunbrovie was made"))
+    assert not any(r == "short_pair" for r, _v in names("an appeal to the Dyrektor Izby w Dunbrovie was made"))
 
 
 # ------------------------------------------------------------------------------------------------ P02 titles

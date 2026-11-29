@@ -489,7 +489,7 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
         elif lead:
             pos = m.start() + lead.end()  # the letters are no part of a code: read the groups after them
     for m in _scan_at_digit_runs(_NINO_GROUPS_RE, text, (3,)):  # two letters and a space before the digits
-        if det.nino_valid(m.group()):
+        if det.nino_valid(m.group().replace("\u00a0", " ").replace("\u202f", " ")):
             yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_nino_groups")
 
 
@@ -706,6 +706,11 @@ def _person_word(text: str, m: "re.Match[str]") -> bool:
         or (pl not in _town_places() and not _dictionary_word(pl))
 
 
+def _street_before_state(text: str, start: int) -> bool:
+    before = text[max(0, start - 160):start].rstrip(" ,\u00a0\u202f")
+    return any(c.end == len(before) and c.detector.startswith("pii_street") for c in find_address_lines(before))
+
+
 def find_postcodes(text: str) -> Iterator[Candidate]:
     """Rule 4: full UK and Canadian post codes alone, the Australian post code after its state (see the module
     notes)."""
@@ -721,8 +726,11 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
                 seen_au.add(m.start("pc"))
                 yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
         for m in _AU_STATE_PC_RE.finditer(text):
-            if m.start("pc") not in seen_au and not _amount_at(text, m.start("pc"), m.end("pc")):
-                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
+            if m.start("pc") in seen_au or _amount_at(text, m.start("pc"), m.end("pc")):
+                continue
+            if _EN_YEAR_RE.fullmatch(m.group("pc")) and not _street_before_state(text, m.start()):
+                continue
+            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
     for rx, name in ((_TOWN_DASH_PIN_RE, "pii_town_pin"), (_TOWN_BRACKET_PC_RE, "pii_town_bracket_pc")):
         for m in rx.finditer(text):
             if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):

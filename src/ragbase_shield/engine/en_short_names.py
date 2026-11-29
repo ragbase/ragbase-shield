@@ -169,8 +169,8 @@ _LOCAL_SPLIT_RE = re.compile(r"[._\-+\d]+")
 def _english_piece(piece: str) -> bool:
     """``piece`` of a local part is an English word and no clear first name."""
     b = _b()
-    return piece not in b.first_names and (piece in _ROLE_LOCALS or piece in b.vocab or piece in b.common_words
-                                           or piece in _MODERN or _dict_word(piece))
+    return piece not in b.all_first_names and (piece in b.vocab or piece in b.common_words
+                                               or piece in _MODERN or _dict_word(piece))
 
 
 @lru_cache(maxsize=2048)
@@ -188,16 +188,16 @@ def _shared_local(local: str) -> bool:
 
 def _company_local(pieces: list) -> bool:
     """A local part with a company word names a company, not a person ("quillfern.group", "dunvale-holdings",
-    "quillfernltd"): a piece is a company word or a legal form of the bundle, or the one piece ends with one (a
-    word of four letters or more, or a form of three letters with no vowel: "ltd", "llc", "plc")."""
+    "quillfernltd"): a piece of at least three letters is a company word or legal form, or a joined local part
+    ends with a legal form or a company word of at least six letters."""
     org = _org_words()
-    if any(p in org and len(p) >= 2 for p in pieces):
+    if any(len(p) >= 3 and p in org for p in pieces):
         return True
     if len(pieces) == 1:
         loc = pieces[0]
         for n in range(3, min(len(loc) - 3, 12) + 1):
             tail = loc[-n:]
-            if tail in org and (n >= 4 or not re.search(r"[aeiouy]", tail)):
+            if tail in _b().legal_forms or (n >= 6 and tail in org):
                 return True
     return False
 
@@ -811,11 +811,20 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         # the name words that start or end a joined local part ("zarvenka" of "zarvenkaquill"), read from the
         # local parts once: the test of a word of the text is then one look-up (it was one test per address)
         ends: set[str] = set()
+        place_surnames: set[str] = set()
+        places = _b().places
         for parts in split.values():
             j = "".join(parts)
+            short_org_tail = len(parts) == 1 and any(j[-n:] in _org_words() for n in (4, 5))
             for n in range(4, len(j) - 2):
                 ends.add(j[:n])
-                ends.add(j[-n:])
+                tail = j[-n:]
+                ends.add(tail)
+                # A joined given name and surname can also spell a place name ending in a word such as "bank".
+                if short_org_tail and tail in places and tail not in _never():
+                    given = j[:-n].capitalize()
+                    if name_like(given) and (not _plain(given) or given.lower() in _b().all_first_names):
+                        place_surnames.add(tail)
         hits: list[list[int]] = []
         if pieces or ends:
             for m in _WORD_RE.finditer(text):
@@ -823,7 +832,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 low = fold_word(w).lower()
                 if len(low) < 3 or (low not in pieces and low not in ends):
                     continue
-                if not name_like(w) or (_plain(w) and low not in _b().all_first_names):
+                if low not in place_surnames and (not name_like(w) or (_plain(w) and low not in _b().all_first_names)):
                     continue  # "Field" of "field.ops@...": an English word, not a name
                 if hits and _GAP_RE.fullmatch(text, hits[-1][1], m.start()):
                     hits[-1][1] = m.end()  # "Zarvenka Quillfeather": one name, one code
@@ -872,7 +881,9 @@ _THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[  �
 _SHORT_TEXT = 1200
 #: a line of a form, a list or a table: the pair starts it or follows a field mark, or the line is a few words long
 _FORM_LINE_WORDS = 6
-_FIELD_MARK_BEFORE_RE = re.compile(r"(?:^|[\n\r|\t•;]|:" + _SP + r"|" + _SP + r"{2}|" + _SP + r"[–—\-]" + _SP + r")"
+_LIST_PREFIX_RE = re.compile(r"(?:" + _SP + r"*(?:\d+\.|\([a-zA-Z]\))" + _SP + r")?"
+                             + _SP[:-1] + r">*\-•]*\Z")
+_FIELD_MARK_BEFORE_RE = re.compile(r"(?:[\n\r|\t•;]|:" + _SP + r"|" + _SP + r"{2}|" + _SP + r"[–—\-]" + _SP + r")"
                                    + _SP[:-1] + r">*\-•]*\Z")
 _BRACKET_BEFORE_RE = re.compile(r"[(\[][ \u00a0\u202f]?\Z")
 # a line of a table or a schedule: leader dots, a tab, or a column gap inside the line
@@ -914,7 +925,7 @@ class _PairSignals:
         ls = text.rfind("\n", 0, s) + 1
         le = text.find("\n", e)
         le = len(text) if le < 0 else le
-        if _FIELD_MARK_BEFORE_RE.search(text, max(ls, s - 6), s) is not None:
+        if _LIST_PREFIX_RE.match(text, ls, s) or _FIELD_MARK_BEFORE_RE.search(text, max(ls, s - 6), s):
             return True
         if _BRACKET_BEFORE_RE.search(text, max(ls, s - 3), s) is not None:
             return True  # "(Dunvarro Quellmark, 8 sessions)": a name given in brackets
@@ -922,7 +933,7 @@ class _PairSignals:
         return len(line.split()) <= _FORM_LINE_WORDS or _TABLE_LINE_RE.search(line) is not None
 
 
-_CAP_NEXT_RE = re.compile(_SP + r"(?:(?:of|and|for|&)" + _SP + r")?([A-ZÀ-Þ][" + _L + r"'’\-]{1,40})")
+_CAP_NEXT_RE = re.compile(_SP + r"([A-ZÀ-Þ][" + _L + r"'’\-]{1,40})")
 
 
 def _company_after(text: str, e: int) -> bool:
@@ -938,11 +949,15 @@ def _company_after(text: str, e: int) -> bool:
     return False
 
 
-def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
+def _pairs(text: str, *, model: bool = False) -> Iterator[tuple[int, int, str]]:
     """8. Two to four name words in a row, one of them no English word ("Kaverion Thistlewood"): a full name, also
     with no cue, when a second signal stands with it (:class:`_PairSignals`), or when it stands in a list next to
     a pair that has one ("Priya Quellmark, Dunvarro Thistlewood and Ottrella Varnock"). Not after an article ("the
     Quillfern Marsh"), not before a company word."""
+    if model:
+        for s, e, _words in _pair_candidates(text):
+            yield s, e, "short_pair"
+        return
     signals = _PairSignals(text)
     found: list[list] = []  # [start, end, has a second signal]
     for s, e, words in _pair_candidates(text):
@@ -1012,10 +1027,10 @@ def id_label_words(text: str, s: int, e: int) -> bool:
     return _ID_LABEL_AFTER_RE.match(text, e) is not None
 
 
-def short_text_names(text: str) -> list[tuple[int, int, str]]:
-    """PERSON spans (start, end, rule) of the rules above, merged when they are the same span."""
+def short_text_names(text: str, *, model: bool = False) -> list[tuple[int, int, str]]:
+    """Return unique PERSON spans (start, end, rule). Without a model, uncued pairs need a second signal."""
     seen: dict[tuple[int, int], str] = {}
-    for s, e, rule in (*_spans(text), *_pairs(text)):
+    for s, e, rule in (*_spans(text), *_pairs(text, model=model)):
         if e > s and (s, e) not in seen:
             seen[(s, e)] = rule
     return [(s, e, r) for (s, e), r in sorted(seen.items())]

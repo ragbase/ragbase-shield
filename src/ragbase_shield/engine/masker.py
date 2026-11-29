@@ -1869,7 +1869,10 @@ class Masker:
         if lang == "en":
             rule_cands = self._t5_rules(text, rule_cands, cover)  # v0.4 (T5): readings the dossier refutes
             rule_cands = self._en_r2_rule_names(text, rule_cands, protected, code_like)  # v0.4.5 r2
-            rule_cands = self._en_r3_short_names(text, rule_cands, protected, code_like)  # round 3 (pii)
+            limit = nr.ner_max_chars() if self.use_ner and self._ner_fn is None else 0
+            model = self.use_ner and (not limit or len(text) <= limit) and (
+                self._ner_fn is not None or ner_en.load_ensemble() is not None or self._ner_backend() is not None)
+            rule_cands = self._en_r3_short_names(text, rule_cands, protected, code_like, model=model)  # round 3 (pii)
         # 0.4.5 round 3 (pii, English): a name pair with no cue is the weakest rule; it yields to every model find
         pairs = [c for c in rule_cands if c.rule == "short_pair"] if lang == "en" else []
         if pairs:
@@ -2133,11 +2136,11 @@ class Masker:
                 for s, e in enp.names_before_surname(text, persons, blocked=blocked, covered=covered)]
 
     @staticmethod
-    def _en_r3_short_names(text: str, rule_cands: list[_Cand], protected, code_like) -> list[_Cand]:
+    def _en_r3_short_names(text: str, rule_cands: list[_Cand], protected, code_like, *, model: bool) -> list[_Cand]:
         """0.4.5 round 3 (lane pii, English): ``rule_cands`` plus the names that the place of their words shows in a
         short everyday text (``en_short_names``: greetings, sign-offs, form fields, "led by X", speakers, "I, X,").
         Never over protected text or a code."""
-        found = ens.short_text_names(text)
+        found = ens.short_text_names(text, model=model)
         # the label words of an identifier ("Social Insurance Number", "Health Insurance card") are no company
         out: list[_Cand] = [c for c in rule_cands if not (c.kind in ("ORG", "PERSON") and ens.id_label_words(
             text, c.start, c.end))]
