@@ -20,6 +20,13 @@ invented.
    "Pa. R.C.P. 1028", "Ohio Civ.R. 12(B)", "Ill. S. Ct. R. 191(a)") and of the Civil Procedure Rules of England and
    Wales ("CPR r 31.16", "CPR Part 24", "CPR PD 57AD", "FPR r 9.15"). A rule number is public law, never a case
    number.
+3. Round 3 (legal lane): treaties, conventions and their protocols by name or by number ("Protocol No. 11 to the
+   Convention", "the Paris Protocol of 23 October 1954", "the German Unification Treaty"; Council of Europe and
+   UN treaty titles). The words before the head word are places, adjectives of places or ordinary words.
+4. Round 3 (legal lane): national courts named with a capital outside A to Z or an ordinal ("İstanbul State
+   Security Court", "12th Assize Court of İstanbul", "Łódź Regional Court").
+5. Round 3 (legal lane): EU acts by number, ECLI and CELEX numbers, also written with spaces around their brackets,
+   colons and slashes ("Regulation ( EC ) No 261/2004", "ECLI:EU:C:2026:812").
 """
 from __future__ import annotations
 
@@ -301,11 +308,449 @@ def _rule_prefix(text: str, s: int, jurisdictions: frozenset) -> int:
     return best
 
 
+# Round 3 (legal lane): 3. Treaties, conventions and their protocols by name or number ("Protocol No. 11 to the
+# Convention", "Article 5 § 2 of Protocol No. 11", "the Paris Protocol of 23 October 1954", "the German Unification
+# Treaty", "the European Social Charter", "the Vienna Convention on the Law of Treaties"; the titles of the Council
+# of Europe Treaty Series and of the UN Treaty Series). The words before the head word are places, adjectives of
+# places or ordinary words, never a person: "<Name> Protocol" of a person stays a name.
+_PROTOCOL_NO_RE = re.compile(
+    r"(?<![\w])Protocols?[ \u00a0]+(?i:nos?)\.?[ \u00a0]*\d{1,2}(?:[ \u00a0]*(?:,|and|&)[ \u00a0]*(?:(?i:nos?)\.?[ \u00a0]*)?\d{1,2})*"
+    r"(?:[ \u00a0]+to[ \u00a0]+the[ \u00a0]+(?:European[ \u00a0]+)?Convention(?:[ \u00a0]+on[ \u00a0]+Human[ \u00a0]+Rights)?)?"
+)
+_TREATY_RE = re.compile(
+    r"(?<![\w\-])(?P<words>(?:[A-Z][\w'’\-]*[ \u00a0]+){1,4})(?P<head>Protocols?|Conventions?|Treaty|Treaties|Charter|"
+    r"Covenant|Declaration|Pact)(?![\w])"
+)
+# The title after the head word: "on the Law of Treaties", "of Human Rights", "for the Protection of ...".
+_TREATY_TAIL_RE = re.compile(r"[ \u00a0]+(?:on|of|for|relating[ \u00a0]+to)[ \u00a0]+(?:the[ \u00a0]+)?")
+_TREATY_TAIL_WORD_RE = re.compile(r"(?:(?:of|and|on|for|the|in)[ \u00a0]+)*([A-Z][\w'’\-]*)")
+_TREATY_ADJ_RE = re.compile(r"[A-Z][a-z]+(?:an|ian|ish|ese|ic|ch|ss|i)")
+
+
+def _treaty_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Protocol" in text:
+        out.extend((m.start(), m.end()) for m in _PROTOCOL_NO_RE.finditer(text))
+    if not any(w in text for w in ("Protocol", "Convention", "Treat", "Charter", "Covenant", "Declaration", "Pact")):
+        return out
+    from . import en_cross_guard  # local: these modules import this one
+    from . import locale as lc
+
+    b = lc.bundle("en")
+    def ordinary(w: str) -> bool:
+        low = w.lower()
+        return low in b.places or bool(_TREATY_ADJ_RE.fullmatch(w)) or en_cross_guard.dictionary_word(low) \
+            or (w.isupper() and len(w) > 1)
+
+    for m in _TREATY_RE.finditer(text):
+        words = m.group("words").split()
+        # the name stops at a word that names no place and is no ordinary word (a person, a firm)
+        k = len(words)
+        while k > 0 and (words[k - 1].lower() in ("the", "of", "and") or ordinary(words[k - 1])):
+            k -= 1
+        if k == len(words) or all(w.lower() in ("the", "of", "and") for w in words[k:]):
+            continue  # "Smolnev Protocol", "The Covenant of ...": no modifier of a treaty before the head word
+        start = m.start("words") + len(" ".join(words[:k])) + (1 if k else 0)
+        while text[start:start + 1] in " \u00a0":
+            start += 1
+        end = m.end()
+        # the title after the head word, while its words are ordinary words or places (never a person: "the
+        # Covenant of Ms <name>" ends before the title)
+        t = _TREATY_TAIL_RE.match(text, end)
+        if t is not None:
+            pos, last = t.end(), None
+            for _n in range(7):
+                w = _TREATY_TAIL_WORD_RE.match(text, pos)
+                if w is None or not ordinary(w.group(1)) or w.group(1).lower() in ("mr", "mrs", "ms", "dr", "miss"):
+                    break
+                last = w.end(1)
+                g = re.match(r"[ \u00a0]+", text[last:last + 3])
+                if g is None:
+                    break
+                pos = last + g.end()
+            if last is not None:
+                end = last
+        out.append((start, end))
+    return out
+
+
+# Round 3 (legal lane): 5. The references of EU law also when a text writes them with spaces around the brackets
+# and the slashes (an export that splits every token: "Regulation ( EC ) No 261/2004", "Directive 2003 / 109 / EC",
+# "ECLI : EU : C : 2019 : 123"): acts by number (Publications Office, Interinstitutional Style Guide, section 2.2),
+# the European Case Law Identifier (Council conclusions 2011/C 127/01) and the CELEX number of EUR-Lex.
+_EU_ACT_RE = re.compile(
+    r"(?<![\w])(?:(?:Council|Commission|Parliament|Implementing|Delegated|Framework)[ \u00a0]+){0,2}"
+    r"(?:Regulations?|Directives?|Decisions?)[ \u00a0]*(?:\([ \u00a0]*(?:EU|EC|EEC|Euratom|CFSP|JHA|ECSC)[ \u00a0]*\)[ \u00a0]*)?"
+    r"(?:No\.?[ \u00a0]*)?\d{1,4}[ \u00a0]*/[ \u00a0]*\d{1,4}(?:[ \u00a0]*/[ \u00a0]*(?:EU|EC|EEC|CFSP|JHA|Euratom))?(?![\w/])"
+)
+_ECLI_RE = re.compile(r"(?<![\w])ECLI[ \u00a0]*:[ \u00a0]*[A-Z]{2}[ \u00a0]*:[ \u00a0]*[A-Z0-9]{1,7}[ \u00a0]*:[ \u00a0]*\d{4}"
+                      r"[ \u00a0]*:[ \u00a0]*[A-Z0-9.]{1,25}(?<![.])")
+_CELEX_RE = re.compile(r"(?<![\w])(?:CELEX(?:[ \u00a0]+(?:number|no\.?))?[ \u00a0]*:?[ \u00a0]*)?[0-9CE][12]\d{3}[A-Z]{1,2}\d{4}"
+                       r"(?:\(\d{1,2}\))?(?![\w])")
+
+
+def _eu_ref_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Regulation" in text or "Directive" in text or "Decision" in text:
+        out.extend((m.start(), m.end()) for m in _EU_ACT_RE.finditer(text))
+    if "ECLI" in text:
+        out.extend((m.start(), m.end()) for m in _ECLI_RE.finditer(text))
+    if "CELEX" in text:
+        out.extend((m.start(), m.end()) for m in _CELEX_RE.finditer(text))
+    return out
+
+
+# Round 3 (legal lane): 4. Courts named with a word that starts with a capital outside A to Z or with an ordinal
+# ("İstanbul State Security Court", "12th Assize Court of İstanbul", "Łódź Regional Court", "Court of Cassation of
+# Örebro"; the names of national courts in the judgments of the European Court of Human Rights). The court rule of
+# the English rules reads only the capitals A to Z.
+_COURT_HEAD_RE = re.compile(r"(?<![\w])(?:Courts?|Tribunals?)(?![\w])")
+_COURT_BACK_RE = re.compile(r"(\d{1,3}(?:st|nd|rd|th)|[^\W\d_][\w'’\-]*)[ \u00a0]+$")
+_COURT_OF_RE = re.compile(r"[ \u00a0]+(?:of|for|at)[ \u00a0]+(?:the[ \u00a0]+)?((?:[^\W\d_][\w'’\-]*(?:[ \u00a0]+|(?=[\W]|$))){1,4})")
+_COURT_CONNECT = frozenset({"of", "for", "and"})
+
+
+def _court_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Court" not in text and "Tribunal" not in text:
+        return out
+    for m in _COURT_HEAD_RE.finditer(text):
+        start = m.start()
+        pos = m.start()
+        special = False
+        n = 0
+        while n < 6:
+            w = _COURT_BACK_RE.search(text, max(0, pos - 40), pos)
+            if w is None:
+                break
+            tok = w.group(1)
+            if tok[:1].isdigit() or tok[:1].isupper():
+                if tok[:1].isdigit() or not tok[:1].isascii():
+                    special = True
+                start = w.start(1)
+            elif tok.lower() in _COURT_CONNECT and n > 0:
+                pass
+            else:
+                break
+            pos = w.start(1)
+            n += 1
+        end = m.end()
+        of = _COURT_OF_RE.match(text, m.end())
+        if of is not None:
+            words = of.group(1).split()
+            k = 0
+            while k < len(words) and words[k][:1].isupper():
+                k += 1
+            if k:
+                if any(not w[:1].isascii() for w in words[:k]):
+                    special = True
+                last = words[k - 1]
+                end = text.find(last, of.start(1)) + len(last)
+        if special and end > start:
+            out.append((start, end))
+    return out
+
+
+# Round 3 (legal lane): 6. The Convention, the bodies of the European Court of Human Rights and the citations of its
+# case-law (the Court's practice direction on the citation of its judgments and the HUDOC citation forms; Rules of
+# Court, Rules 1, 15 to 18 and 24 to 26):
+# - "the Convention" and "the Charter" (also defined in brackets, "(“the Convention”)"), never a name: "the
+#   Convention Centre" and "the Charter of <a company>" stay out;
+# - the Grand Chamber, a numbered Chamber or Section ("the Commission (First Chamber)", "Fourth Section"), the
+#   Chamber, the Registry and the Registrars, the Committee of Ministers, the Commission;
+# - a case cited with its ECHR form ("Stec and Others v. the United Kingdom [GC], nos. 65731/01 and 65900/01",
+#   "Brogan v. Ruritania (dec.), no. 1234/56", "Airey v. Ireland, 9 October 1979, § 24, Series A no. 32",
+#   "Pretty v. Ruritania, cited above, § 61"), and the report marks ("ECHR 2006-VI", "Series A no. 32"). A citation
+#   that holds the application number of the case itself (its own earlier decision) is the applicant's: not here;
+# - the name of a national court in its own language in brackets after the court ("the Regional Court (Sąd
+#   Okręgowy)", "the Court of Cassation (Yargıtay)", "the Supreme Court (Høyesterett)"), and its acronym ("(ECJ)",
+#   "(“EAT”)").
+_CONVENTION_BEFORE_RE = re.compile(r"(?<![\w])(?:[Tt]he|[Tt]his|[Tt]hat|[Oo]ur)[ \u00a0]+(?:European[ \u00a0]+)?\Z")
+_CONVENTION_AFTER_RE = re.compile(r"(?![\w])(?![ \u00a0]+(?:of[ \u00a0]+)?[A-Z])")  # not "the Charter of Quentavo Inc."
+_COURT_BODY_RE = re.compile(
+    r"(?<![\w])(?:Grand[ \u00a0]+Chamber|(?:First|Second|Third|Fourth|Fifth|Sixth)[ \u00a0]+(?:Chamber|Section)"
+    r"|(?:Deputy[ \u00a0]+)?(?:Section[ \u00a0]+)?Registrar(?![\w])(?![ \u00a0]+[A-Z])|Registry(?:[ \u00a0]+of[ \u00a0]+the[ \u00a0]+Court)?"
+    r"|Committee[ \u00a0]+of[ \u00a0]+Ministers|Plenary[ \u00a0]+Court|Extended[ \u00a0]+Composition"
+    r"|European[ \u00a0]+(?:Commission|Court)[ \u00a0]+of[ \u00a0]+Human[ \u00a0]+Rights)(?![\w])"
+    r"|(?<=[Tt]he[ \u00a0])(?:Chamber|Commission)(?![\w])(?![ \u00a0]+(?:of[ \u00a0]+)?[A-Z])"
+)
+_ECHR_PARTY_TOK_RE = re.compile(r"(?:[A-Z][\w'’\-]*\.?|(?:de|du|da|di|del|della|der|den|van|von|ter|le|la|dos|das|and|&)(?![\w]))")
+_ECHR_V_RE = re.compile(r"[ \u00a0]v\.?[ \u00a0]+(?=(?:the[ \u00a0]+)?[A-Z])")
+_ECHR_MARK = (r"\[GC\]|\((?:dec\.|no\.[ \u00a0]*\d{1,2}|merits|just[ \u00a0]+satisfaction|Article[ \u00a0]+50|revision|"
+              r"interpretation|preliminary[ \u00a0]+objections?|friendly[ \u00a0]+settlement|striking[ \u00a0]+out|"
+              r"partial[ \u00a0]+decision|extracts)\)")
+# party Y (a state, "the United Kingdom", "Bosnia and Herzegovina"), the marks of the judgment ("[GC]", "(dec.)") and
+# the first part of the reference: a citation has marks, a comma part, or both
+_ECHR_CITE_Y_RE = re.compile(
+    r"(?P<y>(?:the[ \u00a0]+)?(?:former[ \u00a0]+)?[A-Z][\w'’\-]+(?:[ \u00a0]+(?:(?:and|of)[ \u00a0]+)?[A-Z][\w'’\-]+){0,4}?)"
+    r"(?P<marks>(?:[ \u00a0]*(?:" + _ECHR_MARK + r"))*)"
+    r"(?:(?P<tail>,[ \u00a0]*(?:(?P<nos>nos?\.[ \u00a0]*\d{1,6}/\d{2}(?:[ \u00a0]*(?:,|and|&)[ \u00a0]*\d{1,6}/\d{2})*)|§|"
+    r"cited[ \u00a0]+above|judgment[ \u00a0]+of|decision[ \u00a0]+of|Commission[ \u00a0]+(?:decision|report)|"
+    r"Series[ \u00a0]+A|ECHR[ \u00a0]+\d{4}|Reports[ \u00a0]+(?:of[ \u00a0]+Judgments|\d{4})|\d{1,2}[ \u00a0]+(?:January|"
+    r"February|March|April|May|June|July|August|September|October|November|December)[ \u00a0]+\d{4}))"
+    r"|(?<=[\])]))"
+)
+_ECHR_REPORT_RE = re.compile(r"(?<![\w])(?:ECHR[ \u00a0]+\d{4}(?:-[IVX]{1,5})?|Series[ \u00a0]+[AB][ \u00a0]+no\.[ \u00a0]*\d{1,4}"
+                             r"|Reports[ \u00a0]+of[ \u00a0]+Judgments[ \u00a0]+and[ \u00a0]+Decisions(?:[ \u00a0]+\d{4}-[IVX]{1,5})?"
+                             r"|Decisions[ \u00a0]+and[ \u00a0]+Reports(?:[ \u00a0]+\(DR\))?)(?![\w])")
+_ECHR_SIGNALS = frozenset({"see", "compare", "cf", "also", "in", "contrast", "and"})
+_NATIVE_COURT_RE = re.compile(r"(?:Courts?|Cassation|Justice|Appeal|State|Tribunal)"
+                              r"[ \u00a0]*\((?P<n>[^\W\d_][^()\n\d“\"]{1,60}?)\)")
+_NATIVE_COURT_STEMS = ("sud", "sąd", "soud", "súd", "sodišč", "gericht", "hof", "raad", "cour", "tribunal", "corte",
+                       "conseil", "consiglio", "mahkeme", "yargıtay", "danıştay", "sayıştay", "højesteret", "landsret",
+                       "byret", "hovrätt", "tingsrätt", "domstol", "oikeus", "areios", "curia", "kúria", "bíróság",
+                       "curtea", "judecătoria", "teismas", "tiesa", "kohus", "trybunał", "vrhovni", "ustavni",
+                       "rechtbank", "dikastirio", "efeteio", "protodikeio", "symvoulio", "rada", "soudní", "súdny",
+                       "rett", "rätt", "rétt", "dómstóll", "juzgado", "audiencia", "törvényszék", "ítélőtábla",
+                       "kúria", "naczelny", "okresný", "krajský", "višje", "okrožno", "supremo", "relação",
+                       "amtsgericht", "landgericht", "oberlandesgericht", "finanzgericht", "sozialgericht")
+# an acronym of the court in brackets, also in quotes ("the Employment Appeal Tribunal (“EAT”)", "(ECJ)")
+_COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Tribunals?|Cassation|Appeals?|Justice|Council[ \u00a0]+of[ \u00a0]+State|"
+                               r"Court[ \u00a0]+of[ \u00a0]+Human[ \u00a0]+Rights|of[ \u00a0]+the[ \u00a0]+European[ \u00a0]+Union)[ \u00a0]*\("
+                               r"[“\"‘']?(?P<n>[A-Z]{2,6})[”\"’']?\)")
+
+
+# The state bodies that the judgments name by their public name ("the Treasury", "Parliament", "the Prime Minister",
+# "the Council of State", "the Grand National Assembly", "the Ministry of the Interior") and the rules of procedure
+# by name ("the Rules of Procedure (Army) 1972"): public law, never a private body. A capital word right after
+# "Parliament", "Treasury" or "Government" makes another name ("Parliament Street Holdings"): not here.
+_STATE_BODY_RE = re.compile(
+    r"(?<![\w])(?:(?:HM[ \u00a0]+)?Treasury|Parliament|Government|Inland[ \u00a0]+Revenue)(?![\w])(?![ \u00a0]+[A-Z])"
+    r"|(?<=[Tt]he[ \u00a0])(?:Army|Navy|Air[ \u00a0]+Force|Police|Gendarmerie)(?![\w])(?![ \u00a0]+[A-Z])"
+    r"|(?<![\w])(?:Prime[ \u00a0]+Minister|(?:Parliamentary[ \u00a0]+)?Ombudsman|(?:Public|Chief|Principal|Military)[ \u00a0]+Prosecutor"
+    r"|Prosecutor[ \u00a0]+General|Secretary[ \u00a0]+of[ \u00a0]+State(?:[ \u00a0]+for[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+"
+    r"(?:[ \u00a0]+(?:and[ \u00a0]+)?[A-Z][a-z]+)?)?)(?![\w])(?![ \u00a0]+[A-Z][a-z])"
+    r"|(?<![\w])(?:House[ \u00a0]+of[ \u00a0]+(?:Lords|Commons|Representatives)|"
+    r"Social[ \u00a0]+Security|National[ \u00a0]+Insurance|"
+    r"Minister[ \u00a0]+(?:of|for)[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and|of)[ \u00a0]+[A-Z][a-z]+){0,2}(?![ \u00a0]+[A-Z][a-z])|"
+    r"(?:Grand[ \u00a0]+)?National[ \u00a0]+Assembly|Council[ \u00a0]+of[ \u00a0]+(?:State|Ministers)|Constitutional[ \u00a0]+Council|"
+    r"(?:Public|Chief|Principal|Military)[ \u00a0]+Prosecutor(?:'s|’s)[ \u00a0]+Office|"
+    r"Prosecutor[ \u00a0]+General(?:'s|’s)[ \u00a0]+Office|"
+    r"Ministry[ \u00a0]+of[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][a-z]+(?:[ \u00a0]+(?:and|of|for)[ \u00a0]+[A-Z][a-z]+){0,2}|"
+    r"Rules[ \u00a0]+of[ \u00a0]+(?:Court|Procedure)(?:[ \u00a0]*\([A-Z][a-z]+(?:[ \u00a0]+[A-Z][a-z]+)?\))?(?:[ \u00a0]+(?:1[6-9]|20)\d{2})?)"
+    r"(?![\w])"
+)
+
+
+_ECHR_STRONG_MARK_RE = re.compile(r"\[GC\]|\((?!no\.)")
+_ECHR_STRONG_TAIL = ("§", "cited", "Commission", "Series", "ECHR", "Reports")
+_ECHR_REPORT_AFTER_RE = re.compile(r"[^;()\n]{0,40}?,[ \u00a0]*(?:§|Series[ \u00a0]+[AB]|ECHR[ \u00a0]+\d{4}|Reports|"
+                                   r"nos?\.[ \u00a0]*\d|DR[ \u00a0]+\d)")
+
+
+def _echr_form(text: str, t: "re.Match[str]") -> bool:
+    """A citation of the Court's case-law: a mark of the judgment ("[GC]", "(dec.)"), its application numbers, a
+    paragraph, its report ("Series A", "ECHR 2006-VI") or "cited above" (the English law reports are read by
+    ``locale._citation_spans``). A
+    date or "judgment of" alone counts only with its report or paragraph after it: "Quellbrook Ltd v Varga, 12 March
+    2026 (2026)" is the title of a file and a date. "(no. 2)" alone is part of a name."""
+    if _ECHR_STRONG_MARK_RE.search(t.group("marks")):
+        return True
+    tail = t.group("tail")
+    if not tail:
+        return False
+    if t.group("nos") or tail.lstrip(", \u00a0").startswith(_ECHR_STRONG_TAIL):
+        return True
+    return _ECHR_REPORT_AFTER_RE.match(text, t.end("tail")) is not None
+
+
+# EU texts: the agencies and services of the Union by their acronym or name ("EUIPO", "EMA", "the Directorate-General
+# for Competition", "DG MOVE"), the Official Journal and the official journals of the member states ("OJ C,
+# C/2025/4123", "OJ L 46, 17.2.2004, p. 1", "Belgisch Staatsblad"), municipalities ("Comune di Monopoli"), and the
+# national court that refers a question, named in its own language before its English name in brackets ("from the
+# Consiglio di Stato ( Council of State , Italy )", "the Kúria ( Supreme Court , Hungary )").
+_EU_AGENCY_RE = re.compile(
+    r"(?<![\w\-])(?:EUIPO|OHIM|EMA|ECHA|EFSA|EASA|EBA|ESMA|EIOPA|CPVO|ECB|EIB|EIF|OLAF|EPPO|Europol|Eurojust|Frontex|"
+    r"Eurostat|ENISA|ACER|BEREC|EEA|EASO|EUAA|CdT|EDPS|EDPB|SRB|ERA|EMSA|EFCA|ELA)(?![\w\-])"
+    r"|(?<![\w])Directorate[ \u00a0]*-[ \u00a0]*General(?:[ \u00a0]+for[ \u00a0]+[A-Z][a-z]+(?:[ \u00a0]*,?[ \u00a0]+(?:and[ \u00a0]+)?[A-Z][a-z]+){0,3})?"
+    r"|(?<![\w])DG[ \u00a0]+[A-Z]{2,6}(?![\w])"
+    r"|(?<![\w])OJ[ \u00a0]+[LCS](?![\w])(?:[ \u00a0]+[I]{1,3}(?![\w]))?(?:[ \u00a0]+\d{1,4}[A-Z]?(?![\w]))?(?:[ \u00a0]*,[ \u00a0]*[LC][ \u00a0]*/[ \u00a0]*\d{4}[ \u00a0]*/[ \u00a0]*\d{1,6})?"
+)
+_EU_AGENCY_KEYS = ("EUIPO", "EUAA", "OHIM", "EMA", "ECHA", "EFSA", "EASA", "EBA", "ESMA", "EIOPA", "CPVO", "ECB", "EIB", "EIF", "OLAF",
+                   "EPPO", "Europol", "Eurojust", "Frontex", "Eurostat", "ENISA", "ACER", "BEREC", "EEA", "EASO", "CdT",
+                   "EDPS", "EDPB", "SRB", "ERA", "EMSA", "EFCA", "ELA", "Directorate", "DG ", "OJ ")
+_JOURNAL_RE = re.compile(
+    r"(?<![\w])(?:Belgisch[ \u00a0]+Staatsblad|Moniteur[ \u00a0]+belge|Bundesgesetzblatt|Journal[ \u00a0]+officiel|Gazzetta[ \u00a0]+Ufficiale|"
+    r"Bolet[ií]n[ \u00a0]+Oficial[ \u00a0]+del[ \u00a0]+Estado|Dziennik[ \u00a0]+Ustaw|Staatscourant|Official[ \u00a0]+Journal)(?![\w])"
+)
+_JOURNAL_KEYS = ("Belgisch", "Moniteur", "Bundesgesetzblatt", "Journal", "Gazzetta", "Bolet", "Dziennik",
+                 "Staatscourant", "Official")
+_MUNICIPALITY_RE = re.compile(
+    r"(?<![\w])(?:Comune[ \u00a0]+di|Gemeente|Ayuntamiento[ \u00a0]+de|Municipality[ \u00a0]+of|Commune[ \u00a0]+de|Stadt|Gmina|Obec|"
+    r"Město|Câmara[ \u00a0]+Municipal[ \u00a0]+de)[ \u00a0]+[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][\w'’\-]+(?:[ \u00a0]+[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][\w'’\-]+)?"
+)
+_MUNICIPALITY_KEYS = ("Comune", "Gemeente", "Ayuntamiento", "Municipality", "Commune", "Stadt", "Gmina", "Obec",
+                      "Město", "Câmara")
+_REFERRING_COURT_RE = re.compile(
+    r"(?<![\w])from[ \u00a0]+the[ \u00a0]+(?P<n>[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][^()\n]{1,90}?)[ \u00a0]*\([ \u00a0]*(?P<en>[^()\n]{2,90}?)[ \u00a0]*\)"
+)
+_REFERRING_EN_RE = re.compile(r"(?<![\w])(?:Court|Tribunal|Council[ \u00a0]+of[ \u00a0]+State|Kúria)(?![\w])")
+
+
+# A national court named in its own language, then its English name in brackets ("the Szolnoki Törvényszék
+# Cégbírósága ( Company Registration Court , Hungary )", "the Kúria ( Supreme Court , Hungary )"): the native name
+# holds a court word of a member state, and its later uses ("the Kúria asks whether") stay readable too.
+_BRACKET_COURT_RE = re.compile(r"\([ \u00a0]*(?:[A-Z][\w'’\-]*[ \u00a0]+){0,6}(?:Court|Tribunal|Council[ \u00a0]+of[ \u00a0]+State)"
+                               r"(?![\w])[^()\n]{0,90}?\)")
+_NATIVE_NAME_RE = re.compile(r"[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][^()\n;]{0,90}?(?=[ \u00a0]*\Z)")
+
+
+def _native_court_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    names: set[str] = set()
+    for m in _BRACKET_COURT_RE.finditer(text):
+        k = max(text.rfind("the ", max(0, m.start() - 100), m.start()),
+                text.rfind("The ", max(0, m.start() - 100), m.start()))
+        if k < 0:
+            continue
+        n = _NATIVE_NAME_RE.match(text, k + 4, m.start())
+        if n is None:
+            continue
+        name = n.group().strip(" \u00a0")
+        low = name.lower()
+        if not name or name[:1].isdigit() or not any(st in low for st in _NATIVE_COURT_STEMS):
+            continue
+        out.append((n.start(), m.end()))
+        if len(name) >= 4:
+            names.add(name)
+    for name in names:
+        i = text.find(name)
+        while i >= 0:
+            j = i + len(name)
+            if (i == 0 or not text[i - 1].isalnum()) and (j >= len(text) or not text[j].isalnum()):
+                out.append((i, j))
+            i = text.find(name, j)
+    return out
+
+
+def _eu_body_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for rx, gate in ((_EU_AGENCY_RE, _EU_AGENCY_KEYS), (_JOURNAL_RE, _JOURNAL_KEYS),
+                     (_MUNICIPALITY_RE, _MUNICIPALITY_KEYS)):
+        if any(g in text for g in gate):
+            out.extend((m.start(), m.end()) for m in _at_keys(text, gate, rx))
+    if "(" in text and ("Court" in text or "Tribunal" in text or "Council of State" in text):
+        out.extend(_native_court_spans(text))
+    if "from the" in text and "(" in text:
+        for m in _REFERRING_COURT_RE.finditer(text):
+            if _REFERRING_EN_RE.search(m.group("en")) and not re.search(r"\d", m.group("n")[:3]):
+                out.append((m.start("n"), m.end()))
+    return out
+
+
+def _own_application_numbers(text: str) -> frozenset:
+    """The application numbers of the case itself (the opening paragraph and the application cues, rule 4 of
+    ``detectors_refs_en``)."""
+    if "pplication" not in text:
+        return frozenset()
+    from . import detectors_refs_en  # local: that module imports the detectors
+
+    return frozenset(text[c.start:c.end] for c in detectors_refs_en.find_en_application_numbers(text))
+
+
+def _at_keys(text: str, keys: tuple, rx: "re.Pattern[str]") -> list:
+    """The matches of ``rx`` tried at the places of its first words only (plain ``str.find``): the same matches as
+    a scan of the whole text when every match starts with one of ``keys``, at the cost of the keys."""
+    out = []
+    last = -1
+    starts = set()
+    for k in keys:
+        i = text.find(k)
+        while i >= 0:
+            starts.add(i)
+            i = text.find(k, i + 1)
+    for i in sorted(starts):
+        if i < last:
+            continue
+        m = rx.match(text, i)
+        if m is not None and m.end() > m.start():
+            out.append(m)
+            last = m.end()
+    return out
+
+
+_COURT_BODY_KEYS = ("Grand", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Deputy", "Section", "Registr",
+                    "Committee", "Plenary", "Extended", "European", "Chamber", "Commission")
+_STATE_BODY_KEYS = ("HM", "Treasury", "Parliament", "Government", "Inland", "Prime", "House", "Grand", "National",
+                    "Army", "Navy", "Air", "Police", "Gendarmerie", "Social", "Minister",
+                    "Council", "Constitutional", "Parliamentary", "Ombudsman", "Public", "Chief", "Principal",
+                    "Military", "Prosecutor", "Ministry", "Secretary", "Rules")
+_REPORT_KEYS = ("ECHR", "Series", "Reports", "Decisions")
+_NATIVE_KEYS = ("Court", "Cassation", "Justice", "Appeal", "State", "Tribunal")
+
+
+def _echr_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if "Convention" in text or "Charter" in text:
+        for k in ("Convention", "Charter"):
+            i = text.find(k)
+            while i >= 0:
+                b = _CONVENTION_BEFORE_RE.search(text, max(0, i - 20), i)
+                if b is not None and _CONVENTION_AFTER_RE.match(text, i + len(k)):
+                    out.append((b.start(), i + len(k)))
+                i = text.find(k, i + 1)
+    if any(w in text for w in ("Chamber", "Section", "Registr", "Ministers", "Plenary", "Commission", "Human Rights",
+                               "Composition")):
+        out.extend((m.start(), m.end()) for m in _at_keys(text, _COURT_BODY_KEYS, _COURT_BODY_RE))
+    if any(w in text for w in ("Treasury", "Parliament", "Government", "Revenue", "Minist", "House of", "Assembly",
+                               "Army", "Navy", "Air Force", "Police", "Gendarmerie", "Social Security", "Insurance",
+                               "Council of", "Constitutional Council", "Ombudsman", "Prosecutor", "Secretary of State",
+                               "Rules of")):
+        out.extend((m.start(), m.end()) for m in _at_keys(text, _STATE_BODY_KEYS, _STATE_BODY_RE))
+    if "ECHR" in text or "Series" in text or "Reports" in text:
+        out.extend((m.start(), m.end()) for m in _at_keys(text, _REPORT_KEYS, _ECHR_REPORT_RE))
+    if "(" in text and ("Court" in text or "Cassation" in text or "Tribunal" in text or "State" in text):
+        for m in _at_keys(text, _NATIVE_KEYS, _NATIVE_COURT_RE):
+            low = m.group("n").lower()
+            if any(st in low for st in _NATIVE_COURT_STEMS):
+                out.append((m.start("n"), m.end("n")))
+        for m in _at_keys(text, _NATIVE_KEYS + ("Council", "of the European"), _COURT_ACRONYM_RE):
+            out.append((m.start("n"), m.end("n")))
+    if " v" not in text:
+        return out
+    own: Optional[frozenset] = None
+    for vm in _ECHR_V_RE.finditer(text):
+        t = _ECHR_CITE_Y_RE.match(text, vm.end())
+        if t is None or not _echr_form(text, t):
+            continue
+        # party X: the name tokens before " v. " on the same line, after a signal ("see", "Compare") or a bracket
+        ls = text.rfind("\n", max(0, vm.start() - 160), vm.start()) + 1
+        toks = list(_ECHR_PARTY_TOK_RE.finditer(text, ls, vm.start()))
+        start = None
+        prev = vm.start()
+        for tok in reversed(toks):
+            if text[tok.end():prev].strip(" \u00a0"):
+                break  # a comma, a bracket or a word in small letters ends party X
+            low = tok.group().lower().rstrip(".")
+            if tok.group()[:1].isupper() and low in _ECHR_SIGNALS or low in ("mr", "mrs", "ms", "mx", "miss", "dr") \
+                    or any(ch.isdigit() for ch in tok.group()):
+                break  # "See", "Compare", "In"; a titled person or a number is no party of a cited case
+            start = tok.start()
+            prev = tok.start()
+        if start is None:
+            continue
+        while text[start:start + 4] in ("and ", "and\u00a0") or text[start:start + 1] == "&":
+            start = text.find(" ", start) + 1  # a party never starts with a connector
+        first = text[start:vm.start()].split()
+        if not first or not first[0][:1].isupper() or all(w.isupper() and len(w.rstrip(".")) > 1 for w in first):
+            continue  # "CASE OF X v. Y": the title of the case itself, in capitals
+        end = t.end("marks") if t.group("marks").strip() else t.end("y")
+        if t.group("nos"):
+            if own is None:
+                own = _own_application_numbers(text)
+            if any(n in own for n in re.findall(r"\d{1,6}/\d{2}", t.group("nos"))):
+                continue  # the case's own earlier decision: the applicant's name stays a name
+            end = t.end("nos")
+        out.append((start, end))
+    return out
+
+
 def legal_ref_spans_en(text: str, jurisdictions: frozenset, given: frozenset = frozenset(),
                        fold: Callable[[str], str] = str.lower) -> list[tuple[int, int]]:
-    """The spans of rules 1 and 2 of this module. ``given``: strong given names of the lexicon (folded with
+    """The spans of rules 1 to 6 of this module. ``given``: strong given names of the lexicon (folded with
     ``fold``)."""
-    out: list[tuple[int, int]] = []
+    out: list[tuple[int, int]] = (_treaty_spans(text) + _court_spans(text) + _eu_ref_spans(text) + _echr_spans(text)
+                                  + _eu_body_spans(text))
     if "ounty" in text or "OUNTY" in text or "arish" in text or "ARISH" in text:
         c = _Ctx(text, jurisdictions, given, fold)
         for m in _COUNTY_KW_RE.finditer(text):

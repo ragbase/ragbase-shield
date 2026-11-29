@@ -674,6 +674,22 @@ _OFFICE_AFTER_LORD = frozenset({"chief", "ordinary", "president", "justice", "ad
                                 "lieutenant", "provost", "chamberlain", "high", "privy", "speaker", "commissioner",
                                 "keeper", "clerk", "steward", "warden", "justices", "commissioners"})
 _TITLE_ADJECTIVES = frozenset({"master", "general", "major", "private", "president", "officer", "counsel"})
+# Round 3 (legal lane): title words that are also ordinary adjectives or nouns ("Corporal Punishment", "Major
+# Crimes", "Private Sector", "General Assembly", "Master Plan"). After one of them, ONE ordinary word of the public
+# dictionary that is no first name and no surname-like common word is no person.
+_RANK_TITLES_EN = frozenset({"corporal", "cpl", "major", "maj", "general", "gen", "private", "pvt", "master",
+                             "captain", "capt", "colonel", "col", "sergeant", "sgt", "officer", "commander",
+                             "lieutenant", "lt", "admiral", "brigadier", "marshal", "sheriff", "father", "brother",
+                             "sister", "dean", "chancellor", "governor", "mayor", "president", "senator", "detective",
+                             "det", "counsel"})
+
+
+def _rank_noun(word: str, b: "Bundle") -> bool:
+    from . import en_cross_guard  # local: en_cross_guard imports this module
+
+    low = _low(word)
+    return word[:1].isupper() and not word.isupper() and low not in b.all_first_names \
+        and low not in b.common_words and en_cross_guard.dictionary_word(low)
 # 0.4.5 (close-out of round 2, N9): ordinal words that start US bank names ("Second ... Bank, N.A.")
 _ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
                             "tenth", "eleventh", "twelfth"})
@@ -1132,6 +1148,8 @@ class _Rules:
             if self.b.lang == "en" and t.low in _TITLE_ADJECTIVES and run[end - 1].low in _INSTITUTION_HEADS \
                     and all(self.title_word(run[k]) or self.plain_word(run[k]) for k in range(i + 1, end - 1)):
                 continue  # 0.4.5 (N4): "General Regulatory Chamber", "General Medical Council": a body, no person
+            if self.b.lang == "en" and end == i + 2 and t.low in _RANK_TITLES_EN and _rank_noun(run[i + 1].text, self.b):
+                continue  # round 3 (legal): "Corporal Punishment", "Major Crimes": a rank word and a noun, no person
             if t.low in _TITLE_ADJECTIVES and self.document_title_after(run, end) \
                     and all(self.title_word(run[k]) for k in range(i + 1, end)):
                 # v0.4.5 (legal): "Master Hosting and Support Services Agreement", a contract title. Merge: only

@@ -405,6 +405,26 @@ _ABBREV_AFTER_RE = re.compile(r"\.[ \t]*(?:[A-Z]\.|§|\d|(?:Law|Code|Rules?|Proc
                              r"Bankr|Exec|Lab|Ins|Fam|Gov|Penal|Bus|Prof|Corp|Fin|Tax)\b)")
 
 
+# Round 3 (legal lane): the lower-case words that go on with a sentence ("According to", "Thereafter he", "Moreover,
+# the"): after initials with their full stop, an ordinary word followed by one of them starts a new sentence.
+_SENTENCE_GOES_ON_RE = re.compile(r"[ \t]*(?:,|;|:|\n|$|(?:to|the|of|that|he|she|it|they|in|on|at|a|an|as|there|"
+                                  r"this|these|his|her|its|their|was|were|is|are|had|has|not)[ \t])")
+
+
+def _sentence_after_initials(text: str, e: int, sur_low: str, b) -> bool:
+    """The "surname" after dotted initials is an ordinary English word that starts a new sentence: a word of the
+    public dictionary, no surname-like common word and no first name, followed by a function word, a comma or the
+    end of the line."""
+    if sur_low in b.common_words or sur_low in b.all_first_names:
+        return False
+    from . import en_cross_guard  # local: en_cross_guard imports locale
+
+    return en_cross_guard.dictionary_word(sur_low) and _SENTENCE_GOES_ON_RE.match(text, e) is not None
+
+
+_SECOND_SURNAME_RE = re.compile(r"[ \t]((?:Ma?c|O['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
+
+
 def dotted_initial_names(text: str) -> list[tuple[int, int]]:
     """PERSON spans "T. W. Brennock", "K.L. Ormsby" (one to three dotted capitals, with or without spaces, then a
     surname) and "Chukwunonso V. Tarrant" (a given name, a middle initial, a surname). The surname must be a name word and
@@ -433,8 +453,15 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
             continue  # "the D.C. Circuit's ruling", "E.D. Tex.": a court
         if not _surname_like(m.group("sur"), b, common_ok=True):
             continue
+        if _sentence_after_initials(text, e, sur_low, b):
+            continue  # round 3 (legal): "three of them, including L.L. According to the report, ..."
         if _company_after(text, e, b):
             continue
+        # round 3 (legal): a second surname word ("A. Calot Esquivel", "M. Campos Sanchez-Bordona": the double
+        # surnames of the Iberian naming custom), when it is no English word, no first name and no place
+        nxt = _SECOND_SURNAME_RE.match(text, e)
+        if nxt is not None and _second_surname(nxt.group(1), b) and not _company_after(text, nxt.end(), b):
+            e = nxt.end()
         out.append((s, e))
     for m in (_MIDDLE_RE.finditer(text) if _MIDDLE_GATE_RE.search(text) else ()):
         given, sur = m.group("given"), m.group("sur")
@@ -491,13 +518,26 @@ _RANK_RE = re.compile(
     r"Constable|Chief[ \t]+Constable|Commander|Sheriff|Undersheriff|"
     r"Marshal|Deputy[ \t]+Marshal|Investigator|Special[ \t]+Agent|Police[ \t]+Constable|Detective[ \t]+Constable|"
     r"Detective[ \t]+Sergeant|Detective[ \t]+Inspector|(?:PC|DC|PCSO)[ \t]+\d{2,5}|PC|DC|DS|DI|DCI|PCSO|Tpr\.?|"
-    r"Insp\.?|Supt\.?|Dep\.?)"
+    r"Insp\.?|Supt\.?|Dep\.?|"
+    # round 3 (legal lane): the women's police forms of the older reports (WPC, WDC, WDS), the Isle of Man judges
+    # (Deemster), police commissioners, and the ranks of the armed forces of the United Kingdom (Queen's
+    # Regulations): Royal Air Force, Royal Navy and Army ranks of two words, and the single ranks that are no title
+    # of the English rules
+    r"WPC|WDC|WDS|WDI|DSI|DSU|Commissioner|(?:Acting[ \t]+)?Deemster|Squadron[ \t]+Leader|Flight[ \t]+Lieutenant|"
+    r"Flying[ \t]+Officer|Pilot[ \t]+Officer|Wing[ \t]+Commander|Group[ \t]+Captain|Air[ \t]+Commodore|"
+    r"Air[ \t]+Vice-Marshal|Air[ \t]+Marshal|Commodore|Brigadier|Lieutenant[ \t]+Colonel|Lieutenant[ \t]+Commander|"
+    r"Rear[ \t]+Admiral|Vice[ \t]+Admiral|Warrant[ \t]+Officer|Lance[ \t]+Corporal|Lance[ \t]+Bombardier|Bombardier|"
+    r"Gunner|Sapper|Fusilier|Rifleman|Guardsman|Able[ \t]+Seaman|Leading[ \t]+Seaman|Petty[ \t]+Officer|"
+    r"Chief[ \t]+Petty[ \t]+Officer|Midshipman|Second[ \t]+Lieutenant|Sub-Lieutenant)"
     r"[ \t]+(?=[A-Z])")
 
 
 _RANK_FIRSTS = ("Deputy", "Trooper", "Inspector", "Chief", "Superintendent", "Constable", "Commander", "Sheriff",
                 "Undersheriff", "Marshal", "Investigator", "Special", "Police", "Detective", "PC", "DC", "DS", "DI",
-                "Tpr", "Insp", "Supt", "Dep")
+                "Tpr", "Insp", "Supt", "Dep", "WPC", "WDC", "WDS", "WDI", "DSI", "DSU", "Commissioner", "Acting",
+                "Deemster", "Squadron", "Flight", "Flying", "Pilot", "Wing", "Group", "Air", "Commodore", "Brigadier",
+                "Lieutenant", "Rear", "Vice", "Warrant", "Lance", "Bombardier", "Gunner", "Sapper", "Fusilier",
+                "Rifleman", "Guardsman", "Able", "Leading", "Petty", "Midshipman", "Second", "Sub-Lieutenant")
 # The CID and uniformed short forms are also common abbreviations (personal computer, District of Columbia): after
 # them a full name (a given name and a surname) is needed, or a collar number ("PC 4127 Venn": the
 # number is part of the rank match, so the short-form check does not apply).
@@ -505,7 +545,9 @@ _CID_SHORT = frozenset({"PC", "DC", "DS", "DI", "DCI", "PCSO"})
 
 # The rank words of the pattern above, lower case: never a given name before a surname ("Trooper <surname>").
 RANK_WORDS = frozenset({"deputy", "trooper", "inspector", "superintendent", "marshal", "investigator", "constable",
-                        "commander", "sheriff", "undersheriff",
+                        "commander", "sheriff", "undersheriff", "commissioner", "deemster", "commodore", "brigadier",
+                        "bombardier", "gunner", "sapper", "fusilier", "rifleman", "guardsman", "midshipman",
+                        "wpc", "wdc", "wds", "wdi", "dsi", "dsu",
                         "pc", "dc", "ds", "di", "dci", "pcso", "tpr", "insp", "supt", "dep"})
 
 

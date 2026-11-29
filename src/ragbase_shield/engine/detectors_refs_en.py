@@ -39,7 +39,8 @@ from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 if TYPE_CHECKING:
     from .detectors import Candidate
 
-__all__ = ["DETECTORS_REFS_EN", "find_en_refs", "find_en_dockets", "find_en_court_numbers"]
+__all__ = ["DETECTORS_REFS_EN", "find_en_refs", "find_en_dockets", "find_en_court_numbers",
+           "find_en_application_numbers", "find_en_eu_addresses"]
 
 # ---------------------------------------------------------------------------
 # 1. Labelled references
@@ -356,18 +357,94 @@ def find_en_court_numbers(text: str) -> Iterator["Candidate"]:
             yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_cefile")
 
 
-for _f in (find_en_refs, find_en_dockets, find_en_court_numbers):
+# ---------------------------------------------------------------------------
+# 4. Round 3 (legal lane): the application number of the case itself (European Court of Human Rights)
+# ---------------------------------------------------------------------------
+
+# The first paragraph of a judgment or decision of the Court names the application or applications that started
+# the case: "The case originated in an application (no. 12345/06) against <State> lodged with the Court under
+# Article 34 of the Convention ... by <applicant>", "... originated in two applications (nos. 12345/06 and
+# 23456/06) ...", "The case originates in an application (no. 12345/16) ..." (the standard opening of the
+# Court's judgments; numbers "serial/two-digit year", Rule 47 of the Rules of Court). Other applications of the
+# file are named the same way ("decided to join the application to other applications (nos. 11111/00, 22222/00,
+# ...)", "application no. 33333/01 was lodged by her husband"). Each number is the file of an applicant, so it is
+# masked like the court file number of a party; the same number written again in the text takes the same code
+# (the repeat hook of the reference values). The number of a case in a citation of the Court's case-law ("Smith v.
+# Ruritania, no. 12345/06, § 45, ECHR 2006-I"; "the case of X v. Ruritania (application no. 12345/06)") follows
+# a case name with "v." and stays readable.
+_APP_OPENING_RE = re.compile(
+    r"(?i)(?<![\w])originat(?:ed|es|e|ing)[ \u00a0]+in[ \u00a0]+(?:[\w\-]+[ \u00a0]+){0,2}?applications?"
+    r"[ \u00a0]*\(?[ \u00a0]*(?:(?:nos?|numbers?)\.?[ \u00a0]*)?(?=\d)"
+)
+_APP_CUE_RE = re.compile(
+    r"(?i)(?<![\w])applications?[ \u00a0]*\(?[ \u00a0]*(?:nos?\.|numbers?)[ \u00a0]*(?=\d)"
+)
+# A number of the Court: serial, then "/" and the two digits of the year; a range of serials of one year
+# ("14553-14554/89") is one value.
+_APP_NO_RE = re.compile(r"(?P<v>\d{1,6}(?:-\d{1,6})?/\d{2})(?![\w/])")
+_APP_SEP_RE = re.compile(r"[ \u00a0]*(?:,|;|&|and)[ \u00a0]*(?:and[ \u00a0]+)?(?:nos?\.[ \u00a0]*)?(?=\d)")
+_APP_MAX = 80
+# A case name of the Court's case-law right before the cue: "<Name> [and Others] v. [the] <State> [(dec.)]
+# [[GC]], " or "the case of <Name> v. <State> (".
+_APP_CITE_BEFORE_RE = re.compile(
+    r"(?:\bv\.?[ \u00a0]+(?:the[ \u00a0]+)?[A-Z][\w'’\-]*(?:[ \u00a0]+(?:of[ \u00a0]+|and[ \u00a0]+)?[A-Z][\w'’\-]*){0,4}"
+    r"(?:[ \u00a0]*\([^()\n]{1,30}\))?(?:[ \u00a0]*\[GC\])?[ \u00a0]*[,(][ \u00a0]*(?:\[GC\],[ \u00a0]*)?)$"
+)
+
+
+def find_en_application_numbers(text: str) -> Iterator["Candidate"]:
+    if "pplication" not in text:
+        return
+    pr = det.PRIORITY["CASE_REF"]
+    seen: set[int] = set()
+    cues = [(m, True) for m in _APP_OPENING_RE.finditer(text)] if "riginat" in text else []
+    cues += [(m, False) for m in _APP_CUE_RE.finditer(text)]
+    for cue, opening in cues:
+        if cue.start() in seen:
+            continue
+        seen.add(cue.start())
+        if not opening and _APP_CITE_BEFORE_RE.search(text, max(0, cue.start() - 120), cue.start()):
+            continue  # "Smith v. Ruritania (application no. ...)": a citation of the Court's case-law
+        pos = cue.end()
+        for _ in range(_APP_MAX):
+            m = _APP_NO_RE.match(text, pos)
+            if m is None:
+                break
+            yield det.Candidate(m.start("v"), m.end("v"), "CASE_REF", True, pr, "en_ref_label")
+            sep = _APP_SEP_RE.match(text, m.end())
+            if sep is None:
+                break
+            pos = sep.end()
+
+
+# ---------------------------------------------------------------------------
+# 4b. Round 3 (legal lane): street addresses of the EU texts (``en_legal_prose.eu_address_spans``)
+# ---------------------------------------------------------------------------
+
+def find_en_eu_addresses(text: str) -> Iterator["Candidate"]:
+    """The street addresses of registered offices and residences in EU legal texts, as one ADDRESS candidate each
+    (a regex-level candidate, so the longest address wins over its parts)."""
+    if "," not in text:
+        return
+    from . import en_legal_prose  # local: that module imports the English rules, which import the detectors
+
+    pr = det.PRIORITY["ADDRESS"]
+    for s, e in en_legal_prose.eu_address_spans(text):
+        yield det.Candidate(s, e, "ADDRESS", True, pr, "en_eu_address")
+
+
+for _f in (find_en_refs, find_en_dockets, find_en_court_numbers, find_en_application_numbers, find_en_eu_addresses):
     _f.langs = ("en",)  # type: ignore[attr-defined]
     # Not in the canary (``detect_candidates(text, lang=None)``, used by guard_output on any language): the canary
     # finds values by kind, so a new kind on a span of a French dossier value would hide that value.
     _f.canary = False  # type: ignore[attr-defined]
 
 DETECTORS_REFS_EN: tuple[Callable[[str], Iterable["Candidate"]], ...] = (
-    find_en_refs, find_en_dockets, find_en_court_numbers,
+    find_en_refs, find_en_dockets, find_en_court_numbers, find_en_application_numbers, find_en_eu_addresses,
 )
 
 # ---------------------------------------------------------------------------
-# 4. One kind for one value (0.4.5 merge): a reference label names the kind
+# 5. One kind for one value (0.4.5 merge): a reference label names the kind
 # ---------------------------------------------------------------------------
 
 # The older id rules (``detectors_ids`` cue words, ``detectors._find_labelled_ids``) also read "client" as an

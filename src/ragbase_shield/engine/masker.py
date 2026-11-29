@@ -32,6 +32,7 @@ from typing import Callable, Iterable, Iterator, Optional
 from . import detectors as det
 from . import directory as dr
 from . import en_cross_guard as cg
+from . import en_legal_prose as enlp
 from . import en_model_legal as eml
 from . import en_orgs
 from . import en_people as enp
@@ -391,6 +392,8 @@ def _prefix_max_ends(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]
 # v0.4.5 (English): a single letter, a quote, then a space inside a person span ("'Dan T' Pell"): the quote closes
 # a nickname, so the letter is not an initial of the surname that follows
 _EN_QUOTE_INITIAL_RE = re.compile(r"(?<![\w])[^\W\d_]['’‘][ \t]")
+# round 3 (legal lane): an initial written in a text, one capital letter and a full stop ("C. Quillmore")
+_EN_TEXT_INITIAL_RE = re.compile(r"(?<![\w.])[A-Z](?=\.)")
 _ELISION_BEFORE_RE = re.compile(r"(?i)(?:^|[^\w])(?:[dlnjmtsc]|qu|jusqu|lorsqu|puisqu|presqu)['’]$")
 _PLACE_ONLY_BEFORE_RE = re.compile(r"(?i)\b(?:à|a|au|aux|en|sur|vers|près de|dans|via)\s*$")
 # An all-capital prefix of a hyphenated product or file code ("ABC-1234", "ABC-X-2024") (v0.2, Max class A).
@@ -1990,6 +1993,9 @@ class Masker:
         surface = text[c.start:c.end]
         if c.kind == "ORG" and c.source != "rule" and en_orgs.place_after_short_form(text, c.start, c.end):
             return True
+        if c.kind == "ORG" and c.source != "rule" and en_orgs.place_short_form(
+                text, c.start, c.end, getattr(c, "full_text", None), lc.bundle("en")):
+            return True  # round 3 (legal): "practising in Istanbul" with a company "Istanbul Technical University"
         if c.kind == "PERSON" and en_orgs.state_not_person(surface, lc.plain_vocab_word):
             return True
         if not terms.covers(surface):
@@ -2092,6 +2098,9 @@ class Masker:
                 if c.end >= e:
                     c.start = s
             out.append(_Cand(s, e, "PERSON", "rule", 5, rule="rank_person"))
+        for s, e, kind, rule in enlp.rule_spans(text):  # round 3 (legal lane): court and EU legal prose
+            if not protected.overlaps(s, e) and not code_like.overlaps(s, e):
+                out.append(_Cand(s, e, kind, "rule", 4 if rule in ("apposition", "named_body") else 5, rule=rule))
         return out
 
     def _en_r2_person_forms(self, text: str, persons: list, cand, mentions=()) -> list[_Cand]:
@@ -2404,6 +2413,10 @@ class Masker:
                 self.synthesizer().reserve(surface_of(c) for c in final
                                            if c.entity is None and not c.dropped
                                            and not (answer and inside_a_fake(c)))
+                if self._lang == "en" and not answer:
+                    # round 3 (legal lane): the initials a source text writes ("C. Quillmore", "D.") are real text:
+                    # a fake initial (of a value "Mirabeth T") never takes one of them
+                    self.synthesizer().reserve(set(_EN_TEXT_INITIAL_RE.findall(text)))
                 if not answer:
                     self.synthesizer().redraw_collisions()
             except Exception as exc:  # noqa: BLE001 - the reservation is a guard, never a masking failure
