@@ -23,7 +23,8 @@ candidate. A candidate is kept when one member is sure enough alone (its "solo" 
 (each at least its "vote" score). The kept span is the one of the member with the best score, grown over the finds
 of the same kind that overlap it. A value of a kept label shaped like an identity number is read as one whatever
 that label says. Two kept candidates that still overlap: the one with more votes, then the better score, keeps its
-range, and the other keeps the rest of its own. The rule reads the real text; the members read a view of it
+range, and the other keeps the rest of its own; a candidate with another in its middle, or whose rest would be too
+short to be masked alone, stays whole (``_no_overlaps``). The rule reads the real text; the members read a view of it
 (``model_view``). Every candidate carries its votes: the merge (``merge.merge_ner``) turns two votes into the second signal
 ``vote``, so a name two models agree on is a confirmed find, masked at every mention (the masker's variants), and the
 guards of the merge (protected legal text, courts and public bodies, rules win on kind, one-word names, ordinary
@@ -599,9 +600,11 @@ def _support(c: tuple, group: Sequence[tuple], rule: Combine) -> frozenset:
 _PIECE_EDGE = " \t\u00a0\n,;:/|()[]-\u2013\u2014"
 
 
-def _minus(k: EnSpan, taken: Sequence[tuple[int, int]], text: str) -> list[EnSpan]:
-    """``k`` without the ranges of ``taken``: the parts that are left, edges cut, each with at least three letters
-    or digits. A find that loses its middle or one end to a better find keeps the rest of its range masked."""
+def _minus(k: EnSpan, taken: Sequence[tuple[int, int]], text: str) -> tuple[list[EnSpan], bool]:
+    """``k`` without the ranges of ``taken``: the parts that are left, edges cut, and a flag ``short``. A part
+    stands when it holds at least three letters or digits, or one digit (a house number, the first group of an
+    account number). ``short`` is True when a part with a letter or a digit holds fewer than three of them: such a
+    part is too short to be masked alone, whatever it holds."""
     parts = [(k.start, k.end)]
     for a, b in taken:
         nxt = []
@@ -615,15 +618,52 @@ def _minus(k: EnSpan, taken: Sequence[tuple[int, int]], text: str) -> list[EnSpa
                 nxt.append((b, e))
         parts = nxt
     if parts == [(k.start, k.end)]:
-        return [k]
-    out = []
+        return [k], False
+    out, short = [], False
     for s, e in parts:
         while s < e and text[s] in _PIECE_EDGE:
             s += 1
         while e > s and text[e - 1] in _PIECE_EDGE:
             e -= 1
-        if sum(ch.isalnum() for ch in text[s:e]) >= 3:
+        n = sum(ch.isalnum() for ch in text[s:e])
+        if n and n < 3:
+            short = True
+        if n >= 3 or any(ch.isdigit() for ch in text[s:e]):
             out.append(k._replace(start=s, end=e))
+    return out, short
+
+
+def _in_the_middle(o: EnSpan, k: EnSpan, text: str) -> bool:
+    """True when ``o`` lies inside ``k`` with a letter or a digit of ``k`` on each side of it."""
+    return (k.start <= o.start and o.end <= k.end and any(ch.isalnum() for ch in text[k.start:o.start])
+            and any(ch.isalnum() for ch in text[o.end:k.end]))
+
+
+def _no_overlaps(kept: Sequence[EnSpan], text: str) -> list[EnSpan]:
+    """The kept finds without overlaps. The find with the most votes goes first, then the best score, then the
+    longest. A later find that overlaps an earlier one:
+
+    - stays whole, and the earlier finds inside it go, when they all lie inside it and one of them lies in its
+      middle, or when the cut would leave a part too short to be masked alone. Nothing of the later find may
+      become readable: a street word that two members also read as a name does not cut the house number and the
+      town from a sure address, and a second label on a part of a number does not cut its first group;
+    - otherwise it loses the shared range and keeps the rest: a name at the start or at the end of a one-vote
+      address keeps its kind, and the rest of the address stays masked."""
+    order = sorted(kept, key=lambda k: (-len(k.votes), -k.score, -(k.end - k.start), k.start))
+    out: list[EnSpan] = []
+    for k in order:
+        over = [o for o in out if o.start < k.end and k.start < o.end]
+        if not over:
+            out.append(k)
+            continue
+        pieces, short = _minus(k, [(o.start, o.end) for o in over], text)
+        inside = all(k.start <= o.start and o.end <= k.end for o in over)
+        if inside and (short or any(_in_the_middle(o, k, text) for o in over)):
+            out = [o for o in out if not (o.start < k.end and k.start < o.end)]
+            out.append(k)
+        else:
+            out.extend(pieces)
+    out.sort(key=lambda k: (k.start, k.end))
     return out
 
 
@@ -687,18 +727,7 @@ def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Mem
     kept.sort(key=lambda k: (k.start, k.end))
     if rule.place_join:
         kept = _join_places(text, kept, cands)
-    # no overlaps: the find with the most votes first, then the best score, then the longest. A find that loses
-    # a part of its range keeps the rest (``_minus``): a one-vote address around a two-vote name does not remove
-    # the name, and the name does not unmask the rest of the address
-    kept.sort(key=lambda k: (-len(k.votes), -k.score, -(k.end - k.start), k.start))
-    taken: list[tuple[int, int]] = []
-    out: list[EnSpan] = []
-    for k in kept:
-        for piece in _minus(k, taken, text):
-            taken.append((piece.start, piece.end))
-            out.append(piece)
-    out.sort(key=lambda k: (k.start, k.end))
-    return out
+    return _no_overlaps(kept, text)
 
 
 def _join_places(text: str, kept: list[EnSpan], cands: Sequence[tuple]) -> list[EnSpan]:

@@ -514,10 +514,10 @@ def test_identity_number_shapes():
 
 
 def test_a_value_shaped_like_an_identity_number_is_an_identity_number_whatever_the_label():
-    text = "Please bring your KM5285406 and your card."
-    found = {K.key: [], U.key: [_ms(text, "KM5285406", "phone number", 0.75)]}
+    text = "Please bring your ZQ7730418 and your card."
+    found = {K.key: [], U.key: [_ms(text, "ZQ7730418", "phone number", 0.75)]}
     out = ne.combine(text, found, ne.MEMBERS)
-    assert [(text[o.start:o.end], o.kind) for o in out] == [("KM5285406", "ID_CODE")]
+    assert [(text[o.start:o.end], o.kind) for o in out] == [("ZQ7730418", "ID_CODE")]
 
 
 def test_postcodes_outward_parts_and_the_zip_word():

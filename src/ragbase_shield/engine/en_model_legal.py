@@ -378,8 +378,9 @@ def court_acronym(text: str, s: int, e: int) -> bool:
 #   agency, authority...) ends the name. A head that private firms carry too (bank, fund, office, centre, institute,
 #   foundation, service) counts only with the words of the official names (europa.eu "Institutions and bodies":
 #   European Central Bank, European Investment Fund, European Patent Office...).
-# - "DG" is the Commission's short form only in capitals and before a department code in capitals ("DG COMP") or
-#   "for"; "Directorate-General" is spelled out.
+# - "DG" is the Commission's short form only in capitals and before the code of one of its departments
+#   (``_DG_CODES``: "DG COMP") or "for", and never when the name ends with a legal form or a private head word
+#   ("DG <NAME> LIMITED" in a contract written in capitals); "Directorate-General" is spelled out.
 # - Member State bodies: a word that only names a court or a public body in its language (``_MS_BODY_WORDS``)
 #   counts anywhere in the name; a word that is also an ordinary word, a short word or part of trading names
 #   (``_MS_WEAK_WORDS``) counts only as the first word before a small joining word of its language ("Cour de ...",
@@ -405,8 +406,23 @@ _EU_NAMED_BODIES = (
 _EU_BODY_RE = re.compile(
     r"(?i)^(?:the[ ]+)?(?:european|eu)[ ](?:(?:[\w'’\-]+[ ]){0,6}(?:" + _EU_PUBLIC_HEADS + r")|" + _EU_NAMED_BODIES
     + r")(?:[ ]\(.{0,20})?$")
-_DG_RE = re.compile(r"^(?:[Tt]he[ ]+)?(?:[Dd]irectorate[- ][Gg]eneral(?![\w])|DIRECTORATE[- ]GENERAL(?![\w])"
-                    r"|DG[ ](?:[A-Z]{2,8}(?![\w])|for[ ]))")
+_DG_RE = re.compile(r"^(?:[Tt]he[ ]+)?(?:[Dd]irectorate[- ][Gg]eneral(?![\w])|DIRECTORATE[- ]GENERAL(?![\w]))")
+# "DG" and the short code of a department of the European Commission (the codes of the Commission's own list of
+# departments, and the codes of departments that older legal texts name), or "DG for ...". Any other word in
+# capitals after "DG" is a name: party names of contracts are often written in capitals ("DG <NAME> LIMITED").
+_DG_CODES = frozenset("""
+AGRI BUDG CLIMA CNECT COMM COMP DEFIS DGT DIGIT EAC ECFIN ECHO EMPL ENER ENEST ENV ESTAT FISMA GROW HERA HOME HR
+IAS INTPA JRC JUST MARE MENA MOVE NEAR REFORM REGIO RTD SANTE SCIC SG SJ TAXUD TRADE
+AIDCO DEV DEVCO ELARG ENTR INFSO JLS MARKT RELEX SANCO TREN
+""".split())
+_DG_SHORT_RE = re.compile(r"^(?:[Tt]he[ ]+)?DG[ ](?:(?P<code>[A-Z]{2,6})(?![\w])|for[ ])")
+
+
+def _dg_short(s: str) -> bool:
+    m = _DG_SHORT_RE.search(s)
+    return m is not None and (m.group("code") is None or m.group("code") in _DG_CODES)
+
+
 _MS_BODY_WORDS = frozenset("""
 sąd sądu sądowy trybunał tribunale tribunalul tribunalului consiglio gericht amtsgericht
 landgericht oberlandesgericht bundesgericht bundesgerichtshof bundesfinanzhof bundesverwaltungsgericht
@@ -482,8 +498,8 @@ def public_or_court_body(surface: str) -> bool:
     if _EU_BODY_RE.search(s) or _DG_RE.search(s):
         return True
     if _private_tail(s):
-        return False
-    return _member_state_body(s)
+        return False  # before the short form "DG": "DG <NAME> LIMITED" is a company
+    return _dg_short(s) or _member_state_body(s)
 
 
 # 0.4.6 (round 3): a model name find that is only the name of a legal document ("Codicil", "Schedule") or that

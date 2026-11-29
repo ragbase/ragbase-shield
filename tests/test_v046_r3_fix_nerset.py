@@ -53,11 +53,11 @@ def test_n02_a_dropped_label_with_the_shape_of_an_identity_number_is_no_candidat
 
 
 def test_n02_control_a_kept_label_with_the_shape_of_an_identity_number_is_still_an_identity_number():
-    text = "Please bring your KM5285406 and your card."
-    found = {K.key: [], U.key: [_ms(text, "KM5285406", "phone number", 0.75)]}
-    assert _got(text, ne.combine(text, found, PAIR)) == [("KM5285406", "ID_CODE")]
-    found = {K.key: [_ms(text, "KM5285406", "passport number", 0.9)], U.key: []}
-    assert _got(text, ne.combine(text, found, PAIR)) == [("KM5285406", "ID_CODE")]
+    text = "Please bring your ZQ7730418 and your card."
+    found = {K.key: [], U.key: [_ms(text, "ZQ7730418", "phone number", 0.75)]}
+    assert _got(text, ne.combine(text, found, PAIR)) == [("ZQ7730418", "ID_CODE")]
+    found = {K.key: [_ms(text, "ZQ7730418", "passport number", 0.9)], U.key: []}
+    assert _got(text, ne.combine(text, found, PAIR)) == [("ZQ7730418", "ID_CODE")]
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +129,99 @@ def test_n16_control_a_vote_needs_an_overlap_at_the_find_itself():
     out = ne.combine(text, found, PAIR)
     assert all(o.kind == "ORG" for o in out) and len(out) == 1, _got(text, out)
     assert out[0].votes == frozenset({K.key, U.key})
+
+
+# Repair (N16): a sure find never loses a part to a find in its middle, or a part too short to be masked alone
+
+
+def _street_word_case(text, address, word):
+    """A sure address of one member; both members also read one street word as a name, each under its solo score."""
+    return {K.key: [_ms(text, address, "location address", 0.9), _ms(text, word, "name", 0.35)],
+            U.key: [_ms(text, word, "person", 0.35)]}
+
+
+_STREET_WORD_FORMS = [
+    ("3 Kessly, Orvelby", "Kessly"), ("14 Kessly Grange, Orvelby", "Kessly"), ("9 Tamberlin, Upper Brisk", "Tamberlin"),
+    ("14 Brisk Kessly, Orvelby", "Kessly"), ("Haus 4, Kessly Hof, Orvelby", "Kessly"),
+    ("Flat 2, 7 Vantrell Wynd, Orvelby", "Vantrell"), ("14 Kessly", "Kessly"), ("Kessly 3", "Kessly")]
+
+
+@pytest.mark.parametrize("address,word", _STREET_WORD_FORMS)
+def test_n16_repair_a_two_vote_street_word_does_not_cut_a_sure_address(address, word):
+    text = "Please deliver the parcel to " + address + " in May."
+    out = ne.combine(text, _street_word_case(text, address, word), PAIR)
+    assert _got(text, out) == [(address, "ADDRESS")]
+
+
+def test_n16_repair_a_second_label_on_a_part_of_a_number_does_not_cut_its_first_group():
+    text = "The rent goes to account 12 4081 7810 0999 each month."
+    found = {K.key: [_ms(text, "12 4081 7810 0999", "account number", 0.9),
+                     _ms(text, "4081 7810 0999", "phone number", 0.35)],
+             U.key: [_ms(text, "4081 7810 0999", "phone number", 0.35)]}
+    out = ne.combine(text, found, PAIR)
+    assert _got(text, out) == [("12 4081 7810 0999", "ACCOUNT_NUMBER")]
+
+
+def test_n16_repair_a_part_with_a_digit_is_kept_at_any_length_when_the_better_find_goes_past_the_end():
+    # the two-vote company starts inside the sure address and ends after it: the house number stays a candidate
+    text = "Meet at 12 Quarry Wynd Dunbrook Holdings today."
+    found = {K.key: [_ms(text, "12 Quarry Wynd", "location address", 0.9),
+                     _ms(text, "Quarry Wynd Dunbrook Holdings", "organization", 0.45)],
+             U.key: [_ms(text, "Quarry Wynd Dunbrook Holdings", "company", 0.45)]}
+    out = ne.combine(text, found, PAIR)
+    assert _got(text, out) == [("12", "ADDRESS"), ("Quarry Wynd Dunbrook Holdings", "ORG")]
+
+
+def test_n16_repair_control_a_name_at_the_end_of_an_address_keeps_its_kind_and_the_rest_stays_masked():
+    text = "Send it to 14 Quarry Wynd, Dunbrook, Oswin Threlkeld today."
+    found = {K.key: [_ms(text, "Oswin Threlkeld", "name", 0.45)],
+             U.key: [_ms(text, "Oswin Threlkeld", "person", 0.45),
+                     _ms(text, "14 Quarry Wynd, Dunbrook, Oswin Threlkeld", "full address", 0.5)]}
+    out = ne.combine(text, found, PAIR)
+    assert _got(text, out) == [("14 Quarry Wynd, Dunbrook", "ADDRESS"), ("Oswin Threlkeld", "PERSON")]
+
+
+class _FakeLoaded:
+    """Stands in for one loaded member: fixed finds, placed in the text it reads."""
+
+    def __init__(self, member, finds):
+        self.key = member.key
+        self.finds = finds  # [(surface, label, score)]
+
+    def spans(self, view):
+        out = []
+        for surface, label, score in self.finds:
+            i = view.find(surface)
+            if i >= 0:
+                out.append(ne.MemberSpan(i, i + len(surface), label, score))
+        return out
+
+
+@pytest.mark.parametrize("address,word", _STREET_WORD_FORMS[:6])
+def test_n16_repair_through_the_masker_the_whole_address_stays_masked(address, word, monkeypatch):
+    from ragbase_shield.engine import Masker, MemoryStore
+    text = "Please deliver the parcel to " + address + " in May."
+    ens = ne.Ensemble([_FakeLoaded(K, [(address, "location address", 0.9), (word, "name", 0.35)]),
+                       _FakeLoaded(U, [(word, "person", 0.35)])], PAIR, ne.COMBINE)
+    monkeypatch.setattr(ne, "installed", lambda: True)
+    monkeypatch.setattr(ne, "load_ensemble", lambda: ens)
+    masked = Masker(MemoryStore(locale="en"), locale="en", language="en").mask(text).text
+    for token in address.replace(",", " ").split():
+        assert token not in masked.replace("ADRESSE_1", "").replace("ADDRESS_1", ""), (token, masked)
+    assert masked.startswith("Please deliver the parcel to ") and masked.endswith(" in May."), masked
+
+
+def test_n16_repair_through_the_masker_the_whole_account_number_stays_masked(monkeypatch):
+    from ragbase_shield.engine import Masker, MemoryStore
+    text = "The rent goes to account 12 4081 7810 0999 each month."
+    ens = ne.Ensemble([_FakeLoaded(K, [("12 4081 7810 0999", "account number", 0.9),
+                                       ("4081 7810 0999", "phone number", 0.35)]),
+                       _FakeLoaded(U, [("4081 7810 0999", "phone number", 0.35)])], PAIR, ne.COMBINE)
+    monkeypatch.setattr(ne, "installed", lambda: True)
+    monkeypatch.setattr(ne, "load_ensemble", lambda: ens)
+    masked = Masker(MemoryStore(locale="en"), locale="en", language="en").mask(text).text
+    assert not any(ch.isdigit() for ch in masked.replace("_1", "")), masked
+    assert masked.startswith("The rent goes to account ") and masked.endswith(" each month."), masked
 
 
 # ---------------------------------------------------------------------------
@@ -337,10 +430,13 @@ def test_n24_cores_split_the_words_without_gap_and_a_long_overlap_is_cut_in_its_
 
 
 @pytest.mark.parametrize("surface", [
-    "Varnholt Conseil", "Banque Quillon Sud", "AMT Group", "Amt Consulting", "Raad Brothers", "Sud Aviation",
+    "Varnholt Conseil", "Banque Quillon Sud", "AMT Group", "Amt Consulting", "Raad Brothers", "Sud Kessoway Freight",
     "Tribunal Consulting GmbH", "Corte Pharma SpA", "Gericht Software AG", "Quillvane Pharma GmbH",
     "European Property Fund", "European Tyre Fund", "European Merchant Bank", "European Dental Centre",
-    "DG Partners", "Dg Solutions", "DG Capital Partners"])
+    "DG Partners", "Dg Solutions", "DG Capital Partners",
+    # repair: party names in capitals
+    "DG PARTNERS LIMITED", "DG HOLDINGS", "DG LTD", "DG KESSELY & CO", "DG KESSELY", "DG BRENVIK GROUP",
+    "THE DG VANTRELL TRUST", "DG TRADE LIMITED"])
 def test_n13_a_private_name_that_holds_a_body_word_is_no_public_body(surface):
     assert not eml.public_or_court_body(surface), surface
     text = "The buyer was " + surface + " at the time."
@@ -352,6 +448,7 @@ def test_n13_a_private_name_that_holds_a_body_word_is_no_public_body(surface):
     "European Medicines Agency", "the European Commission", "European Central Bank", "European Investment Fund",
     "European Patent Office", "European Court of Auditors", "European Union", "EU Council",
     "European Public Prosecutor's Office", "Directorate-General for Competition", "DG COMP", "DG MOVE",
+    "DG GROW", "DG ECFIN", "the DG COMP", "DG for Competition", "DIRECTORATE-GENERAL FOR COMPETITION",
     "European Commission, Directorate-General for Competition", "Consiglio di Stato", "Amtsgericht Düsseldorf",
     "Wojewódzki Sąd Administracyjny", "Kúria", "Sociale Verzekeringsbank", "Cour de cassation", "Conseil d'État",
     "Hof van Beroep", "Raad van State", "Tribunal Supremo", "Hoge Raad", "Tribunal Constitucional",
