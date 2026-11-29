@@ -172,6 +172,8 @@ def test_pair_alone_in_long_prose_is_no_person():
     "She spoke with Priya Quellmark about the file. ",                                            # a first name
     "\nDunvarro Quellmark\n",                                                                     # a line of a form
     "\nWitness list: Dunvarro Quellmark and the two clerks of the court were heard on that day.\n",  # a field mark
+    "The fee note lists the sessions of the month (Dunvarro Quellmark, 8 sessions) and the travel costs. ",  # a bracket
+    "\nTreatment of the month ....... EUR 520.00 with Dunvarro Quellmark for the eight sessions of March\n",  # a schedule
 ])
 def test_pair_with_a_second_signal_in_long_prose_is_a_person(middle):
     text = PROSE + middle + PROSE

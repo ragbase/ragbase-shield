@@ -781,12 +781,16 @@ _SHORT_TEXT = 1200
 _FORM_LINE_WORDS = 6
 _FIELD_MARK_BEFORE_RE = re.compile(r"(?:^|[\n\r|\t•;]|:[ \u00a0\u202f]|[ \u00a0\u202f]{2}|[ \u00a0\u202f][–—\-][ \u00a0\u202f])"
                                    r"[ \u00a0\u202f>*\-•]*\Z")
+_BRACKET_BEFORE_RE = re.compile(r"[(\[][ \u00a0\u202f]?\Z")
+# a line of a table or a schedule: leader dots, a tab, or a column gap inside the line
+_TABLE_LINE_RE = re.compile(r"\.{3,}|…|\t|\S[ \u00a0\u202f]{3,}\S")
 _CAP_TOKEN_RE = re.compile(r"(?<![\w'’\-])[A-ZÀ-Þ][" + _L + r"'’\-]{1,60}")
 
 
 class _PairSignals:
     """The second signal of a name pair: a first name or a surname of the lexicon, a repeat of one of its words
-    that is no English word, a short text, or a line of a form."""
+    that is no English word, a short text, a line of a form, a table or a schedule, or an opening bracket right
+    before it."""
 
     def __init__(self, text: str) -> None:
         self.text = text
@@ -819,7 +823,10 @@ class _PairSignals:
         le = len(text) if le < 0 else le
         if _FIELD_MARK_BEFORE_RE.search(text, max(ls, s - 6), s) is not None:
             return True
-        return len(text[ls:le].split()) <= _FORM_LINE_WORDS
+        if _BRACKET_BEFORE_RE.search(text, max(ls, s - 3), s) is not None:
+            return True  # "(Dunvarro Quellmark, 8 sessions)": a name given in brackets
+        line = text[ls:le]
+        return len(line.split()) <= _FORM_LINE_WORDS or _TABLE_LINE_RE.search(line) is not None
 
 
 _CAP_NEXT_RE = re.compile(_SP + r"(?:(?:of|and|for|&)" + _SP + r")?([A-ZÀ-Þ][" + _L + r"'’\-]{1,40})")
