@@ -710,6 +710,8 @@ def _rank_noun(word: str, b: "Bundle", _nouns: frozenset = frozenset("""
     department departments office offices dining planning building buildings counselling counseling nursing
     teaching trading lending funding staffing reporting accounting manufacturing marketing sentencing policing
     licensing listing pricing billing briefing filing ruling rulings findings proceedings pleadings holdings
+    general principal clerk register roll member members prosecutor prosecutors command commands commanding
+    commander commanders headquarters
 """.split()), _suffixes: tuple = ("tion", "tions", "sion", "sions", "ment", "ments", "ness", "ship", "ism")) -> bool:
     """``word`` after a rank word makes a common phrase of legal English, no person ("Corporal Punishment", "Major
     Crimes", "Private Sector", "General Assembly", "Master Plan"). Fix of the round 3 review (L06): a closed list of
@@ -720,8 +722,8 @@ def _rank_noun(word: str, b: "Bundle", _nouns: frozenset = frozenset("""
     low = _low(word)
     if not word[:1].isupper() or word.isupper() or low in b.all_first_names or low in b.common_words:
         return False
-    if low in _nouns:
-        return True
+    if low in _nouns or low in _INSTITUTION_HEADS:
+        return True  # (also the head word of a court or a public body: "General Council", "General Directorate")
     if len(low) > 6 and low.endswith(_suffixes):
         from . import en_cross_guard  # local: en_cross_guard imports this module
 

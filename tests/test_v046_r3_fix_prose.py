@@ -62,7 +62,7 @@ def test_l06_a_dictionary_word_surname_after_a_rank_is_a_person():
 def test_l06_control_a_rank_word_and_a_noun_of_legal_english_is_no_person():
     b = lc.bundle("en")
     for word in ("Punishment", "Crimes", "Sector", "Assembly", "Plan", "Medicine", "Contractor", "Bedroom", "Tier",
-                 "Selection", "Concentration", "Dining"):
+                 "Selection", "Concentration", "Dining", "Command", "Directorate", "Council", "Headquarters"):
         assert lc._rank_noun(word, b)
     out, spans = _mask("The Committee on Corporal Punishment met. The Major Crimes unit and the Private Sector "
                        "were heard.\n")
