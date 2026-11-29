@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from . import __version__, config, documents
+from . import canary_index as _cidx
 from . import kept as _kset
 from .engine import (
     CODE_RE,
@@ -52,6 +53,7 @@ from .engine import (
     parse_parties,
     prefix_for,
 )
+from .engine import masker as _mk
 from .engine import ner as _ner
 from .engine.masker import ScanPrep, prepare_scan
 from .engine.types import PREFIXES, is_weak_value, spreadable
@@ -820,6 +822,126 @@ def _pid_alive(pid: Optional[int]) -> bool:
 
 # ------------------------------------------------------------------------------------------ service
 
+class _Opened:
+    """``code -> Dossier`` over the open dossiers of a registry (no query)."""
+
+    def __init__(self, reg: Registry):
+        self._reg = reg
+
+    def get(self, code: str) -> Optional[Dossier]:
+        try:
+            return self._reg.opened(int(str(code).split("_")[1]))
+        except (IndexError, ValueError):
+            return None
+
+    def __contains__(self, code: str) -> bool:
+        return self.get(code) is not None
+
+
+class _CanaryWalk:
+    """The dossiers that one pass of the last check scans, in registry order (v0.4.6, robust).
+
+    Without the index (fewer than ``canary_index.MIN_DOSSIERS`` dossiers, or off), or for a text whose broken
+    words a masker may join: every dossier, as before. With it: the dossiers the index names for the current text
+    (and the text's own dossier); after the text changed (:meth:`text_changed`), the index is asked again for the
+    dossiers that come next. :meth:`finish` then gives the rules maskers that did not scan what their scan would
+    have done to them (``canary_index.RulesState``)."""
+
+    def __init__(self, svc: "Service", text: str, primary: Optional[Dossier], refine: bool):
+        self.svc = svc
+        ds = svc._open_dossiers()  # fail closed at once (vault_error), as the loop over every dossier did
+        self.index = svc._ci_ready(ds)
+        self.ds = svc._open_dossiers() if self.index is not None else ds
+        self.primary = primary.code if primary is not None else None
+        self.refine = refine and primary is not None
+        self.yielded: set[str] = set()
+        self.segments: list[tuple[int, str]] = [(-1, text)]
+        self.stop_num: Optional[int] = None
+        self.last = -1
+        self._prep: Optional[ScanPrep] = None
+        self._done = False
+        self._all: Optional[Iterable[Dossier]] = None
+        self._queue: list[int] = []
+        if self.index is not None:
+            self.cache, self.state = svc._rules_cache()
+            if self.state is None:  # a cache without its state: the maskers that skip could not follow
+                self.index = None
+        if self.index is None:
+            self._all = iter(self.ds)
+            return
+        self.seq = self.state.begin()
+        self._ask(text, -1)
+
+    def _ask(self, text: str, after: int) -> None:
+        if _mk.may_dehyphenate(text):
+            self._all = iter([d for d in self.ds if d.num > after])
+            self._queue = []
+            return
+        self._prep = prepare_scan(text)
+        codes = self.index.candidates(text, self._prep, self.refine)
+        if self.primary is not None:
+            codes.add(self.primary)
+        nums = set()  # the candidates of the OLD text that are not candidates of the new one cannot hit it
+        for code in codes:
+            try:
+                n = int(code.split("_")[1])
+            except (IndexError, ValueError):
+                continue
+            if n > after:
+                nums.add(n)
+        self._queue = sorted(nums, reverse=True)
+
+    def prep(self, text: str) -> ScanPrep:
+        p = self._prep
+        if p is not None and (p.text is text or p.text == text):
+            return p
+        self._prep = p = prepare_scan(text)
+        return p
+
+    def __iter__(self) -> "_CanaryWalk":
+        return self
+
+    def __next__(self) -> Dossier:
+        if self._all is not None:
+            d = next(self._all)
+        else:
+            while True:
+                if not self._queue:
+                    raise StopIteration
+                n = self._queue.pop()
+                d = self.svc.registry.opened(n)
+                if d is not None:
+                    break
+        self.yielded.add(d.code)
+        self.last = d.num
+        return d
+
+    def text_changed(self, text: str, after: int) -> None:
+        """The text changed after dossier ``after`` (a value was replaced): the next dossiers read the new one."""
+        self.segments.append((after, text))
+        if self.index is not None and self._all is None:
+            self._ask(text, after)
+
+    def stop(self, num: int) -> None:
+        """The pass ended at dossier ``num`` (a hit was found): the next dossiers were not reached."""
+        self.stop_num = num
+
+    def abort(self) -> None:
+        if self.stop_num is None:
+            self.stop_num = self.last
+
+    def finish(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        if self.index is None or self.state is None:
+            return
+        reg = self.svc.registry
+        self.state.finish(self.index, self.cache, self.seq, self.yielded, self.segments, self.stop_num,
+                          _Opened(reg), self.svc._rules)
+        _mk.drop_text_caches()
+
+
 class Service:
     """Shield operations over one data directory (``config.home()`` by default)."""
 
@@ -856,6 +978,19 @@ class Service:
         self._kset_labels: dict[str, tuple] = {}
         self._kset_lock = threading.RLock()
         self._kset_store_obj: Optional[_kset.KeptStore] = None
+        #: v0.4.6 (robust): the index of the last check (``canary_index``), the dossiers changed since it was read,
+        #: and the state of each rules-masker cache (the service's, and one per background reading)
+        self._ci: Optional[_cidx.CanaryIndex] = None
+        self._ci_lock = threading.Lock()
+        self._ci_build_lock = threading.Lock()
+        self._ci_dirty: set[str] = set()
+        self._rule_state = _cidx.RulesState()
+        self._ci_states: list[_cidx.RulesState] = [self._rule_state]
+        self._ci_swept = 0.0
+        self._ci_every = 1.0
+        self._ci_removed = 0
+        #: "on", "off" or None (the setting ``RAGBASE_SHIELD_CANARY_INDEX``); tests compare both
+        self._ci_mode: Optional[str] = None
 
     # ---------------------------------------------------------------- plumbing
     @property
@@ -865,7 +1000,9 @@ class Service:
             return reg
         with self._lock:
             if self._registry is None:
-                self._registry = Registry(self._home)
+                reg = Registry(self._home)
+                reg.add_listener(self._ci_note)
+                self._registry = reg
             return self._registry
 
     def close(self) -> None:
@@ -893,6 +1030,13 @@ class Service:
             self._kset_docs.clear()
             self._kset_labels.clear()
             self._kset_store_obj = None
+            with self._ci_lock:
+                self._ci = None
+                self._ci_dirty = set()
+                self._rule_state = _cidx.RulesState()
+                self._ci_states = [self._rule_state]
+                self._ci_removed = 0
+                self._ci_swept = 0.0
         with self._reads_lock:
             self._reads.clear()
             self._failures.clear()
@@ -949,7 +1093,11 @@ class Service:
         so a masker object is never used by two threads at once (same rules, same results)."""
         cache = getattr(self._tls, "rules", None)
         if cache is None:
-            cache = self._rule_maskers
+            cache, state = self._rule_maskers, self._rule_state
+        else:
+            state = getattr(self._tls, "rules_state", None)
+        if state is not None:
+            state.used(d.code)  # v0.4.6 (robust): its language is read again at the end of the next pass
         cached = cache.get(d.code)
         if cached is not None and cached[0] == d.uuid:
             return cached[1]
@@ -957,19 +1105,112 @@ class Service:
         cache[d.code] = (d.uuid, m)
         return m
 
+    def _rules_cache(self) -> tuple[dict, Optional[_cidx.RulesState]]:
+        """The rules-masker cache of this thread and its state (v0.4.6, robust)."""
+        cache = getattr(self._tls, "rules", None)
+        if cache is None:
+            return self._rule_maskers, self._rule_state
+        return cache, getattr(self._tls, "rules_state", None)
+
     def _open_dossiers(self) -> list[Dossier]:
         """Every registered dossier, for a model-facing check. Fail closed: if ONE vault cannot be opened, its
-        values could no longer be checked, so the whole check fails (ShieldError ``vault_error``)."""
-        out = []
-        for code in self.registry.folders():
-            try:
-                out.append(self.registry.get(code))
-            except VaultError:
-                log.warning("RAGbase Shield: %s cannot be opened; the check fails closed", code)
-                raise ShieldError(f"Le coffre de {code} ne s'ouvre pas : vérification impossible, rien n'est "
-                                  "renvoyé. Lancez « ragbase-shield doctor » ou retirez ce dossier dans Shield Desk. "
-                                  f"(vault of {code} unreadable: failing closed)", "vault_error") from None
-        return out
+        values could no longer be checked, so the whole check fails (ShieldError ``vault_error``).
+
+        v0.4.6 (robust): the registry keeps the open list (one query when nothing changed), no longer one query and
+        one decryption per dossier at each check."""
+        try:
+            return self.registry.open_all()
+        except VaultError as exc:
+            code = getattr(exc, "dossier_code", None) or "DOSSIER_?"
+            log.warning("RAGbase Shield: %s cannot be opened; the check fails closed", code)
+            raise ShieldError(f"Le coffre de {code} ne s'ouvre pas : vérification impossible, rien n'est "
+                              "renvoyé. Lancez « ragbase-shield doctor » ou retirez ce dossier dans Shield Desk. "
+                              f"(vault of {code} unreadable: failing closed)", "vault_error") from None
+
+    # ---------------------------------------------------------------- last-check index (v0.4.6, robust)
+    def _ci_note(self, num: int) -> None:
+        """A dossier of this process changed (registry listener; any thread, never under the service lock)."""
+        code = f"DOSSIER_{num}"
+        with self._ci_lock:
+            self._ci_dirty.add(code)
+            states = list(self._ci_states)
+        for st in states:
+            st.note_change(code)
+
+    def _ci_ready(self, ds: list[Dossier]) -> Optional[_cidx.CanaryIndex]:
+        """The index when the last check uses it (``canary_index.MIN_DOSSIERS`` dossiers or more, or "on"); made at
+        the first use and kept up to date (this process: change notices; others: ``vault_log``; older versions:
+        a full check every second or more)."""
+        mode = self._ci_mode or _cidx.mode()
+        if mode == "off":
+            return None
+        index = self._ci
+        if index is None:
+            if mode != "on" and len(ds) < _cidx.MIN_DOSSIERS:
+                return None
+            with self._ci_build_lock:
+                index = self._ci
+                if index is None:
+                    index = _cidx.CanaryIndex()
+                    with self._ci_lock:
+                        self._ci_dirty = set()
+                    for d in ds:
+                        index.refresh(d)
+                    self._ci_removed = len(self.registry.removed)
+                    self._ci_swept = time.monotonic()
+                    self._ci = index
+                    return index
+        self._ci_sync(index, ds)
+        return index
+
+    def _ci_sync(self, index: _cidx.CanaryIndex, ds: list[Dossier]) -> list[Dossier]:
+        reg = self.registry
+        _listed, nums = reg.poll_changes()
+        with self._ci_lock:
+            dirty, self._ci_dirty = self._ci_dirty, set()
+            states = list(self._ci_states)
+        if nums:
+            for n in nums:
+                code = f"DOSSIER_{n}"
+                dirty.add(code)
+                for st in states:
+                    st.note_change(code)
+        now = time.monotonic()
+        if nums is None or now - self._ci_swept >= self._ci_every:
+            # every vault: a change made by another process that writes no vault_log (an older version)
+            t0 = time.perf_counter()
+            reg.refresh_list()
+            ds = self._open_dossiers()
+            for d in ds:
+                entry = index.entries.get(d.code)
+                try:
+                    if entry is not None and d._db._conn is None and not d._db._closed:
+                        # parked (more vaults than stay open): its files tell whether it changed, without opening it
+                        same = not d._db.parked_changed()
+                    else:
+                        same = entry is not None and entry.rev == d.revision[1] \
+                            and entry.drev == d.directory_revision()
+                except Exception:  # noqa: BLE001 - read again below (scanned every time if it keeps failing)
+                    same = False
+                if not same:
+                    dirty.add(d.code)
+                    for st in states:
+                        st.note_change(d.code)
+            self._ci_swept = time.monotonic()
+            self._ci_every = max(1.0, 50.0 * (time.perf_counter() - t0))
+        removed = reg.removed[self._ci_removed:]
+        self._ci_removed += len(removed)
+        for n in removed:
+            code = f"DOSSIER_{n}"
+            index.forget(code)
+            dirty.discard(code)
+            for st in states:
+                st.forget(code)
+        for code in sorted(dirty):
+            d = reg.opened(int(code.split("_")[1]))
+            if d is not None:
+                index.refresh(d)
+        return ds
 
     @staticmethod
     def _version(d: Dossier) -> Any:
@@ -1228,28 +1469,37 @@ class Service:
         prep: Optional[ScanPrep] = None
         prose = self._prose_judge(text, primary)
         law_cache: dict = {}  # round 2 (refs): the law-name intervals of the current text, built once
-        for d in self._open_dossiers():
-            if not d.all():
-                continue
-            if prep is None:
-                prep = prepare_scan(text)
-            hits = self._leftovers(d, text, prep)
-            if hits:
-                hits = _outside_english_law(text, hits, primary, law_cache)
-            own = primary is not None and d.code == primary.code
-            no_mint: frozenset = frozenset()
-            if hits and primary is not None and not own:
-                hits = [h for h in hits if self._foreign_hit(d, text, h, prose)]
-                no_mint = self._capital_only(text, hits, prose) if hits else no_mint
-            elif hits and own:
-                hits = [h for h in hits if not self._own_lower_word(d, text, h, prose)]
-            if hits:
-                log.warning("RAGbase Shield: %d leftover value(s) of %s replaced in an output", len(hits), d.code)
-                text, edits = self._redact(text, hits, d, own=own, mint_into=primary, no_mint=no_mint)
-                replaced.update(h.kind for h in hits)
-                if steps is not None:
-                    steps.append(_edits_alignment(edits))
-                prep = None  # the text changed: prepare it again for the next dossier
+        walk = _CanaryWalk(self, text, primary, refine=True)  # v0.4.6 (robust): only the dossiers that can hit
+        try:
+            for d in walk:
+                if not d.all():
+                    continue
+                if prep is None:
+                    prep = walk.prep(text)
+                hits = self._leftovers(d, text, prep)
+                if hits:
+                    hits = _outside_english_law(text, hits, primary, law_cache)
+                own = primary is not None and d.code == primary.code
+                no_mint: frozenset = frozenset()
+                if hits and primary is not None and not own:
+                    hits = [h for h in hits if self._foreign_hit(d, text, h, prose)]
+                    no_mint = self._capital_only(text, hits, prose) if hits else no_mint
+                elif hits and own:
+                    hits = [h for h in hits if not self._own_lower_word(d, text, h, prose)]
+                if hits:
+                    log.warning("RAGbase Shield: %d leftover value(s) of %s replaced in an output", len(hits),
+                                d.code)
+                    text, edits = self._redact(text, hits, d, own=own, mint_into=primary, no_mint=no_mint)
+                    replaced.update(h.kind for h in hits)
+                    if steps is not None:
+                        steps.append(_edits_alignment(edits))
+                    prep = None  # the text changed: prepare it again for the next dossier
+                    walk.text_changed(text, d.num)
+        except BaseException:
+            walk.abort()
+            raise
+        finally:
+            walk.finish()
         return text, steps, replaced
 
     def _has_registered(self, text: str, primary: Optional[Dossier] = None) -> bool:
@@ -1262,19 +1512,27 @@ class Service:
         text = _nfc(text)
         prep: Optional[ScanPrep] = None
         prose = self._prose_judge(text, primary)
-        for d in self._open_dossiers():
-            if not d.all():
-                continue
-            if prep is None:
-                prep = prepare_scan(text)
-            hits = self._leftovers(d, text, prep)
-            if hits and primary is not None and d.code != primary.code:
-                hits = [h for h in hits if self._foreign_hit(d, text, h, prose)]
-            elif hits and primary is not None:
-                hits = [h for h in hits if not self._own_lower_word(d, text, h, prose)]
-            if hits:
-                return True
-        return False
+        walk = _CanaryWalk(self, text, primary, refine=True)  # v0.4.6 (robust): only the dossiers that can hit
+        try:
+            for d in walk:
+                if not d.all():
+                    continue
+                if prep is None:
+                    prep = walk.prep(text)
+                hits = self._leftovers(d, text, prep)
+                if hits and primary is not None and d.code != primary.code:
+                    hits = [h for h in hits if self._foreign_hit(d, text, h, prose)]
+                elif hits and primary is not None:
+                    hits = [h for h in hits if not self._own_lower_word(d, text, h, prose)]
+                if hits:
+                    walk.stop(d.num)
+                    return True
+            return False
+        except BaseException:
+            walk.abort()
+            raise
+        finally:
+            walk.finish()
 
     def _context_dossier(self) -> Optional[Dossier]:
         """The dossier set by :func:`output_dossier` around the current call, if any (and still registered)."""
@@ -1287,8 +1545,15 @@ class Service:
             return None
 
     def _guard_epoch(self) -> tuple:
-        """Revisions of every dossier: a cached document is guarded again when one of them changed."""
-        return tuple((d.code, d.revision) for d in self._open_dossiers())
+        """Revisions of every dossier: a cached document is guarded again when one of them changed.
+
+        v0.4.6 (robust): with the last-check index, a count of the changes it saw and the version of the list of
+        dossiers stand for the revisions (the same equality, without one query per dossier)."""
+        ds = self._open_dossiers()
+        index = self._ci_ready(ds)
+        if index is not None:
+            return ("ci", self.registry.list_version(), index.gen)
+        return tuple((d.code, d.revision) for d in ds)
 
     def _guard_many(self, items: list[str], primary: Optional[Dossier] = None) -> list[str]:
         """``_guard`` on many short strings at once (one canary pass per dossier)."""
@@ -2041,12 +2306,19 @@ class Service:
                 return []
             out: list[dict] = []
             prep: Optional[ScanPrep] = None
-            for d in self._open_dossiers():
-                if not d.all():
-                    continue
-                if prep is None:
-                    prep = prepare_scan(text)
-                out.extend(self._registered_in(d, text, prep))
+            walk = _CanaryWalk(self, text, None, refine=False)  # v0.4.6 (robust)
+            try:
+                for d in walk:
+                    if not d.all():
+                        continue
+                    if prep is None:
+                        prep = walk.prep(text)
+                    out.extend(self._registered_in(d, text, prep))
+            except BaseException:
+                walk.abort()
+                raise
+            finally:
+                walk.finish()
             return out
 
     @_guarded("has_registered")
@@ -2124,14 +2396,21 @@ class Service:
                 return text, []
             ranked = []
             prep: Optional[ScanPrep] = None
-            for d in self._open_dossiers():
-                if not d.all():
-                    continue
-                if prep is None:
-                    prep = prepare_scan(text)
-                hits = self._leftovers(d, text, prep)
-                if hits:
-                    ranked.append((len(hits), d))
+            walk = _CanaryWalk(self, text, None, refine=False)  # v0.4.6 (robust)
+            try:
+                for d in walk:
+                    if not d.all():
+                        continue
+                    if prep is None:
+                        prep = walk.prep(text)
+                    hits = self._leftovers(d, text, prep)
+                    if hits:
+                        ranked.append((len(hits), d))
+            except BaseException:
+                walk.abort()
+                raise
+            finally:
+                walk.finish()
             if not ranked:
                 return text, []
             ranked.sort(key=lambda x: (-x[0], x[1].num))
@@ -3153,6 +3432,9 @@ class Service:
             if self._stop.is_set():
                 raise _Stopped()
             self._tls.rules = {}
+            self._tls.rules_state = _cidx.RulesState()  # v0.4.6 (robust): what this reading's last checks did
+            with self._ci_lock:
+                self._ci_states.append(self._tls.rules_state)
             job.state = "reading"
             job.started = time.monotonic()
             job.step()
@@ -3254,6 +3536,12 @@ class Service:
             _log_failure("background reading", exc)
         finally:
             self._tls.rules = None
+            state = getattr(self._tls, "rules_state", None)
+            self._tls.rules_state = None
+            if state is not None:
+                with self._ci_lock:
+                    if state in self._ci_states:
+                        self._ci_states.remove(state)
             job.finished.set()
             if entered:
                 self._gate_leave(job)
