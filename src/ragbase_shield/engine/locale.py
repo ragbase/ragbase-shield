@@ -684,12 +684,30 @@ _RANK_TITLES_EN = frozenset({"corporal", "cpl", "major", "maj", "general", "gen"
                              "det", "counsel"})
 
 
-def _rank_noun(word: str, b: "Bundle") -> bool:
-    from . import en_cross_guard  # local: en_cross_guard imports this module
-
+def _rank_noun(word: str, b: "Bundle", _nouns: frozenset = frozenset("""
+    punishment punishments crime crimes offence offences offense offenses incident incidents accident accidents
+    trauma injury injuries surgery works project projects shareholder shareholders hazard hazards change changes
+    amendment amendments event events decision decisions issue issues concern concerns risk risks breach breaches
+    defect defects default defaults repair repairs maintenance alteration alterations modification modifications
+    assembly counsel meeting meetings terms conditions provisions principles partner partners manager managers
+    ledger election elections data division comment comments rules regulation regulations obligations damages
+    release practice order orders measures remarks background information secretary secretariat staff public
+    interest licence license warranty warranties liability indemnity matters notes note overview requirements scope
+    sector law life property parties party company companies limited equity placement key keys hearing session
+    client clients bank banking label fund funds investment investments prosecution nuisance individuals persons
+    entity entities plan agreement agreements services service copy file lease policy class schedule list record
+    records franchise account accounts netting trust servicer contract contracts document documents training safety
+    fees table court courts sale sales statement statements report reports duties duty powers power responsibilities
+    functions function role roles position positions appointment appointments elect designate emeritus
+""".split())) -> bool:
+    """``word`` after a rank word makes a common phrase of legal English, no person ("Corporal Punishment", "Major
+    Crimes", "Private Sector", "General Assembly", "Master Plan"). Fix of the round 3 review (L06): a closed list of
+    the nouns that follow a rank word in legal and business English, in place of every word of the public
+    dictionary. A surname that is also a dictionary word ("Major <surname>") is a person again; a word that is a
+    first name or a surname-like common word is never such a noun."""
     low = _low(word)
     return word[:1].isupper() and not word.isupper() and low not in b.all_first_names \
-        and low not in b.common_words and en_cross_guard.dictionary_word(low)
+        and low not in b.common_words and low not in b.surname_role and low in _nouns
 # 0.4.5 (close-out of round 2, N9): ordinal words that start US bank names ("Second ... Bank, N.A.")
 _ORDINAL_WORDS = frozenset({"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
                             "tenth", "eleventh", "twelfth"})
