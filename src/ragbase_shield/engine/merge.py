@@ -1857,7 +1857,7 @@ def _department_name(folded: list[str], L: Lists) -> bool:
 
 
 # 0.4.6 (English set): a determiner before a capitalised phrase makes it a defined term or a public body ("the
-# Divestment Business", "the Foreign and Commonwealth Office"), and the head word of a public body ends the name
+# Orchard Business", "the Harbour and Rivers Office"), and the head word of a public body ends the name
 _EN_DETERMINERS = frozenset({"the", "this", "that", "these", "those", "such", "said", "any", "each", "every", "a", "an",
                              "its", "their", "our", "his", "her", "your", "my"})
 _EN_PUBLIC_BODY_HEADS = frozenset({"office", "ministry", "department", "agency", "authority", "commission", "council",
@@ -1918,7 +1918,7 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
         return bool(set(signals) & ({"rule", "domain"} if L.dict_vocab else {"rule", "known", "domain"}))
     if L.dict_vocab and text and (_determiner_before(text, s) or folded[0] in _EN_DETERMINERS
                                   or any(f in _EN_PUBLIC_INSTITUTION_WORDS for f in folded)):
-        # 0.4.6 (English set): "the Lower Field", "The Partnership Agreement" (defined terms), "University Hospital
+        # 0.4.6 (English set): "the Lower Field", "The Orchard Agreement" (defined terms), "University Hospital
         # Dunbrook" (a public institution): ordinary words after a determiner need the rules or a domain
         return bool(set(signals) & {"rule", "domain"})
     if L.dict_vocab:
