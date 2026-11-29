@@ -145,7 +145,8 @@ def test_lower_case_part_of_a_longer_company_of_the_own_dossier_is_still_replace
 def test_lower_case_part_of_several_words_of_another_dossier_stays(svc_en):
     # "human rights" of "Human Rights Building, Strasbourg" and the whole value "Human Rights Watch Group" of ANOTHER
     # dossier: the words of this text, never minted
-    svc_en("first", orgs=["Human Rights Building, Strasbourg", "Respect For Human Rights"])
+    # (review fix M01: only for values that a model alone read; see test_v046_r3_precision.py for the client names)
+    svc_en("first", model_orgs=["Human Rights Building, Strasbourg", "Respect For Human Rights"])
     mine = svc_en("second", people=["Ysolde Okonedo"])
     svc = service.default()
     text = ("The court found that respect for human rights as defined in the Convention did not require a hearing "

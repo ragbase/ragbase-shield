@@ -1393,10 +1393,11 @@ class Service:
         if any(c.isspace() for c in word):
             # round 3 merge: a name of several words of the other dossier is replaced, unless it is written all in
             # lower case with ordinary English words only, in English prose ("human rights" of "Human Rights
-            # Building, Strasbourg", "a widowed mother's allowance"), as a one-word value since 0.4.5 round 2 (B3).
-            # In the text's own dossier such a phrase stays replaced (``_own_lower_word``: "firth mercantile" of the
-            # client "Firth Mercantile Limited")
-            return not self._lower_common_word(text, sp, prose)
+            # Building, Strasbourg", "a widowed mother's allowance"). Review fix M01: only when every value of the
+            # other dossier that holds these words is a find of the model alone, as in the text's own dossier
+            # (``_own_lower_word``). A value of the rules or of the user is a client name also in small letters
+            # ("firth mercantile" of the client "Firth Mercantile Limited" of another matter is still replaced)
+            return not (self._lower_common_word(text, sp, prose) and self._model_only_hit(d, sp))
         if self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word))):
             # the whole registered value
             return not self._lower_common_word(text, sp, prose)
@@ -1410,16 +1411,62 @@ class Service:
         if not _strong_name_word(folded):
             return False
         if prose is not None and prose.english():
-            # round 3 merge (English text): a word of the English word lists of Shield (days and months, function
-            # words, common words, places, legal and role words) that is only PART of a name of the other dossier
-            # ("Thursday" of a misread "Thursday's Brigham") is no distinctive name word either: the lists above are
-            # the French ones
-            from .engine import en_people_r2 as enr2
+            # English text: the lists of ``_strong_name_word`` are the French ones. Round 3 merge, narrowed by the
+            # review fix M02: a day, a month or a function word of English that is only PART of a name of the other
+            # dossier ("Thursday" of a misread "Thursday's Brigham") is no distinctive name word. A word of the
+            # first names, of the surname-like common words ("Baker", "Stone") or of the places stays one: a part
+            # of a client name of one dossier is still replaced in another dossier.
+            from .engine import en_cross_guard as cg
             from .engine import locale as lc
 
-            if enr2._english_word(folded, lc.bundle("en")):
+            b = lc.bundle("en")
+            if folded in b.months_days or folded in b.stopwords:
+                return False
+            if folded in b.all_first_names or folded in b.common_words or folded in b.places:
+                return True
+            # round 3, precision step: an ordinary word of the public English dictionary (no first name, no
+            # frequent surname) that is part ONLY of values made of ordinary English words, AND that stands in a
+            # Title Case run of this text ("National Identification Number", "Personal Information", "Action
+            # Required"): "Personal" of a misread "Personal Brand Management", "Identification" of "Song
+            # Identification" were replaced in every form of the dossiers read after them. One distinctive word,
+            # first name, surname-like word or place in the value keeps every part of it replaced ("Personal" of
+            # "Personal Brakevald Advisers"); mid-sentence the capital says "name" and the word is replaced ("the
+            # Firth account" of "Firth Mercantile Limited"); the whole value is always replaced
+            from .engine import en_precision as enprec
+
+            if cg.dictionary_word(folded) and enprec.in_title_run(text, sp.start, sp.end) \
+                    and self._plain_word_owners(d, sp):
                 return False
         return True
+
+    @staticmethod
+    def _plain_word_owners(d: Dossier, sp: Span) -> bool:
+        """Round 3, precision step: every value of ``d`` of the hit's kind that holds the word of the hit is made
+        only of ordinary English words (``en_precision.ordinary_word``; legal forms left out), and there is one at
+        least. False as soon as one owner holds a distinctive word, a first name, a surname-like word or a place."""
+        from .engine import en_precision as enprec
+        from .engine import locale as lc
+        from .engine.normalize import phrase_tokens
+
+        toks = tuple(phrase_tokens(sp.value))
+        if len(toks) != 1:
+            return False
+        b = lc.bundle("en")
+        owners = 0
+        for e in d.all():
+            if e.kind != sp.kind:
+                continue
+            et = tuple(phrase_tokens(e.value))
+            if toks[0] not in et:
+                continue
+            for w in et:
+                if w in b.legal_forms or w.isdigit():
+                    continue
+                if (w in b.all_first_names and w not in b.vocab) or w in b.common_words or w in b.places \
+                        or not enprec.ordinary_word(w):
+                    return False
+            owners += 1
+        return owners > 0
 
     @staticmethod
     def _lower_common_word(text: str, sp: Span, prose) -> bool:

@@ -37,6 +37,7 @@ from . import en_model_legal as eml
 from . import en_orgs
 from . import en_people as enp
 from . import en_people_r2 as enr2
+from . import en_precision as enprec  # 0.4.6 round 3, precision step
 from . import en_short_names as ens  # 0.4.5 round 3 (lane pii)
 from . import locale as lc
 from . import merge as mg
@@ -1870,6 +1871,9 @@ class Masker:
             rule_cands = self._t5_rules(text, rule_cands, cover)  # v0.4 (T5): readings the dossier refutes
             rule_cands = self._en_r2_rule_names(text, rule_cands, protected, code_like)  # v0.4.5 r2
             rule_cands = self._en_r3_short_names(text, rule_cands, protected, code_like)  # round 3 (pii)
+            # round 3, precision step: a Title Case title of ordinary words, a gender word, "IDs": no name
+            rule_cands = [c for c in rule_cands
+                          if not enprec.rule_not_a_name(text, c.start, c.end, c.kind, c.rule)]
         # 0.4.5 round 3 (pii, English): a name pair with no cue is the weakest rule; it yields to every model find
         pairs = [c for c in rule_cands if c.rule == "short_pair"] if lang == "en" else []
         if pairs:
@@ -1877,6 +1881,9 @@ class Masker:
         cands.extend(rule_cands)
         ner_cands = [c for c in self._ner_candidates(text, protected, rule_cands, regex_cands, lang, ents)
                      if not code_like.overlaps(c.start, c.end)]
+        if lang == "en" and ner_cands:
+            # round 3, precision step: a gender word alone that only a model read as a name
+            ner_cands = [c for c in ner_cands if not enprec.model_not_a_name(text, c.start, c.end, c.kind)]
         superseded: list[_Cand] = []
         if lang == "en" and any(c.dropped for c in rule_cands):
             # 0.4.6 (English set): rule names that a model address replaced (a street read as a name) are gone
