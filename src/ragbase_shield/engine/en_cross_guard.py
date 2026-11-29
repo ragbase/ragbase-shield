@@ -217,22 +217,40 @@ def lower_common_word(surface: str) -> bool:
     return dictionary_word(fold_word(surface))
 
 
+_LEAD_ARTICLES = frozenset({"a", "an", "the"})
+_HYPHENS_RE = re.compile(r"[-‐‑]")
+_POSSESSIVE_RE = re.compile(r"['’]s$")
+
+
 def lower_common_phrase(surface: str) -> bool:
     """Round 3 merge: :func:`lower_common_word` for one word or more. Every word is written all in lower case and is
     an ordinary English word ("human rights", "a widowed mother's allowance", "police"; not "acme tregwynt"). A
-    possessive "'s" and the parts of a hyphenated word are read as their words ("mother's", "human-rights")."""
+    possessive "'s" and the parts of a hyphenated word are read as their words ("mother's", "human-rights"). A short
+    function word counts only inside a phrase ("respect for human rights"), and an article only as the first word
+    of a phrase of two words or more (review fix M16: "a widowed mother's allowance"; never "a" or "the" alone, and
+    never as the last word). A word with an empty hyphen part ("--word--", "word-") is no ordinary word."""
     if not surface or surface != surface.lower():
         return False
     words = surface.split()
     if not words or len(words) > 8:
         return False
     stop = lc.bundle("en").stopwords
+    many = len(words) > 1
     for i, w in enumerate(words):
-        w = re.sub(r"['’]s$", "", w)
-        parts = [p for p in re.split(r"[-‐‑]", w) if p]
-        if not parts or not all(p.isalpha() and (dictionary_word(fold_word(p)) or (
-                len(words) > 1 and 0 < i < len(words) - 1 and fold_word(p) in stop)) for p in parts):
-            return False  # a short function word only inside a phrase ("respect for human rights")
+        parts = _HYPHENS_RE.split(_POSSESSIVE_RE.sub("", w))
+        if not all(parts):
+            return False
+        for p in parts:
+            if not p.isalpha():
+                return False
+            f = fold_word(p)
+            if dictionary_word(f):
+                continue
+            if many and 0 < i < len(words) - 1 and f in stop:
+                continue  # a short function word only inside a phrase ("respect for human rights")
+            if many and i == 0 and f in _LEAD_ARTICLES:
+                continue  # review fix M16: a leading article
+            return False
     return True
 
 

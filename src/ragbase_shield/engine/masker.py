@@ -54,6 +54,16 @@ __all__ = ["Masker", "entity_norm", "escape_codes", "canonical_codes", "code_lik
 
 log = logging.getLogger(__name__)
 
+#: Review fix N05: what ``MaskResult.ner`` says for a text whose model call (or its merge) raised an error: the
+#: text got the rules only. ``ner_failed_calls()`` counts such calls of this process (``Service.status`` shows it).
+NER_FAILED = "failed: rules only"
+_NER_FAILED_CALLS = [0]
+
+
+def ner_failed_calls() -> int:
+    """How many mask calls of this process got the rules only because the model call failed (review fix N05)."""
+    return _NER_FAILED_CALLS[0]
+
 RANK = {"regex": 0, "dictionary": 1, "rule": 2, "ner": 3}
 _FALLBACK_RANK = 4  # a candidate that a longer or better name replaced: used only where nothing else is
 _NAME_KINDS = ("PERSON", "ORG")
@@ -670,6 +680,7 @@ class Masker:
         self._backend: Optional[nr.NerBackend] = None
         self._backend_tried = False
         self._ner_skipped = False
+        self._ner_failed = False  # review fix N05: the model call of the last mask call raised an error
         self._ner_name = ""  # 0.4.6: the backend or English model set of the last NER call
         self._watch: list[tuple[int, int, str, str]] = []  # v0.3 (S7): review-step finds of the last mask call
         if replacement not in ("codes", "synthetic"):
@@ -717,7 +728,13 @@ class Masker:
 
     @property
     def mode(self) -> str:
-        """"rules", "rules+ner" (a plugged function) or "rules+ner:<backend>", with "+synthetic" in synthetic mode."""
+        """"rules", "rules+ner" (a plugged function) or "rules+ner:<backend>", with "+synthetic" in synthetic mode.
+
+        ``<backend>`` is the model of the setting ``ner_model`` ("auto", "fastino", "urchade", "spacy"): it reads
+        every text that is not English. "+en:<members>" follows when the English model set is installed: English
+        text is then read by that set, whatever ``ner_model`` says (review item N19: the choice of a model applies
+        to the multilingual member; it never replaces the English set on English text). Which of the two read one
+        text is in ``MaskResult.ner`` of that call."""
         if not self.use_ner:
             base = "rules"
         elif self._ner_fn is not None:
@@ -1600,6 +1617,7 @@ class Masker:
                         regex: list[_Cand] = (), lang: str = "fr", ents: list[Entity] = ()) -> list[_Cand]:
         """Candidates from the optional NER: the plugged function (v0.1 path, legacy guards) or the loaded backend
         (v0.2: ``ner.run_ner`` then ``merge.merge_ner`` with the rule and structured spans of this text)."""
+        self._ner_failed = False
         if not self.use_ner:
             return []
         if self._ner_fn is None:
@@ -1609,6 +1627,7 @@ class Masker:
             raw = self._ner_fn(text)
         except Exception as exc:  # NER is optional: never fail the masking because of it
             log.warning("RAGbase Shield: NER failed (%s); rules only", type(exc).__name__)
+            self._note_ner_failure()
             return []
         for s, e, kind in raw:
             if kind not in _NAME_KINDS or not 0 <= s < e <= len(text):
@@ -1636,6 +1655,13 @@ class Masker:
                 continue
             out.append(_Cand(s, e, kind, "ner", 1))
         return out
+
+    def _note_ner_failure(self) -> None:
+        """Review fix N05: the model call of this text failed, so the text gets the rules only. The result of the
+        call says so (``MaskResult.ner`` = ``NER_FAILED``) and the process count goes up. The caller has logged the
+        warning (the name of the error only, never text)."""
+        self._ner_failed = True
+        _NER_FAILED_CALLS[0] += 1
 
     def _backend_candidates(self, text: str, protected: det.IntervalSet, rules: list[_Cand], regex: list[_Cand],
                             lang: str, ents: list[Entity]) -> list[_Cand]:
@@ -1667,6 +1693,7 @@ class Masker:
         except Exception as exc:  # noqa: BLE001 - NER is optional: never fail the masking because of it
             name = en_set.name if en_set is not None else backend.name
             log.warning("RAGbase Shield: NER backend %s failed (%s); rules only", name, type(exc).__name__)
+            self._note_ner_failure()
             return []
         if not spans:
             return []
@@ -1687,6 +1714,7 @@ class Masker:
                                       known_values=known_values)
         except Exception as exc:  # noqa: BLE001
             log.warning("RAGbase Shield: NER merge failed (%s); rules only", type(exc).__name__)
+            self._note_ner_failure()
             return []
         try:  # v0.3 (S7): the model finds the merge never masks on its own, for the review step
             self._watch = [(w.start, w.end, w.kind, w.label)
@@ -1695,11 +1723,7 @@ class Masker:
         except Exception:  # noqa: BLE001 - the watch list is an aid, never a masking failure
             self._watch = []
         # 0.4.6 (English set): a model address that holds a detector's address widens that detector span to it
-        for m in merged:
-            if m.origin == "extend":
-                for c in regex:
-                    if c.kind == "ADDRESS" and m.start <= c.start and c.end <= m.end:
-                        c.start, c.end = min(c.start, m.start), max(c.end, m.end)
+        self._en_widen_addresses(text, [m for m in merged if m.origin == "extend"], regex)
         # 0.4.6 (English set): a model address replaces the rule names read on its street name
         drop = {(m.start, m.end, m.kind) for m in merged if m.origin == "supersede"}
         if drop:
@@ -1714,6 +1738,50 @@ class Masker:
         # 0.4.5 (English): role labels, court words and rule citations the model read as names stay clear
         out = eml.filter_model_cands(text, out, self._en_legal_spans(text))
         return self._t9_gate(text, out)
+
+    def _en_widen_addresses(self, text: str, extends: list, regex: list[_Cand]) -> None:
+        """0.4.6 (English set): each model address of ``extends`` (merge origin "extend") widens ONE detector
+        address that it holds to its own range. Review fix N09: the words that the model adds on each side go
+        through the filters of every model find first (a Shield code, a statutory instrument or EU act number,
+        a court name or a rule citation of ``en_model_legal``: such words are never made part of an address), and
+        when the model address holds two detector addresses only the first one is widened: the others stay inside
+        it, so two detector spans never get the same range."""
+        if not extends:
+            return
+        codes: Optional[list] = None
+        public: Optional[list] = None
+        legal: Optional[list] = None
+        for m in extends:
+            held = [c for c in regex if c.kind == "ADDRESS" and m.start <= c.start and c.end <= m.end]
+            if not held:
+                continue
+            first = min(held, key=lambda c: (c.start, -c.end))
+            added = [(a, b) for a, b in ((m.start, min(c.start for c in held)), (max(c.end for c in held), m.end))
+                     if a < b]
+            if codes is None:
+                codes = [(s, e) for s, e, _code in code_like_spans(text)]
+                public = eml.si_spans(text) + eml.eu_act_spans(text)
+                legal = self._en_legal_spans(text)
+            if any(eml._overlaps(codes, a, b) or eml._overlaps(public, a, b)
+                   or eml._overlaps_legal(text, a, b, legal) for a, b in added):
+                continue  # the detector address stays as the detector read it
+            first.start, first.end = m.start, m.end
+
+    @staticmethod
+    def _en_uncovered_pairs(pairs: list[_Cand], ner_cands: list[_Cand]) -> list[_Cand]:
+        """The name pairs (rule "short_pair") that no model find of ``ner_cands`` covers whole (review fix M04).
+        Review fix M17: one sorted pass of the model finds, not one scan of them per pair."""
+        if not pairs or not ner_cands:
+            return list(pairs)
+        spans = sorted((n.start, n.end) for n in ner_cands)
+        starts, max_ends = _prefix_max_ends(spans)
+        out = []
+        for p in pairs:
+            i = bisect.bisect_right(starts, p.start)  # the finds that start at or before the pair
+            if i and max_ends[i - 1] >= p.end:
+                continue
+            out.append(p)
+        return out
 
     def _en_legal_spans(self, text: str) -> list[tuple[int, int]]:
         """``en_model_legal.legal_spans`` of ``text``, computed once per text (English only)."""
@@ -1783,6 +1851,7 @@ class Masker:
     def _mask(self, text: str, keep_known_codes: bool, chat: Optional[bool]) -> MaskResult:
         self._chat_hint = chat if chat is None else bool(chat)
         self._watch = []  # v0.3 (S7): the review-step finds of this call
+        self._ner_failed = False
         self._seed_directory()  # v0.3 (S3): every full name of the dossier directory is known before the first mask
         ents, idx = self._index()
         lex = self._lexicon(ents)
@@ -1804,7 +1873,9 @@ class Masker:
         """Language and NER status of this mask call on the result (v0.2)."""
         res.language = self._lang
         res.watch = list(self._watch)  # v0.3 (S7): model finds for the review step, never masked on their own
-        if not self.use_ner:
+        if self._ner_failed:
+            res.ner = NER_FAILED  # review fix N05: the model call raised an error, this text got the rules only
+        elif not self.use_ner:
             res.ner = ""
         elif self._ner_fn is not None:
             res.ner = "custom"
@@ -1890,23 +1961,35 @@ class Masker:
             superseded = [c for c in rule_cands if c.dropped]
             rule_cands = [c for c in rule_cands if not c.dropped]
             cands = [c for c in cands if not (c.source == "rule" and c.dropped)]
-        if pairs:
-            # round 3 merge: the name pairs come back after the model merge, where no model find overlaps them
-            pairs = [p for p in pairs if not any(n.start < p.end and p.start < n.end for n in ner_cands)]
-            rule_cands = rule_cands + pairs
-            cands.extend(pairs)
-        en_terms = en_orgs.defined_terms(text, lc.bundle("en")) if lang == "en" else None
-        if en_terms is not None:
-            # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name
-            en_terms.surnames = en_orgs.surnames_of(text, [*rule_cands, *ner_cands])
-            ner_cands = [c for c in ner_cands if not self._en_contract_word(text, c, en_terms)]  # v0.4.5 r2
+        back: list[_Cand] = []
         if superseded:
             # 0.4.6 (English set): a replaced rule name comes back when no model address (or detector address that
-            # a model address widened) holds it any more after the filters of the model finds
+            # a model address widened) holds it any more after the filters of the model finds. Review fix N09: it
+            # comes back BEFORE the surname set is built (the last filter of the model finds, below, drops person
+            # and company finds only, so the holders are the same before and after it)
             holders = [c for c in ner_cands if c.kind == "ADDRESS"] + [c for c in regex_cands if c.kind == "ADDRESS"]
             back = [c for c in superseded if not any(h.start <= c.start and c.end <= h.end for h in holders)]
             for c in back:
                 c.dropped = False
+        en_terms = en_orgs.defined_terms(text, lc.bundle("en")) if lang == "en" else None
+        if en_terms is not None:
+            # v0.4.5 r2: the surnames of the people the rules and the model read keep a one-word mention a name.
+            # The name pairs count where no model find covers them whole (the model finds are not yet filtered)
+            en_terms.surnames = en_orgs.surnames_of(
+                text, [*rule_cands, *self._en_uncovered_pairs(pairs, ner_cands), *back, *ner_cands])
+            ner_cands = [c for c in ner_cands if not self._en_contract_word(text, c, en_terms)]  # v0.4.5 r2
+        if lang == "en" and pairs:
+            # round 3 merge: the name pairs come back after the model merge. Review fix M04: a pair is dropped only
+            # when a model find that is KEPT (after the last filter of the model finds, above) covers it whole. A
+            # model find that holds one word of the pair, or one that a filter removed, no longer leaves the other
+            # word, or the whole name, readable: the pair comes back and ``_resolve`` decides between the two
+            pairs = self._en_uncovered_pairs(pairs, ner_cands)
+            rule_cands = rule_cands + pairs
+            cands.extend(pairs)
+            if en_terms is not None and pairs:
+                # the surnames of the pairs that came back count for the known names read below
+                en_terms.surnames = en_orgs.surnames_of(text, [*rule_cands, *back, *ner_cands])
+        if back:
             rule_cands.extend(back)
             cands.extend(back)
         cands.extend(ner_cands)

@@ -1267,6 +1267,27 @@ class Service:
         self._indexes[d.code] = (rev, index)
         return index
 
+    def _name_phrases(self, d: Dossier) -> dict:
+        """Review fix M17: the token sequences of the person and company values of ``d``, by token: ``{token:
+        [(kind, tokens, model_only), ...]}``, each value once under each of its tokens. Built at the first
+        small-letter hit that asks for it and kept with the index of the dossier version (``_index``), so a hit
+        no longer reads and splits every entity of the dossier."""
+        index = self._index(d)
+        phrases = index.get("phrases")
+        if phrases is None:
+            from .engine.normalize import phrase_tokens
+
+            phrases = {}
+            for e in d.all():
+                if e.kind not in ("PERSON", "ORG"):
+                    continue
+                et = tuple(phrase_tokens(e.value))
+                item = (e.kind, et, getattr(e, "source", "") == "ner")
+                for tok in dict.fromkeys(et):
+                    phrases.setdefault(tok, []).append(item)
+            index["phrases"] = phrases
+        return phrases
+
     def _entity_for(self, d: Dossier, kind: str, surface: str) -> Optional[Entity]:
         """Best-effort entity behind a surface form found by the canary (same engine key, or a unique surname).
 
@@ -1399,8 +1420,9 @@ class Service:
             # ("firth mercantile" of the client "Firth Mercantile Limited" of another matter is still replaced)
             return not (self._lower_common_word(text, sp, prose) and self._model_only_hit(d, sp))
         if self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, word))):
-            # the whole registered value
-            return not self._lower_common_word(text, sp, prose)
+            # the whole registered value. Review fix M08: one word in the strict sense only ("base"); a form with
+            # a hyphen or a possessive ("green-wood" of "Green Wood", "baker's") is a name written informally
+            return not self._lower_common_word(text, sp, prose, one_word=True)
         if sp.start > 0 and text[sp.start - 1] == "@":
             return True
         if not word[0].isupper():
@@ -1448,8 +1470,7 @@ class Service:
                 return False
         return True
 
-    @staticmethod
-    def _plain_word_owners(d: Dossier, sp: Span) -> bool:
+    def _plain_word_owners(self, d: Dossier, sp: Span) -> bool:
         """Round 3, precision step: every value of ``d`` of the hit's kind that holds the word of the hit is made
         only of ordinary English words (``en_precision.ordinary_word``; legal forms left out), and there is one at
         least. False as soon as one owner holds a distinctive word, a first name, a surname-like word or a place."""
@@ -1462,11 +1483,8 @@ class Service:
             return False
         b = lc.bundle("en")
         owners = 0
-        for e in d.all():
-            if e.kind != sp.kind:
-                continue
-            et = tuple(phrase_tokens(e.value))
-            if toks[0] not in et:
+        for kind, et, _model in self._name_phrases(d).get(toks[0], ()):  # review fix M17: the index of the dossier
+            if kind != sp.kind:
                 continue
             for w in et:
                 if w in b.legal_forms or w.isdigit():
@@ -1478,18 +1496,21 @@ class Service:
         return owners > 0
 
     @staticmethod
-    def _lower_common_word(text: str, sp: Span, prose) -> bool:
+    def _lower_common_word(text: str, sp: Span, prose, one_word: bool = False) -> bool:
         """0.4.5 round 2 (B3): a PERSON or ORG hit written as one lower-case ordinary English word ("base",
         "premium", never "tregwynt"), not a handle ("@base"), in English prose. English writes a name with a capital,
         so the canary leaves it: a word that a rule registered as a name by mistake ("Base salary") no longer
         spreads to the dossiers read after it. A lower-case word that is no ordinary English word is a name written
-        informally and is still replaced."""
+        informally and is still replaced. ``one_word`` (review fix M08): the strict reading of round 2, one word
+        of letters only; without it a possessive and a hyphenated word are read as their words."""
         if prose is None or sp.kind not in ("PERSON", "ORG"):
             return False
         if sp.start > 0 and text[sp.start - 1] == "@":
             return False
         from .engine import en_cross_guard as cg
 
+        if one_word:
+            return prose() and cg.lower_common_word(text[sp.start:sp.end])
         # round 3 merge: one word or more, each written in lower case and an ordinary English word
         return prose() and cg.lower_common_phrase(text[sp.start:sp.end])
 
@@ -1504,17 +1525,22 @@ class Service:
         if not word or not self._lower_common_word(text, sp, prose):
             return False
         if not any(c.isspace() for c in word) and self._whole_value(d, sp):
-            return True  # 0.4.5 round 2 (B3)
+            # 0.4.5 round 2 (B3): one word of letters only. Review fix M08: the form with a hyphen or a possessive
+            # of a one-word value ("green-wood", "baker's") is not left by this path, whoever read the value
+            from .engine import en_cross_guard as cg
+
+            return cg.lower_common_word(text[sp.start:sp.end])
         return self._model_only_hit(d, sp)  # round 3 merge: several words, or a part, of a value of the model only
 
     def _whole_value(self, d: Dossier, sp: Span) -> bool:
         """The hit is a whole registered value of ``d`` (the engine key of the value)."""
         return bool(self._index(d)["key"].get((sp.kind, _safe_norm(sp.kind, sp.value.strip()))))
 
-    @staticmethod
-    def _model_only_hit(d: Dossier, sp: Span) -> bool:
-        """Round 3 merge: every entity of ``d`` of the hit's kind whose name holds the words of the hit, in order,
-        is a find of the model alone (source "ner"), and there is one at least."""
+    def _model_only_hit(self, d: Dossier, sp: Span) -> bool:
+        """Round 3 merge: every person or company of ``d`` whose name holds the words of the hit, in order, is a
+        find of the model alone (source "ner"), and one at least has the hit's kind. Review fix M08: the owners of
+        BOTH name kinds are read (a client company "Harbour Light Limited" keeps "harbour light" replaced also
+        when a model read a person of those words). Review fix M17: from the index of the dossier."""
         from .engine.normalize import phrase_tokens
 
         toks = tuple(phrase_tokens(sp.value))
@@ -1522,14 +1548,12 @@ class Service:
             return False
         n = len(toks)
         owners = 0
-        for e in d.all():
-            if e.kind != sp.kind:
-                continue
-            et = tuple(phrase_tokens(e.value))
-            if any(et[i:i + n] == toks for i in range(len(et) - n + 1)):
-                if getattr(e, "source", "") != "ner":
+        for kind, et, model_only in self._name_phrases(d).get(toks[0], ()):
+            if n == 1 or any(et[i:i + n] == toks for i in range(len(et) - n + 1)):
+                if not model_only:
                     return False
-                owners += 1
+                if kind == sp.kind:
+                    owners += 1
         return owners > 0
 
     def _prose_judge(self, text: str, primary: Optional[Dossier]):
@@ -2452,6 +2476,19 @@ class Service:
                         "models_dir": st["models_dir"]}
         except Exception:  # noqa: BLE001 - status never fails on the optional layer
             ner_info = {"setting": "auto", "backend": None, "loaded": False, "models": {}}
+        # Review item N19: who reads English text. With the English model set installed it reads every English
+        # text, whatever the model setting says; the setting ("model_setting") picks the multilingual model, which
+        # reads the other languages (and English text when the English set is not installed).
+        try:
+            from .engine import ner_en as _ner_en
+
+            en_members = [m.model_key for m in _ner_en.active_members()] if _ner_en.installed() else []
+        except Exception:  # noqa: BLE001 - status never fails on the optional layer
+            en_members = []
+        ner_info["english_models"] = en_members
+        ner_info["english_text"] = "english_models" if en_members else "model_setting"
+        # Review fix N05: mask calls of this process that got the rules only because the model call failed
+        ner_info["failed_calls"] = _mk.ner_failed_calls()
         return {"version": __version__, "engine_mode": mode, "locale": config.locale(),
                 "language": config.language(), "ner": ner_info,
                 "dossiers": len(self.registry.folders()), "key_storage": self.registry.key_source,
@@ -3780,8 +3817,12 @@ class Service:
                     self._invalidate(d.code)
                 d.journal("mask", spans=len(res.spans), new_entities=len(res.new_entities),
                           synthetic=res.mode == "synthetic")
-            return {"masked": masked, "found": found, "counts": counts, "canary": sum(canary.values()),
-                    "mode": res.mode}
+            out = {"masked": masked, "found": found, "counts": counts, "canary": sum(canary.values()),
+                   "mode": res.mode}
+            if res.ner == _mk.NER_FAILED:
+                # review fix N05: the model call failed for this text (rules only). The key exists only then
+                out["ner"] = res.ner
+            return out
 
     @_guarded("set_dossier_setting")
     def set_dossier_setting(self, dossier_code: str, key: str, value: Optional[str]) -> dict:
