@@ -777,21 +777,23 @@ def _person_name_ok(words: list[str], strict_first: bool = True) -> bool:
 
 
 def _given_then_head(caps: list[str]) -> bool:
-    """Repair of the L32 fix: a name of 2 or 3 words whose last word alone is also the head word of a public body
-    ("a neighbour, <Given name> House", "the witness, <Given name> <Surname> House") stays a person when the words
-    before it have the shape of a name: a given name of the lexicon, or a word that is no English word, no place
-    and no adjective of nationality. A body named by an unknown town ("<Town> Council") then gets a PERSON code:
-    it stays masked."""
+    """Repair of the L32 fix: a name of 2 to 4 words with a word that is also the head word of a public body
+    ("a neighbour, <Given name> House", "the witness, <Given name> <Surname> House") stays a person when its first
+    word has the shape of a given name: a given name of the lexicon, or a word that is no English word, no place,
+    no public word and no adjective of nationality (second repair, independent check: only the first word is
+    tested, as the check asked). A body named by an unknown town ("<Town> Council", "<Town> Regional Court") then
+    gets a PERSON code: it stays masked. A known town keeps the body readable ("<known town> Regional Police")."""
     b = _bundle()
-    if not 2 <= len(caps) <= 3 or any(_low(w) in _PUBLIC_HEADS for w in caps[:-1]):
+    if not 2 <= len(caps) <= 4:
         return False
-    for w in caps[:-1]:
-        low = _low(w)
-        if low in b.all_first_names:
-            continue
-        if _english_word(w) or low in b.places or _TREATY_ADJ_LIKE.fullmatch(w) or _foreign_public_word(w):
-            return False
-    return True
+    first = caps[0]
+    low = _low(first)
+    if low in _PUBLIC_HEADS:
+        return False
+    if low in b.all_first_names:
+        return True
+    return not (_english_word(first) or low in b.places or _TREATY_ADJ_LIKE.fullmatch(first)
+                or _foreign_public_word(first))
 
 
 # Fix of the round 3 review (L32): the words for a court, a prosecution office or a ministry in the languages of
@@ -914,7 +916,7 @@ def _name_back(text: str, end: int, org: bool, max_words: int = 7) -> Optional[i
             start = m.start(1)
         elif org and (tok in ("&",) or tok.isdigit() or low in ("of", "and", "for", "the", "de", "du", "des", "der",
                                                                    "di", "y")):
-            pass  # a connector or a number inside a body name (review L22: "Kestrel 24 Media"): kept only when a
+            pass  # a connector or a number inside a body name (review L22: "Ravenel 24 Media"): kept only when a
             # capitalised word comes before it
         elif not org and low in _PARTICLES:
             pass
@@ -1164,17 +1166,18 @@ _POSSESSIVE_END_RE = re.compile(r"(?:['’]s|s['’]|['’])$")
 # adjective and are not adjectives of nationality of the list above ("the Yazidi family", "the Bedouin family").
 # Closed list of adjectives of a faith or of a people. A word that is also a frequent surname is NOT in this list
 # (repair of the fix): "the <Surname> family" stays masked. Such a word is a group word only before the plural
-# "families" (second list).
+# "families" (second list). Second repair (independent check): "roma", "romani" and "romany" are surnames too,
+# so they are group words only before "families".
 _GROUP_WORDS = frozenset("""
     yazidi yezidi sunni shia shiite shi'ite coptic bahai baha'i ahmadiyya rohingya uighur uyghur tibetan sinhalese
     tigrayan amazigh bedouin flemish walloon frisian sorbian bosniak pomak gagauz ossetian abkhazian circassian
     assyrian chaldean maronite mennonite amish quaker hasidic haredi sephardic hindu sikh buddhist zoroastrian
-    mormon protestant anglican lutheran pentecostal evangelical adventist romani romany sinti ashkali inuit
-    aboriginal indigenous kurdish
+    mormon protestant anglican lutheran pentecostal evangelical adventist sinti ashkali inuit aboriginal indigenous
+    kurdish
 """.split())
 _GROUP_WORDS_PLURAL = frozenset("""
     alevi druze ahmadi hazara pashtun hutu tutsi igbo yoruba oromo zulu xhosa maasai tuareg berber basque abkhaz
-    ashkenazi sephardi maori hmong
+    ashkenazi sephardi maori hmong roma romani romany
 """.split())
 
 
@@ -1369,8 +1372,8 @@ _KIND_NAMES_BEFORE_RE = re.compile(
 _MEMBER_WORDS = frozenset({"member", "members", "membership", "militant", "militants", "supporter", "supporters",
                            "leader", "leaders", "activist", "activists"})
 _MEMBER_RE = re.compile(_SP + r"+of" + _SP + r"+the" + _SP + r"+(?P<name>[A-Z]{2,}(?:[\-/][A-Z][\w]*)*)(?![\w])")
-# The expansion of an acronym in brackets: "the PKX (the Kestrel Workers' Party)", "the Dev-Kor (Revolutionary
-# Path)", "the Union of Kestrel Workers (UKW)".
+# The expansion of an acronym in brackets: "the PKX (the Ravenel Workers' Party)", "the Dev-Kor (Revolutionary
+# Path)", "the Union of Ravenel Workers (UKW)".
 _EXPANSION_RE = re.compile(r"" + _SP + r"*\((?:the" + _SP + r"+|[“\"])?(?P<exp>[A-Z][^()\n]{1,80}?)[”\"]?\)")
 # Head words of a public body: never masked as a private body (AMENDMENT_01 state-body list, the court words and the
 # public services of the Court's judgments).
@@ -1531,10 +1534,22 @@ _BUSINESS_MODS = frozenset({"news", "press", "travel", "advertising", "marketing
                             "estate", "rating", "detective", "modelling", "modeling"})
 
 
-def _state_body(mods, kind: str) -> bool:
+# Second repair of the L07 fix (independent check): the only words that may stand with a public modifier in an
+# apposition of a body of several states ("an intergovernmental organisation", "a regional international
+# organisation", "a specialised international organisation"). Any other word names the field of the body ("an
+# international relief organisation", "an international humanitarian organisation"): a private body, as before
+# the fix. Closed list of general words of international law.
+_STATE_BODY_MODS = frozenset(_PUBLIC_MODS | {"governmental", "multilateral", "specialised", "specialized",
+                                             "universal"})
+
+
+def _state_body(mods, kind: str, closed: bool = False) -> bool:
     """The words before a kind noun and the kind noun name a body of several states ("an intergovernmental
-    organisation"): a public modifier, a general kind word and no word of a private body."""
+    organisation"): a public modifier, a general kind word and no word of a private body. With ``closed`` (the
+    words of an apposition) every word must be one of ``_STATE_BODY_MODS``."""
     mods = {w.lower() for w in mods}
+    if closed and not mods <= _STATE_BODY_MODS:
+        return False
     return kind.lower() in _STATE_BODY_KINDS and bool(mods & _PUBLIC_MODS) \
         and not mods & ((_PRIVATE_MODS | _PRIVATE_KINDS | _ARMED_WORDS | _BUSINESS_MODS) - _STATE_BODY_KINDS)
 
@@ -1577,8 +1592,10 @@ def _orgs(text: str, out: list, words: list, prot=None) -> None:
                                                                           and (private or not one_word))
             if first in _ORG_NOT_NAMES or not _body_ok(name, strong=strong):
                 continue
-            if _known_acronym(name) or _public_mod_name(name):
+            if _known_acronym(name) or kind in _STATE_BODY_KINDS and not private and _public_mod_name(name):
                 continue  # review L07: "the organisation UNESCO", "the International ... Organization"
+            # (second repair of L07: after the kind word of a private body, "the foundation <name>", the name is
+            # never skipped as a body of states)
             found.append((s, e))
             x = _EXPANSION_RE.match(text, e)
             if x is not None and _body_ok(x.group("exp")):
@@ -1588,7 +1605,7 @@ def _orgs(text: str, out: list, words: list, prot=None) -> None:
             kind = m.group("kind").lower().split()[-1]
             if not (mods & _PRIVATE_MODS or kind in _PRIVATE_KINDS) or mods & {"public", "state", "governmental",
                                                                                 "statutory", "government"} \
-                    or _state_body(mods, kind):
+                    or _state_body(mods, kind, closed=True):
                 continue  # (review L07: "..., an intergovernmental organisation"; a private kind stays a body)
             e = m.start()
             acr = _ACR_BEFORE_RE.search(text, max(0, e - 48), e)
@@ -1599,7 +1616,10 @@ def _orgs(text: str, out: list, words: list, prot=None) -> None:
             s = _name_back(text, e, True, max_words=10)
             if s is None or s >= e:
                 continue
-            if _body_ok(text[s:e], strong=True) and not _known_acronym(text[s:e]) and not _public_mod_name(text[s:e]):
+            # (second repair of L07: the name is skipped as a body of states only before the kind word of such a
+            # body, never before "a charitable foundation" or "a shipping company")
+            if _body_ok(text[s:e], strong=True) and not _known_acronym(text[s:e]) \
+                    and not (kind in _STATE_BODY_KINDS and _public_mod_name(text[s:e])):
                 found.append((s, e))
                 if acr is not None:
                     a = re.search(r"[“\"]?(?P<a>[A-Z][A-Za-z]*[A-Z](?:[\-/][A-Z][\w]*)*)[”\"]?\)", acr.group(0))
@@ -1661,7 +1681,7 @@ def _orgs(text: str, out: list, words: list, prot=None) -> None:
         if x is not None and " " in text[s:e]:
             found.append((x.start("acr"), x.end("acr")))
     # every other use in the text of an acronym or a one-word name found here ("the PKX", "Dev-Kor"), and the
-    # expansion in brackets after such a use ("the PKX (the Kestrel Workers' Party)")
+    # expansion in brackets after such a use ("the PKX (the Ravenel Workers' Party)")
     short = {text[s:e] for s, e in found if " " not in text[s:e] and len(text[s:e]) >= 3}
     short = {x for x in short if not _known_acronym(x)}  # review L07: an acronym of public use is never spread
     found = [(s, e) for s, e in found if not _known_acronym(text[s:e])]
@@ -1726,7 +1746,7 @@ def _alias_of(alias: str, name: str) -> bool:
     a = alias.replace(" ", "")
     if alias[:1].isupper() and alias in name:
         # fix of the round 3 review (L17): not an ordinary word, a place or an acronym of public use alone
-        # ("Finance" of "<name> Finance", "Lyon" of "<name> Lyon", "EU" of "EU <name>"): that short name would be
+        # ("Finance" of "<name> Finance", "Toledo" of "<name> Toledo", "EU" of "EU <name>"): that short name would be
         # masked in the whole text. A declared short name that is the start of a word of the name stays an alias
         # (3 letters or more); a whole word of the name has no length rule.
         b = _bundle()
@@ -1867,7 +1887,7 @@ def _eu_addresses(text: str, out: list) -> None:
             nxt = text[p.end():p.end() + 1]
             low = " ".join(w.lower() for w in words)
             if parts > 1 and _COUNTRY_WORD_RE.fullmatch(seg) is not None:
-                break  # review L28: the country ends the address ("..., 53500 Lappeenranta, Finland, and ...")
+                break  # review L28: the country ends the address ("..., 67100 Kokkola, Finland, and ...")
             if nxt == "(":
                 c = re.compile(r"\(" + _SP + r"*([A-Z][\w ]{2,30}?)" + _SP + r"*\)").match(text, p.end())
                 if c is not None and c.group(1).strip().lower() in b.places:
@@ -2083,7 +2103,7 @@ def _eu_companies(text: str, out: list, prot=None) -> None:
         lows = [w for w in words if not w[:1].isupper() and w.lower() not in _NAME_CONNECTORS]
         form0 = m.group("form")
         if form0 == "NV" and "," in m.group("sep") and _state_code_place(text, s, m.end("form")):
-            continue  # review L16: "12 Larch Road, <Town>, NV 89501": the code of a State after a town
+            continue  # review L16: "12 Sorrel Road, <Town>, NV 99999": the code of a State after a town
         if form0 == "AG" and "," not in m.group("sep"):
             # review L16: "Advocate General <Surname> AG", "<Surname> AG's Opinion": the surname of an Advocate
             # General with the short form of the office after it, never a company. The surname is a person, as the

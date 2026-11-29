@@ -33,7 +33,7 @@ from . import locale as lc
 from .normalize import finditer_at, fold_word
 
 # The capitals and the small letters of the Latin alphabets of the EU languages (Latin-1 and Latin Extended-A), as in
-# ``en_legal_prose``: a second surname may start with a capital outside A to Z ("Ó Ceallaigh Élouard").
+# ``en_legal_prose``: a second surname may start with a capital outside A to Z ("Ó Fenlaigh Élouard").
 _UC = ("A-ZÀ-ÖØ-ÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ")
 _LC = ("a-zß-öø-ÿāăąćĉċčďđēĕėęěĝğġģĥħĩīĭįıĳĵķĸĺļľŀłńņňŉŋōŏőœŕŗřśŝşšţťŧũūŭůűųŵŷźżž")
 
@@ -413,8 +413,8 @@ _ABBREV_AFTER_RE = re.compile(r"\.[ \t]*(?:[A-Z]\.|§|\d|(?:Law|Code|Rules?|Proc
 # Round 3 (legal lane): the lower-case words that go on with a sentence ("According to", "Thereafter he", "Moreover,
 # the"): after initials with their full stop, an ordinary word followed by one of them starts a new sentence.
 # Fix of the round 3 review (L06): a comma, a semicolon, a colon or the end of the line after the word is no such sign
-# (a surname ends there as often: "signed by A.B. Thorn, the tenant", a signature line), and neither is a verb or a
-# preposition that follows a name ("J. Marsh was arrested", "J. Marsh of Leeds"). Only a word that hardly ever
+# (a surname ends there as often: "signed by R.Q. Thorn, the tenant", a signature line), and neither is a verb or a
+# preposition that follows a name ("J. Sedge was arrested", "J. Sedge of Brackenmoor"). Only a word that hardly ever
 # follows a surname is one: an article, a pronoun, "to".
 _SENTENCE_GOES_ON_RE = re.compile(r"[ \t]+(?:to|the|he|she|it|they|a|an|there|this|these|his|her|its|their)[ \t]")
 # A dictionary word with the ending of a past participle or of an abstract noun ("Corrected in this draft",

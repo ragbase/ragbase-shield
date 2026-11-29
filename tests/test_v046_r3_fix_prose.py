@@ -52,11 +52,11 @@ def test_l05_control_an_armed_group_with_its_acronym_is_still_masked():
 
 def test_l06_a_dictionary_word_surname_after_a_rank_is_a_person():
     b = lc.bundle("en")
-    for word in ("Glass", "Lamb", "Bishop"):
+    for word in ("Tallow", "Lamb", "Deacon"):
         assert not lc._rank_noun(word, b)
-    out, spans = _mask("Major Glass gave evidence on the second day. Corporal Lamb drove the vehicle.\n")
+    out, spans = _mask("Major Tallow gave evidence on the second day. Corporal Lamb drove the vehicle.\n")
     people = _values(spans)
-    assert "Glass" in people and "Lamb" in people
+    assert "Tallow" in people and "Lamb" in people
 
 
 def test_l06_control_a_rank_word_and_a_noun_of_legal_english_is_no_person():
@@ -72,19 +72,19 @@ def test_l06_control_a_rank_word_and_a_noun_of_legal_english_is_no_person():
 
 
 def test_l06_a_dictionary_word_surname_after_initials_before_a_comma_or_a_verb():
-    for text in ("The lease was signed by T.W. Glass, the tenant of the flat.\n",
-                 "On that day J.K. Glass was arrested by the police.\n",
-                 "The notice was served on behalf of the landlord by:\nT.W. Glass\n"):
+    for text in ("The lease was signed by R.Q. Tallow, the tenant of the flat.\n",
+                 "On that day J.K. Tallow was arrested by the police.\n",
+                 "The notice was served on behalf of the landlord by:\nR.Q. Tallow\n"):
         spans = enr2.dotted_initial_names(text)
-        assert [text[s:e] for s, e in spans] and all("Glass" in text[s:e] for s, e in spans), text
+        assert [text[s:e] for s, e in spans] and all("Tallow" in text[s:e] for s, e in spans), text
 
 
 def test_l06_control_a_new_sentence_after_initials_is_no_surname():
-    text = "Three of them were injured, including L.L. According to the medical report, L.L. had a bruise.\n"
+    text = "Three of them were injured, including Q.Z. According to the medical report, Q.Z. had a bruise.\n"
     assert not [text[s:e] for s, e in enr2.dotted_initial_names(text) if "According" in text[s:e]]
     for text in ("The draft is followed by Schedules A, B and C. Pagination in this copy matches the original.\n",
                  "The note was written by Ilmar Vrennock (brief) and T. Corrected in this draft: the second line.\n",
-                 "She runs the Commercial Banking P&L. Coverage is shared across the general accounts.\n",
+                 "She runs the Retail Lending P&L. Coverage is shared across the general accounts.\n",
                  "REPORT: Rising Cost for U.S. Households\n\nA new study was published.\n"):
         assert enr2.dotted_initial_names(text) == [], text
 
@@ -94,9 +94,9 @@ def test_l06_control_a_new_sentence_after_initials_is_no_surname():
 # --------------------------------------------------------------------------------------------------------------
 
 def test_m03_a_clause_number_before_initials_does_not_drop_the_person():
-    text = ("As recorded under clause 4.2 DM telephoned the office. DM stated that he saw the car. On 12.03 DM "
-            "left the house. His brother DM confirmed it.\n")
-    assert _rule(text, "PERSON").count("DM") == 4
+    text = ("As recorded under clause 4.2 QZ telephoned the office. QZ stated that he saw the car. On 12.03 QZ "
+            "left the house. His brother QZ confirmed it.\n")
+    assert _rule(text, "PERSON").count("QZ") == 4
 
 
 def test_m03_control_a_group_after_a_real_amount_is_a_measure():
@@ -122,15 +122,15 @@ def test_l12_two_or_three_capitals_after_a_courtesy_title():
 
 
 def test_l12_a_group_declared_after_a_person_word_is_that_person():
-    text = ("The applicant lived with her partner (\"DM\") in Lindau. DM telephoned the office twice. The police "
-            "questioned DM about the car.\n")
-    assert _rule(text, "PERSON").count("DM") >= 2
+    text = ("The applicant lived with her partner (\"QZ\") in Lindau. QZ telephoned the office twice. The police "
+            "questioned QZ about the car.\n")
+    assert _rule(text, "PERSON").count("QZ") >= 2
 
 
 def test_l12_control_a_declared_acronym_of_a_body_is_no_person():
-    text = ("The Data Liaison Panel (the \"DLP\") met in May. The DLP stated that the request was late. DLP "
+    text = ("The Data Quorum Panel (the \"DQP\") met in May. The DQP stated that the request was late. DQP "
             "confirmed the decision.\n")
-    assert "DLP" not in _rule(text, "PERSON")
+    assert "DQP" not in _rule(text, "PERSON")
 
 
 def test_l12_control_a_roman_numeral_after_a_title_is_no_person():
@@ -176,6 +176,30 @@ def test_l07_control_a_private_body_with_a_public_modifier_is_masked():
     assert enlp._public_mod_name("International Maritime Exchange Organization")
 
 
+def test_l07_a_private_kind_or_a_field_word_keeps_the_body_private():
+    # second repair (independent check): the name test of a body of states is not applied after the kind word of a
+    # private body, and an apposition of a body of states holds only general words of international law
+    for text, name in (
+        ("The foundation International Sarnowe Organisation paid the grant.\n", "International Sarnowe Organisation"),
+        ("International Kendrith Organisation, a charitable foundation, paid the grant.\n",
+         "International Kendrith Organisation"),
+        ("Varnock Relief, an international humanitarian organisation, sent a team.\n", "Varnock Relief"),
+        ("Corvenna Aid, a regional development organisation, opened an office.\n", "Corvenna Aid"),
+    ):
+        assert name in _rule(text, "ORG"), text
+        out, _spans_ = _mask(text)
+        assert name.split()[-2 if name.startswith("International") else 0] not in out, text
+
+
+def test_l07_control_a_body_of_states_in_an_apposition_stays_readable():
+    for text in ("The Zornvale Accord, a regional intergovernmental organisation, replied.\n",
+                 "The Merrowind Pact, a specialised international organisation, replied.\n",
+                 "The Ostrevald Union, an international organisation, replied.\n"):
+        assert _rule(text, "ORG") == [], text
+    # the name of a body of states after "the organisation" is still skipped
+    assert _rule("The organisation International Maritime Exchange Organization replied.\n", "ORG") == []
+
+
 # --------------------------------------------------------------------------------------------------------------
 # L08: an ordinary word after a kind noun
 # --------------------------------------------------------------------------------------------------------------
@@ -191,7 +215,7 @@ def test_l08_control_named_bodies_are_still_masked():
     text = ("He was charged with membership of an illegal armed organisation, the Ravenel Liberation Front (the "
             "RLF). He wrote for the newspaper Kuranta Pollna and joined the party Dev-Kor. The applicant was "
             "helped by an NGO, Fairtrial Watch, in 2030. The non-governmental organisation Lodestar and the "
-            "Rights Centre intervened.\n")
+            "Advice Unit intervened.\n")
     orgs = _rule(text, "ORG")
     assert "Lodestar" in orgs
     assert "Ravenel Liberation Front" in orgs and "RLF" in orgs
@@ -266,7 +290,7 @@ def test_l11_the_span_index_of_the_masker_is_accepted():
 def test_l17_an_ordinary_word_a_place_or_an_acronym_is_no_alias():
     assert not enlp._alias_of("Finance", "Velmarra Finance")
     assert not enlp._alias_of("EU", "EU Velmarra")
-    assert not enlp._alias_of("London", "Velmarra London")
+    assert not enlp._alias_of("Lubbock", "Velmarra Lubbock")
     assert not enlp._alias_of("Dr", "Druvenko Teknik")  # the start of a word needs 3 letters
     text = ("Velmarra Finance Oy ('Finance') brought an action. The Finance Committee of the Parliament and the "
             "Finance department were heard.\n")
@@ -296,9 +320,9 @@ def test_l17_control_a_declared_alias_that_is_the_start_of_a_word_of_the_name_is
 # --------------------------------------------------------------------------------------------------------------
 
 def test_l18_a_name_with_particles_before_the_street_is_no_part_of_the_address():
-    text = "The notice was sent to:\nJan van der Vrennock, Kerkstraat 12, 3089 KN Rotterdam, Netherlands\n"
+    text = "The notice was sent to:\nJan van der Vrennock, Kerkstraat 12, 9999 XZ Wendelvaart, Netherlands\n"
     spans = [text[s:e] for s, e in enlp.eu_address_spans(text)]
-    assert spans == ["Kerkstraat 12, 3089 KN Rotterdam, Netherlands"]
+    assert spans == ["Kerkstraat 12, 9999 XZ Wendelvaart, Netherlands"]
 
 
 def test_l18_a_year_and_an_ordinary_word_are_no_postcode_and_town():
@@ -307,11 +331,11 @@ def test_l18_a_year_and_an_ordinary_word_are_no_postcode_and_town():
 
 
 def test_l18_control_a_street_with_a_particle_and_a_postcode_like_a_year():
-    text = ("Its office is at 41, rue de la Gare, L-2710 Luxembourg, Luxembourg. The agent lives at Meir 14, "
-            "2000 Antwerpen, Belgium.\n")
+    text = ("Its office is at 41, rue de la Gare, L-2710 Vaudrange, Luxembourg. The agent lives at Meir 14, "
+            "2000 Hovelgem, Belgium.\n")
     spans = [text[s:e] for s, e in enlp.eu_address_spans(text)]
-    assert "41, rue de la Gare, L-2710 Luxembourg, Luxembourg" in spans
-    assert "Meir 14, 2000 Antwerpen, Belgium" in spans
+    assert "41, rue de la Gare, L-2710 Vaudrange, Luxembourg" in spans
+    assert "Meir 14, 2000 Hovelgem, Belgium" in spans
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -458,8 +482,8 @@ def test_l28_small_street_words_and_two_postcode_forms():
     assert _cue_addresses(text) == ["viale Quorinne 12, 20121 Milano, Italy"]
     text = "It has its registered office at Rua Vrennock 12, 1000-205 Lisboa, Portugal.\n"
     assert _cue_addresses(text) == ["Rua Vrennock 12, 1000-205 Lisboa, Portugal"]
-    text = "The applicant, residing at Teach Zeldane 4, Baile Quorinne, D02 X285, Ireland, replied.\n"
-    assert _cue_addresses(text) == ["Teach Zeldane 4, Baile Quorinne, D02 X285, Ireland"]
+    text = "The applicant, residing at Teach Zeldane 4, Baile Quorinne, X99 F6T2, Ireland, replied.\n"
+    assert _cue_addresses(text) == ["Teach Zeldane 4, Baile Quorinne, X99 F6T2, Ireland"]
 
 
 def test_l28_the_country_ends_the_address():
@@ -471,8 +495,8 @@ def test_l28_the_country_ends_the_address():
 
 
 def test_l28_control_us_and_uk_addresses_are_left_to_the_english_rules():
-    text = ("The tenant, residing at 1408 Fernhill Loop NE, Port Hadlow, WA 98258, replied. The agent is based "
-            "at 12 Ravenel Road, Leeds LS1 4AB.\n")
+    text = ("The tenant, residing at 1408 Fernhill Loop NE, Port Hadlow, WA 99999, replied. The agent is based "
+            "at 12 Ravenel Road, Brackenmoor ZZ1 9ZZ.\n")
     assert _cue_addresses(text) == []
 
 
@@ -523,7 +547,7 @@ def test_l16_the_surname_of_an_advocate_general_is_no_company():
 
 
 def test_l16_the_code_of_a_state_after_a_town_is_no_legal_form():
-    text = "The office is at 12 Sorrel Road, Hendervale, NV 89501. He lives in Marlowick, NV.\n"
+    text = "The office is at 12 Sorrel Road, Hendervale, NV 99999. He lives in Marlowick, NV.\n"
     assert _rule(text, "ORG") == []
 
 
@@ -555,8 +579,8 @@ def test_l19_control_a_letter_and_a_surname_after_a_rank_word_are_a_person():
     people = _rule(text, "PERSON")
     assert "A" in people and "B" in people and "M Gralendar" in people and "I Kessany" in people
     # a surname that is also a dictionary word, after the two rank words that are also adjectives
-    people = _rule("Major B Wood came. Private A Lamb came. Private A Kessany testified.\n", "PERSON")
-    assert people == ["B Wood", "A Lamb", "A Kessany"]
+    people = _rule("Major B Thorn came. Private A Lamb came. Private A Kessany testified.\n", "PERSON")
+    assert people == ["B Thorn", "A Lamb", "A Kessany"]
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -625,19 +649,19 @@ def test_l41_control_a_label_a_judge_and_a_citation_are_no_given_name():
 
 def test_l32_a_public_body_after_a_person_word_is_no_person():
     for text in (
-        "The prosecutor, Tribunale di Brescia, sent the file.\n",
+        "The prosecutor, Tribunale di Valdorsa, sent the file.\n",
         "The prosecutor, Landgericht Tavrekburg, sent the file.\n",
         "A witness, Monegasque Police, wrote to the court.\n",
-        "The officer, Lindau Regional Police, came at noon.\n",
+        "The officer, Lubbock Regional Police, came at noon.\n",
         "The applicants, Kazakhstani Olminsk, left the country.\n",
     ):
         assert _by_rule(text, "apposition") == [], text
 
 
 def test_l32_control_a_person_after_a_person_word_is_still_masked():
-    text = ("A neighbour, Zdenka Petrović, saw it. His brother, Christian Vossler, came. A neighbour, Ayla House, "
+    text = ("A neighbour, Zdenka Petrović, saw it. His brother, Cyprian Vossler, came. A neighbour, Ayla House, "
             "called the police.\n")
-    assert _by_rule(text, "apposition") == ["Zdenka Petrović", "Christian Vossler", "Ayla House"]
+    assert _by_rule(text, "apposition") == ["Zdenka Petrović", "Cyprian Vossler", "Ayla House"]
 
 
 def test_l32_control_an_unknown_given_name_before_a_surname_that_is_a_public_word_is_masked():
@@ -656,12 +680,35 @@ def test_l32_control_an_unknown_given_name_before_a_surname_that_is_a_public_wor
     assert _by_rule("The officer, Olminsk Police, came at noon.\n", "apposition") == ["Olminsk Police"]
 
 
+def test_l32_only_the_first_word_must_have_the_shape_of_a_given_name():
+    # second repair (independent check): the words after the first one are not tested, and a name of 4 words is read
+    for text, name in (
+        ("The witness, Zalvina Moss House, said that she saw the car.\n", "Zalvina Moss House"),
+        ("A neighbour, Zalvina Ysanne Olminsky House, called the police.\n", "Zalvina Ysanne Olminsky House"),
+    ):
+        assert _by_rule(text, "apposition") == [name], text
+        out, _spans_ = _mask(text)
+        assert "Zalvina" not in out and "Moss" not in out and "Olminsky" not in out, text
+    # an unknown town before a public body: a PERSON code, so the body stays masked (the cost the check accepted)
+    assert _by_rule("The officer, Olminsk District Police, came at noon.\n", "apposition") == [
+        "Olminsk District Police"]
+
+
+def test_l32_control_a_known_town_before_a_public_body_stays_readable():
+    for text in ("The prosecutor, Lubbock Regional Court, sent the file.\n",
+                 "The officer, Lubbock Police, came at noon.\n",
+                 "The prosecutor, Court Olminsky, sent the file.\n"):
+        assert _by_rule(text, "apposition") == [], text
+    out, _spans_ = _mask("The prosecutor, Lubbock Regional Court, sent the file.\n")
+    assert "Lubbock Regional Court" in out
+
+
 # --------------------------------------------------------------------------------------------------------------
 # L33: two lawyers are two persons, not one firm
 # --------------------------------------------------------------------------------------------------------------
 
 def test_l33_two_lawyers_after_represented_by_are_two_persons():
-    text = "The applicant was represented by Ayla Kessany and Leander Vrennock, lawyers practising in Leeds.\n"
+    text = "The applicant was represented by Ayla Kessany and Leander Vrennock, lawyers practising in Brackenmoor.\n"
     assert _rule(text, "ORG") == []
     assert _rule(text, "PERSON") == ["Ayla Kessany", "Leander Vrennock"]
     out, spans = _mask(text)
@@ -670,9 +717,9 @@ def test_l33_two_lawyers_after_represented_by_are_two_persons():
 
 
 def test_l33_control_a_firm_named_by_surnames_is_one_body():
-    text = "The others were represented by Kessany, Vrennock and Olminsky, solicitors in London.\n"
+    text = "The others were represented by Kessany, Vrennock and Olminsky, solicitors in Brackenmoor.\n"
     assert _rule(text, "ORG") == ["Kessany, Vrennock and Olminsky"]
-    text = "The applicant was represented by Vrennock and Olminsky, lawyers practising in Leeds.\n"
+    text = "The applicant was represented by Vrennock and Olminsky, lawyers practising in Brackenmoor.\n"
     assert _rule(text, "ORG") == ["Vrennock and Olminsky"]
 
 
@@ -706,10 +753,23 @@ def test_l34_control_a_group_word_that_is_also_a_surname_is_masked_before_family
     assert _by_rule(text, "family_name") == ["Zulu", "Berber", "Ashkenazi"]
     out, _spans_ = _mask(text)
     assert "Zulu" not in out and "Berber" not in out and "Ashkenazi" not in out
-    for word in ("zulu", "berber", "ashkenazi", "ahmadi", "basque", "alevi", "hazara", "sephardi"):
+    for word in ("zulu", "berber", "ashkenazi", "ahmadi", "basque", "alevi", "hazara", "sephardi", "romani", "romany"):
         assert word not in enlp._GROUP_WORDS
     # before the plural the word names the group
     assert _by_rule("The Zulu families of the district were heard.\n", "family_name") == []
+
+
+def test_l34_romany_is_a_surname_before_family():
+    # second repair (independent check): one more group word that is also a surname ("Romani" is read by the
+    # nationality test, as in 24b170b)
+    text = "The Romany family lived in Lindau. The Romany brothers stayed.\n"
+    assert _by_rule(text, "family_name") == ["Romany", "Romany"]
+    out, _spans_ = _mask(text)
+    assert "Romany" not in out
+
+
+def test_l34_control_romany_before_families_names_the_group():
+    assert _by_rule("The Romany families of the district were heard. The Yazidi family fled.\n", "family_name") == []
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -732,7 +792,7 @@ def test_l42_the_search_back_is_bounded():
 
 
 def test_l42_control_an_address_before_its_country_is_still_read():
-    text = "He has lived since 1999 at 41, avenue Halvick, L-2710 Luxembourg, Luxembourg.\n"
-    assert "41, avenue Halvick, L-2710 Luxembourg, Luxembourg" in [text[s:e] for s, e in enlp.eu_address_spans(text)]
+    text = "He has lived since 1999 at 41, avenue Halvick, L-2710 Vaudrange, Luxembourg.\n"
+    assert "41, avenue Halvick, L-2710 Vaudrange, Luxembourg" in [text[s:e] for s, e in enlp.eu_address_spans(text)]
     text = "The seller is Velmarra Oy, Sorvakatu 7, 67100 Kokkola, Finland.\n"
     assert "Sorvakatu 7, 67100 Kokkola, Finland" in [text[s:e] for s, e in enlp.eu_address_spans(text)]
