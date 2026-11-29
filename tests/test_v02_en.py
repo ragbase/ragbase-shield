@@ -686,7 +686,8 @@ def test_address_en(text, value):
 
 
 @pytest.mark.parametrize("text", [
-    "zip 62704 alone",
+    # 0.4.5 round 3 (lane pii): "zip 62704 alone" left this list: a ZIP code after its label word is masked now
+    # (tests/test_v046_en_r3_pii.py::test_zip_code_after_its_label_is_masked)
     "5 Street alone",
     "In 2023 Spring Road budgets rose",   # a year-like number without a tail or a label
     "the court filed 12 motions",
