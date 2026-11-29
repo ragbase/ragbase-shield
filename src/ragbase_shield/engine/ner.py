@@ -98,6 +98,10 @@ MODELS: dict[str, ModelSpec] = {
     "fastino": ModelSpec(
         key="fastino", repo="fastino/gliner2-privacy-filter-PII-multi", package="gliner2", licence="Apache-2.0",
         size_mb=1250, weights=("model.safetensors", "pytorch_model.bin"), config=("config.json",),
+        # 0.4.5: pinned to the commit that the English benchmark measures (head of main since 2026-09-28; the repo
+        # changes often, so ``ner download`` no longer takes whatever main is on the day)
+        revision="1cb4166094dc58fa8d836429f060d6c95f62b495",
+        licence_page="https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi (license: apache-2.0)",
     ),
     # 0.4.6: the English model set of Précis (engine/ner_en.py) runs urchade at the pinned revision of the bare rival
     # run of the English bench (harness_c, AMENDMENT_02) and the small PII model of knowledgator; the large one is at

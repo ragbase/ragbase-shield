@@ -178,3 +178,12 @@ def test_check_files_names_missing_and_wrong_files(tmp_path):
     (snap / "pytorch_model.bin").write_bytes(b"\0" * len(FILES["pytorch_model.bin"]))
     assert nr.check_files(spec, snap) == ["pytorch_model.bin", "tokenizer.json"]
     assert nr.check_files(spec, snap, hashes=False) == ["tokenizer.json"]
+
+
+def test_every_model_of_the_default_download_is_pinned_to_the_measured_commit():
+    # the English benchmark measures these exact snapshots (look 2 freeze): a download must give the same ones
+    want = {"fastino": "1cb4166094dc58fa8d836429f060d6c95f62b495",
+            "knowledgator_base_ft2": "2c451d6e3f1c479a65daeeca6da19baf31f99297",
+            "urchade": "1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d"}
+    assert {k: nr.MODELS[k].revision for k in nr.PRECIS_KEYS} == want
+    assert nr.MODELS["urchade"].extra_revisions == ("a0484667b22365f84929a935b5e50a51f71f159d",)
