@@ -388,3 +388,21 @@ def test_n27_control_a_division_without_a_name_is_still_dropped_whole(surface):
     text = "The debtor relied on " + surface + " in the motion."
     s, e = _find(text, surface)
     assert eml.filter_model_cands(text, [_C(s, e, "ORG")], []) == []
+
+
+# ---------------------------------------------------------------------------
+# N15: the prompt of the second member holds plain personal-data labels only
+# ---------------------------------------------------------------------------
+
+
+def test_n15_the_default_set_asks_plain_personal_data_labels_only():
+    demo = {"work", "book", "actor", "character", "booking number", "personally identifiable information"}
+    u = ne.MEMBERS[1]
+    assert u.model_key == "urchade"
+    labels = [label for label, _k in u.labels]
+    assert not (demo & {x.lower() for x in labels}), labels
+    assert len(labels) == len(set(labels))
+    kinds = dict(u.labels)
+    for needed in ("person", "company", "full address", "email", "phone number", "passport number"):
+        assert kinds.get(needed), needed
+    assert {k for k in kinds.values()} <= set(ne.EN_KINDS)  # no label is asked only to be dropped

@@ -5,9 +5,11 @@ personal data, the *members*, next to the rules. The default set (``MEMBERS``):
 
 - ``knowledgator_base``: ``knowledgator/gliner-pii-base-v1.0`` at revision 61726e0a (Apache-2.0; GLiNER span level,
   DeBERTa-v3-small encoder), with the prompt of the large PII model of the same authors;
-- ``urchade_v3``: ``urchade/gliner_multi_pii-v1`` at revision 1fcf13e8 (Apache-2.0; GLiNER span level,
+- ``urchade_noplace``: ``urchade/gliner_multi_pii-v1`` at revision 1fcf13e8 (Apache-2.0; GLiNER span level,
   mDeBERTa-v3-base encoder, its tokenizer from ``microsoft/mdeberta-v3-base`` at a0484667, MIT), the weights of the
-  bare rival run of the English bench, with the example prompt of its card and four more labels.
+  bare rival run of the English bench, with a prompt of 17 plain personal-data labels of its training set (no
+  "postal code", no "city"). The prompt was chosen among four plain prompts on a split of rows that no report
+  scores (review fix N15, data card NER_N15_SPLIT_CARD.txt).
 
 ``CANDIDATES`` also holds ``knowledgator`` (``knowledgator/gliner-pii-large-v1.0`` at f847f54f, Apache-2.0, token
 level, DeBERTa-v3-large: the weights of its bare rival run), measured and kept out of the default set for its cost.
@@ -19,8 +21,10 @@ window whose middle part holds its start.
 The ensemble rule (:class:`Combine`): finds of the members that overlap and name the same kind of data are one
 candidate. A candidate is kept when one member is sure enough alone (its "solo" score) or when two members find it
 (each at least its "vote" score). The kept span is the one of the member with the best score, grown over the finds
-of the same kind that overlap it. A value shaped like an identity number is read as one whatever label the model
-gave. Every candidate carries its votes: the merge (``merge.merge_ner``) turns two votes into the second signal
+of the same kind that overlap it. A value of a kept label shaped like an identity number is read as one whatever
+that label says. Two kept candidates that still overlap: the one with more votes, then the better score, keeps its
+range, and the other keeps the rest of its own. The rule reads the real text; the members read a view of it
+(``model_view``). Every candidate carries its votes: the merge (``merge.merge_ner``) turns two votes into the second signal
 ``vote``, so a name two models agree on is a confirmed find, masked at every mention (the masker's variants), and the
 guards of the merge (protected legal text, courts and public bodies, rules win on kind, one-word names, ordinary
 English words) run on top as for every model find.
@@ -162,8 +166,9 @@ _U_SOLO = (("PERSON", 0.6), ("ORG", 0.5), ("ADDRESS", 0.45), ("EMAIL", 0.6), ("P
 _U_VOTE = (("PERSON", 0.3), ("ORG", 0.4), ("ADDRESS", 0.3), ("EMAIL", 0.3), ("PHONE", 0.3), ("ID_CODE", 0.3),
            ("ACCOUNT_NUMBER", 0.4), ("USERNAME", 0.4), ("BIRTHDATE", 0.4), ("PLACE", 0.3))
 
-#: Every member the English set knows. ``knowledgator`` (the large PII model) and ``urchade_card`` (urchade with the
-#: example prompt of its card) were measured and are not in the default set; ``knowledgator_base`` reads the
+#: Every member the English set knows. ``knowledgator`` (the large PII model), ``urchade_card`` (urchade with the
+#: example prompt of its card) and ``urchade_v3`` (that prompt and four more labels, the default before the review
+#: fix N15) were measured and are not in the default set; ``knowledgator_base`` reads the
 #: prompt and the scores of its large sibling.
 CANDIDATES: dict[str, Member] = {
     "knowledgator": Member(key="knowledgator", labels=_K_LABELS, floor=0.3, solo=_K_SOLO, vote=_K_VOTE),
@@ -189,8 +194,9 @@ CANDIDATES["urchade_v3"] = Member(**{**CANDIDATES["urchade_card"].__dict__, "key
 
 # Review fix (N15): prompts of plain personal-data labels only, every label one of the entity types the card of the
 # model lists for its training set. No label of the card's demo sentence (work, book, actor, character, booking
-# number). ``urchade`` above is the full plain prompt; the three below are its variants. The default member is chosen
-# among these four on a split of rows that no report scores (data card NER_N15_SPLIT_CARD.txt).
+# number). ``urchade`` above is the full plain prompt; the three below are its variants. The default member was chosen
+# among these four on a split of 1,000 rows that no report scores (data card NER_N15_SPLIT_CARD.txt): the whole
+# engine in Précis, best F1, then fewest items left readable. ``urchade_noplace`` won (no "postal code", no "city").
 _U_PLAIN = tuple(x for x in _U_LABELS if x[0] not in ("postal code", "city"))
 CANDIDATES["urchade_noplace"] = Member(**{**CANDIDATES["urchade"].__dict__, "key": "urchade_noplace",
                                           "model": "urchade", "labels": _U_PLAIN})
@@ -227,11 +233,10 @@ CANDIDATES["knowledgator_ft2"] = Member(**{**CANDIDATES["knowledgator_base"].__d
 #: one on disk in this order; ``RAGBASE_SHIELD_NER_EN_LOCAL=off`` keeps the base member.
 LOCAL_VARIANTS: dict[str, tuple[str, ...]] = {"knowledgator_base": ("knowledgator_ft2", "knowledgator_ft")}
 
-#: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade with
-#: the prompt of its card and four more labels (``urchade_v3``: better than the short prompt of ``urchade`` on four
-#: of five development subsets). The large PII model scores more on the PII rows but costs several times the time
-#: of the small one per window.
-MEMBERS: tuple[Member, ...] = (CANDIDATES["knowledgator_base"], CANDIDATES["urchade_v3"])
+#: The English set of Précis: the small PII model of knowledgator (round 3 choice, see NER_REPORT) and urchade with
+#: a prompt of plain personal-data labels (``urchade_noplace``, review fix N15). The large PII model scores more on
+#: the PII rows but costs several times the time of the small one per window.
+MEMBERS: tuple[Member, ...] = (CANDIDATES["knowledgator_base"], CANDIDATES["urchade_noplace"])
 
 
 @dataclass(frozen=True)
