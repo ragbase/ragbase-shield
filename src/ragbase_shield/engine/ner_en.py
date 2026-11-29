@@ -47,6 +47,7 @@ log = logging.getLogger(__name__)
 __all__ = ["MemberSpan", "EnSpan", "Member", "Combine", "MEMBERS", "COMBINE", "MERGE_KW", "english_setting",
            "member_keys", "active_members", "LOCAL_MODELS", "LOCAL_VARIANTS",
            "installed", "load_ensemble", "unload", "Ensemble", "GlinerMember", "word_windows", "combine",
+           "model_view",
            "status_lines"]
 
 
@@ -196,12 +197,20 @@ LOCAL_MODELS: dict[str, "nr.ModelSpec"] = {
         licence_page="local fine-tune of knowledgator/gliner-pii-base-v1.0 at 61726e0a; data card "
                      "en_bench/dev/notes/round3/NER_FT_DATA_CARD.txt"),
 }
+# stage 2 of the fine-tune: the stage 1 weights, one more epoch on 10,000 new rows (data card version 2)
+LOCAL_MODELS["knowledgator_base_ft2"] = nr.ModelSpec(
+    **{**LOCAL_MODELS["knowledgator_base_ft"].__dict__, "key": "knowledgator_base_ft2",
+       "revision": "2c451d6e3f1c479a65daeeca6da19baf31f99297",
+       "licence_page": "local fine-tune of knowledgator/gliner-pii-base-v1.0 at 61726e0a, stage 2; data card "
+                       "en_bench/dev/notes/round3/NER_FT_DATA_CARD_v2.txt"})
 # The fine-tuned knowledgator_base: the same prompt and scores as its base, other weights
 CANDIDATES["knowledgator_ft"] = Member(**{**CANDIDATES["knowledgator_base"].__dict__, "key": "knowledgator_ft",
                                           "model": "knowledgator_base_ft"})
-#: A local variant takes the place of its base member when its snapshot is on disk (``active_members``);
-#: ``RAGBASE_SHIELD_NER_EN_LOCAL=off`` keeps the base member.
-LOCAL_VARIANTS: dict[str, str] = {"knowledgator_base": "knowledgator_ft"}
+CANDIDATES["knowledgator_ft2"] = Member(**{**CANDIDATES["knowledgator_base"].__dict__, "key": "knowledgator_ft2",
+                                           "model": "knowledgator_base_ft2"})
+#: A local variant takes the place of its base member when its snapshot is on disk (``active_members``), the first
+#: one on disk in this order; ``RAGBASE_SHIELD_NER_EN_LOCAL=off`` keeps the base member.
+LOCAL_VARIANTS: dict[str, tuple[str, ...]] = {"knowledgator_base": ("knowledgator_ft2", "knowledgator_ft")}
 
 #: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade with
 #: the prompt of its card and four more labels (``urchade_v3``: better than the short prompt of ``urchade`` on four
@@ -287,8 +296,13 @@ def active_members() -> tuple[Member, ...]:
         return tuple(MEMBERS)
     out = []
     for m in MEMBERS:
-        v = CANDIDATES.get(LOCAL_VARIANTS.get(m.key, ""))
-        out.append(v if v is not None and _snapshot(v.model_key) is not None else m)
+        chosen = m
+        for key in LOCAL_VARIANTS.get(m.key, ()):
+            v = CANDIDATES.get(key)
+            if v is not None and _snapshot(v.model_key) is not None:
+                chosen = v
+                break
+        out.append(chosen)
     return tuple(out)
 
 
@@ -572,7 +586,12 @@ def combine(text: str, found: dict[str, list[MemberSpan]], members: Sequence[Mem
             for c in pool:
                 if c[2] == best[2] and c[0] < e and s < c[1] and (c[0] < s or c[1] > e):
                     s, e, grown = min(s, c[0]), max(e, c[1]), True
-        kept.append(EnSpan(s, e, best[2], best[3], best[4], votes))
+        label = best[3]
+        if (s, e) != (best[0], best[1]):
+            # the grown span takes the label of the longest find of its kind: a postcode find that won the score
+            # must not turn a whole address into a postcode ("Range Road 105 1242, Langton (V0B)")
+            label = max((c for c in pool if c[2] == best[2]), key=lambda c: (c[1] - c[0], c[4]))[3]
+        kept.append(EnSpan(s, e, best[2], label, best[4], votes))
     kept.sort(key=lambda k: (k.start, k.end))
     if rule.place_join:
         kept = _join_places(text, kept, cands)
@@ -627,8 +646,23 @@ class Ensemble:
         self.name = "en:" + "+".join(m.model_key for m in self.members)
 
     def run(self, text: str) -> list[EnSpan]:
-        found = {lm.key: lm.spans(text) for lm in self.loaded}
-        return combine(text, found, self.members, self.rule)
+        view = model_view(text)
+        found = {lm.key: lm.spans(view) for lm in self.loaded}
+        return combine(view, found, self.members, self.rule)
+
+
+# 0.4.6: a literal escape sequence of exported text (the two characters "\" and "n", "t" or "r") glues the next
+# word to a letter ("\nDiana" reads as the word "nDiana"): the members read a view of the text with two spaces in
+# its place (same length, so the offsets hold). Only before a capital letter, a digit, a quote, a bracket, a list
+# mark or another escape: "\new" in a Windows path stays as it is.
+_ESCAPE_RE = re.compile(r"\\[ntr](?=[A-Z0-9\u00c0-\u00de\"'\u201c\u2018(\[\\*\u2022-]|$)")
+
+
+def model_view(text: str) -> str:
+    """The text the members of the English set read: ``text`` with its literal escapes as spaces (``_ESCAPE_RE``)."""
+    if "\\" not in text:
+        return text
+    return _ESCAPE_RE.sub("  ", text)
 
 
 _LOCK = threading.RLock()
