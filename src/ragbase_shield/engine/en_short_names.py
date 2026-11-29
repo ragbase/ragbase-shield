@@ -35,18 +35,38 @@ __all__ = ["short_text_names", "name_like", "id_label_words"]
 
 _SP = "[   ]"
 _L = "A-Za-zÀ-ɏ"
-# one name word: a capital, at least one lower-case letter, inner apostrophes and hyphens ("O'Neil", "Asante-Mensah")
-_WORD = r"[A-ZÀ-Þ][" + _L + r"]*[a-zß-ɏ][" + _L + r"]*(?:(?:-|['’](?![sS](?![" + _L + r"])))[" + _L + r"]+)*"
+# one name word: a capital, at least one lower-case letter, inner apostrophes and hyphens ("Ng'ang'a", "Asante-Mensah").
+# Every repeat is bounded and the capitals before the first lower-case letter are read once: a long run of
+# capitals with no lower-case letter costs a fixed number of steps at each start (it was quadratic).
+_WORD = (r"[A-ZÀ-Þ]{1,12}[a-zß-ɏ][" + _L + r"]{0,48}(?:(?:-|['’](?![sS](?![" + _L + r"])))[" + _L
+         + r"]{1,48}){0,4}(?![" + _L + r"])")
+# a word of a name written in capitals in a cued place of a form or a letter ("NAME: KAVERION THISTLEWOOD")
+_CAPS_WORD_RE = re.compile(r"[A-ZÀ-Þ]{2,30}(?:[-'’][A-ZÀ-Þ]{1,30}){0,3}(?![" + _L + r"\d])")
+# an initial of a name in a cued run ("K. Thistlewood", "Kaverion J. Thistlewood"; with no dot only between two
+# name words)
+_INITIAL_DOT_RE = re.compile(r"[A-ZÀ-Þ]\.(?![" + _L + r"\d])")
+_INITIAL_END_RE = re.compile(r"[ \u00a0\u202f]*(?:$|[\n\r,;|])")
+_INITIAL_BARE_RE = re.compile(r"[B-HJ-ZÀ-Þ](?![" + _L + r"\d.'’\-])")
 _POSS_RE = re.compile(r"['’][sS](?![" + _L + r"])")
 _WORD_RE = re.compile(_WORD)
 _PARTICLES = frozenset({"de", "da", "di", "del", "della", "der", "den", "van", "von", "la", "le", "du", "dos", "das",
                         "bin", "ibn", "bint", "al", "el", "ap", "ab", "y", "e", "ten", "ter", "te", "mac", "mc"})
 _PART_RE = re.compile(r"(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True)) + r")(?=" + _SP + r")")
 _GAP_RE = re.compile(_SP + r"{1,2}")
-_TITLE_RE = re.compile(
-    r"(?:Mr|Mrs|Ms|Mx|Miss|Mister|Master|Mstr|Madam|Madame|Mme|Mlle|Dr|Doctor|Prof|Professor|Sir|Dame|Lord|Lady|"
-    r"Rev|Reverend|Hon|Honourable|Honorable|Mayoress|Mayor|Cllr|Councillor|Judge|Justice|Capt|Captain|Shri|Smt)"
-    r"\.?" + _SP + r"+")
+# French courtesy forms of English letters (the title list of the bundle holds the English forms)
+_TITLE_EXTRA = ("mme", "mlle")
+
+
+@lru_cache(maxsize=1)
+def _title_re() -> "re.Pattern[str]":
+    """A title before a name, with its dot and the space after it. The words come from the title list of the
+    English bundle (section ``[titles]`` of ``en_stopwords.txt``), so a title added there is read here too. A
+    title is written with a first capital ("Dr", "Baroness") or in capitals before a name in capitals ("MR")."""
+    words = sorted({t for t in (*_b().titles, *_TITLE_EXTRA) if t.isalpha()}, key=lambda t: (-len(t), t))
+    alt = "|".join(re.escape(t.capitalize()) for t in words)
+    alt_caps = "|".join(re.escape(t.upper()) for t in words)
+    return re.compile(r"(?:(?:" + alt + r")(?![" + _L + r"])|(?:" + alt_caps + r")(?![" + _L + r"])(?=\.?" + _SP
+                      + r"+[A-ZÀ-Þ]{2}))\.?" + _SP + r"+")
 # words that never start or make a name in these places (also when the lists do not hold them)
 _NOT_NAME = frozenset({
     "sir", "sirs", "madam", "madams", "all", "everyone", "everybody", "team", "teams", "colleague", "colleagues",
@@ -65,48 +85,56 @@ _NOT_NAME = frozenset({
 })
 
 
-# makes and models of vehicles and the best-known consumer and technology brands: capitalised words that are no
-# English word and no name ("Toyota Hilux"), read by the name-pair rule only
-_BRANDS = frozenset({
-    "toyota", "hilux", "corolla", "camry", "prius", "yaris", "rav4", "honda", "civic", "accord", "nissan", "qashqai",
-    "hyundai", "kia", "mazda", "subaru", "suzuki", "mitsubishi", "lexus", "volkswagen", "vw", "passat", "tiguan",
-    "audi", "bmw", "mercedes", "benz", "porsche", "volvo", "skoda", "octavia", "renault", "peugeot", "citroen",
-    "fiat", "ferrari", "lamborghini", "maserati", "bugatti", "bentley", "aston", "martin", "jaguar", "tesla",
-    "chevrolet", "chevy", "silverado", "cadillac", "buick", "gmc", "chrysler", "dodge", "jeep", "wrangler", "opel",
-    "vauxhall", "corsa", "astra", "alfa", "romeo", "isuzu", "daihatsu", "infiniti", "acura", "genesis", "polestar",
-    "rivian", "harley", "davidson", "yamaha", "kawasaki", "ducati", "triumph", "apple", "iphone", "ipad", "macbook",
-    "google", "android", "pixel", "microsoft", "windows", "xbox", "samsung", "galaxy", "sony", "playstation",
-    "nintendo", "huawei", "xiaomi", "lenovo", "asus", "acer", "dell", "nokia", "motorola", "oneplus", "oppo", "vivo",
-    "amazon", "kindle", "alexa", "netflix", "spotify", "youtube", "facebook", "instagram", "whatsapp", "tiktok",
-    "linkedin", "twitter", "zoom", "slack", "dropbox", "salesforce", "oracle", "cisco", "intel", "nvidia", "ibm",
-    "adobe", "uber", "airbnb", "paypal", "visa", "mastercard", "nike", "adidas", "puma", "reebok", "ikea", "lego",
-    "starbucks", "pepsi", "coca", "cola", "nestle", "unilever", "fargo", "barclays", "santander", "natwest",
-    "citibank", "citigroup", "goldman", "sachs", "jpmorgan", "monzo", "revolut", "halifax", "nationwide",
-    "rabobank", "deutsche", "paribas", "generale", "suisse", "mercatoria",
-})
-# words of the names of public bodies, courts and official journals in the languages of Europe ("Comune di ...",
-# "Belgisch Staatsblad", "Dyrektor Izby Administracji Skarbowej"): never a word of a person's name
+# A product, a tool or a trade name is read by general signals only, never by a list of brands (:func:`_coined`):
+# a public tool of the bundle (``vendor_phrases``), a capital inside the word ("PlayStation", "VendorConnect"; not
+# after a name prefix: "McDonald", "DeShawn"), three capitals or more before the small letters, an English prefix
+# before an English word. A company word after the words refuses the pair (``_ORG_AFTER_RE``).
+_NAME_PREFIXES = frozenset({"mc", "mac", "de", "di", "du", "da", "la", "le", "lo", "van", "von", "fitz", "o", "d",
+                            "al", "el", "ap", "ab", "st", "del", "des", "dos", "ben", "bin", "ibn", "ter", "ten",
+                            "san", "ni", "nic", "vander", "vande", "der"})
+_INNER_CAP_RE = re.compile(r"(?P<pre>[" + _L + r"]*?[a-zß-ɏ])[A-ZÀ-Þ]")
+_LEAD_CAPS_RE = re.compile(r"[A-ZÀ-Þ]{3,}[a-zß-ɏ]")
+
+
+def _brand_shape(word: str) -> bool:
+    """``word`` is written like a product or a trade name: a capital after a small letter where the letters
+    before it are no prefix of a surname, or three capitals or more before the small letters."""
+    for part in re.split(r"['’\-]", word):
+        m = _INNER_CAP_RE.match(part)
+        if m and m.group("pre").lower() not in _NAME_PREFIXES:
+            return True
+        if _LEAD_CAPS_RE.match(part):
+            return True
+    return False
+
+
+@lru_cache(maxsize=1)
+def _vendor_words() -> frozenset:
+    """The words of the public tools and vendors of the English bundle (section ``[vendors]``)."""
+    return frozenset(w for ph in _b().vendor_phrases for w in re.split(r"[^\w]+", ph) if len(w) >= 3)
+
+
+# the nouns that name a kind of public body, court or official journal in the languages of Europe (a ministry,
+# a court, a municipality, a tax office, a gazette), in their base form: never a word of a person's name. No
+# adjective, no inflected form and no part of the name of one office is listed.
 _PUBLIC_BODY = frozenset("""
     comune regione provincia ministero agenzia tribunale consiglio autorità garante ufficio prefettura
-    questura entrate dogane gazzetta ufficiale ayuntamiento ministerio juzgado audiencia agencia consejería junta
-    generalitat diputación tesorería hacienda tributaria boletín oficial ministère préfecture préfet direction
-    douanes impôts moniteur officiel caisse commune mairie région département bundesamt bundesministerium
+    questura gazzetta ufficiale ayuntamiento ministerio juzgado audiencia agencia consejería junta
+    generalitat diputación tesorería hacienda boletín oficial ministère préfecture préfet direction
+    moniteur officiel caisse commune mairie région département bundesamt bundesministerium
     finanzamt hauptzollamt zollamt landgericht amtsgericht oberlandesgericht bundesgerichtshof bundesfinanzhof
     bundesverwaltungsgericht verwaltungsgericht finanzgericht sozialgericht arbeitsgericht bundesarbeitsgericht
     bundessozialgericht bundesverfassungsgericht bundeskartellamt bundesanstalt bundesagentur landkreis gemeinde
     freistaat bezirksregierung bundesrepublik bundesgesetzblatt amtsblatt staatssecretaris ministerie gemeente
-    rechtbank gerechtshof belastingdienst inspecteur staatsblad staatscourant belgisch vlaamse gewest provincie
-    waterschap autoriteit autoridade tributária aduaneira ministério câmara municipal supremo administrativo
-    fazenda diário república instituto segurança dyrektor dyrektora izba izby izbie administracji skarbowej
-    skarbowa skarbowy skarbowego urząd urzędu celno celny celnej prezes prezesa naczelny wojewódzki
-    wojewódzkiego administracyjny najwyższy rzecznik krajowa krajowej ministerstwo finansów gmina gminy powiat
-    ministerstvo úřad finanční ředitelství soud nejvyšší krajský městský správa nemzeti adó vámhivatal hivatal
-    bíróság kúria fővárosi törvényszék igazgatóság agenția națională administrare fiscală direcția generală
-    tribunalul curtea ministerul primăria skatteverket förvaltningsrätten kammarrätten högsta tullverket kommun
-    verohallinto korkein hallinto-oikeus kaupunki ministeriö skatteministeriet højesteret landsret
-    kommune juzgado primera instancia première instance prima istanza erste instanz prokurator prokuratura
-    rejonowy okręgowy okregowy wojewoda mahkemesi mahkeme askeri idare verwaltungssenat schiedskommission
-    staatliche staatlich landesgericht bezirksgericht gerichtshof kommission
+    rechtbank gerechtshof belastingdienst inspecteur staatsblad staatscourant gewest provincie
+    waterschap autoriteit autoridade ministério câmara municipal supremo
+    diário república instituto dyrektor izba urząd prezes rzecznik ministerstwo gmina powiat sąd wojewoda
+    prokurator prokuratura ministerstvo úřad ředitelství soud správa hivatal
+    bíróság kúria törvényszék igazgatóság tribunalul curtea ministerul primăria
+    kommun kommune kaupunki ministeriö mahkemesi mahkeme skatteverket tullverket förvaltningsrätten
+    kammarrätten verohallinto hallinto-oikeus skatteministeriet højesteret landsret agenția direcția
+    vámhivatal fazenda douanes dogane
+    verwaltungssenat schiedskommission landesgericht bezirksgericht gerichtshof kommission
 """.split())
 # legal Latin of English legal writing (the list of bench/tools/build_en_first_names_broad.py, LEGAL_LATIN)
 _LATIN = frozenset("""
@@ -137,18 +165,38 @@ _CITIES = frozenset({"ho chi minh", "kuala lumpur", "tel aviv", "buenos aires", 
                      "addis ababa", "dar es salaam", "phnom penh", "sri lanka", "costa rica", "baton rouge",
                      "des moines", "santa fe", "la paz", "rio de janeiro", "sao paulo", "salt lake", "palo alto",
                      "boca raton", "milton keynes", "stoke on trent", "newcastle upon tyne"})
-# the local parts of the shared e-mail addresses of a team or a role ("field.ops@", "price-desk@", "hr@")
+# the local parts of the shared mailboxes of a role or a team: the mailbox names of RFC 2142 and the usual words
+# of an office. A local part made only of English words is shared too (:func:`_shared_local`).
 _ROLE_LOCALS = frozenset({
     "info", "contact", "contacts", "hello", "hi", "support", "help", "helpdesk", "desk", "service", "services",
     "sales", "admin", "administrator", "office", "team", "teams", "ops", "operations", "hr", "jobs", "careers",
     "billing", "accounts", "accounting", "finance", "invoices", "payments", "legal", "compliance", "privacy",
-    "security", "noreply", "no", "reply", "donotreply", "newsletter", "news", "media", "press", "marketing",
-    "events", "bookings", "booking", "reservations", "orders", "order", "shop", "store", "returns", "feedback",
-    "enquiries", "inquiries", "general", "mail", "post", "webmaster", "postmaster", "it", "tech", "dev", "devops",
-    "engineering", "data", "analytics", "research", "partners", "partnerships", "vendor", "vendors", "suppliers",
-    "procurement", "purchasing", "logistics", "shipping", "dispatch", "field", "pricing", "price", "escalation",
-    "escalations", "alerts", "notifications", "updates", "pilot", "quick", "intake", "reception", "frontdesk",
+    "security", "abuse", "noc", "noreply", "no", "reply", "donotreply", "newsletter", "news", "media", "press",
+    "marketing", "events", "bookings", "booking", "reservations", "orders", "order", "shop", "store", "returns",
+    "feedback", "enquiries", "inquiries", "general", "mail", "post", "webmaster", "postmaster", "hostmaster",
+    "it", "tech", "dev", "devops", "engineering", "data", "analytics", "research", "partners", "partnerships",
+    "vendor", "vendors", "suppliers", "procurement", "purchasing", "logistics", "shipping", "dispatch", "alerts",
+    "notifications", "updates", "reception", "frontdesk",
 })
+_LOCAL_SPLIT_RE = re.compile(r"[._\-+\d]+")
+
+
+def _english_piece(piece: str) -> bool:
+    """``piece`` of a local part is an English word and no clear first name."""
+    b = _b()
+    return piece not in b.first_names and (piece in _ROLE_LOCALS or piece in b.vocab or piece in b.common_words
+                                           or piece in _MODERN or _dict_word(piece))
+
+
+@lru_cache(maxsize=2048)
+def _shared_local(local: str) -> bool:
+    """The local part of an e-mail address names a role or a team, not a person: one piece is a role word, or
+    every piece of two pieces or more is an English word ("field.ops", "price-desk")."""
+    pieces = [p for p in _LOCAL_SPLIT_RE.split(local) if p]
+    if any(p in _ROLE_LOCALS for p in pieces):
+        return True
+    words = [p for p in pieces if len(p) >= 2]
+    return len(words) >= 2 and all(_english_piece(p) for p in words)
 
 
 # ranks and offices that stand before a name (en_people_r2 ranks): never the first word of a name pair
@@ -178,7 +226,8 @@ def _plain(word: str) -> bool:
     return low in _b().vocab or _dict_word(low) or low in _b().common_words or low in _MODERN or low in _LATIN
 
 
-# English words of today that the public dictionary (1934) does not hold
+# English words of today that the public dictionary (1934) does not hold (general words only: no product, no
+# trade name, no term of one trade)
 _MODERN = frozenset({
     "email", "emails", "website", "websites", "online", "offline", "smartphone", "checklist", "checklists",
     "workflow", "workflows", "dashboard", "dashboards", "podcast", "podcasts", "webinar", "webinars", "startup",
@@ -194,15 +243,14 @@ _MODERN = frozenset({
     "metadata", "smartwatch", "touchscreen", "keyboard", "headset", "headphones", "earbuds", "livestream",
     "streaming", "download", "downloads", "upload", "uploads", "update", "updates", "upgrade", "upgrades",
     "eco", "vegan", "keto", "detox", "carpool", "rideshare", "coworking", "telehealth", "telemedicine",
-    "microgreens", "upcycling", "zumba", "pilates", "yoga", "crossfit", "hackathon", "meetup", "meetups",
+    "microgreens", "upcycling", "pilates", "yoga", "crossfit", "hackathon", "meetup", "meetups",
     "esports", "gamification", "microlearning", "nanodegree", "bootcamp", "bootcamps", "escalation",
     "escalations", "disambiguation", "logline", "loglines", "standup", "standups", "carryover", "redline",
     "redlines", "submarket", "submarkets", "workstream", "workstreams", "rollout", "rollouts", "signoff", "kickoff",
     "handoff", "handover", "takeaway", "takeaways", "recap", "recaps", "followup", "debrief", "backlog", "backlogs",
     "deliverable", "deliverables", "stakeholder", "stakeholders", "blocker", "blockers", "action", "agenda", "update",
     "summary", "outcome", "outcomes", "decision", "decisions", "status", "owner", "note", "notes", "reminder",
-    "demo", "demos", "playlist", "playlists", "tagline", "taglines", "gantt", "revops", "devops", "finops",
-    "salesops", "bizops", "revpar", "skus", "midwest", "veeva", "vendorconnect", "sandbox", "sandboxes",
+    "demo", "demos", "playlist", "playlists", "tagline", "taglines", "devops", "midwest", "sandbox", "sandboxes",
 })
 
 
@@ -216,9 +264,12 @@ def _public_body_word(word: str) -> bool:
 
 @lru_cache(maxsize=4096)
 def _coined(word: str) -> bool:
-    """``word`` is a brand of the list or an English word with a prefix: no name for the name-pair rule."""
+    """``word`` is a word of today, a public tool, a word written like a trade name or an English word with a
+    prefix: no name for the name-pair rule."""
     low = fold_word(word).lower()
-    if low in _BRANDS or low in _MODERN or low in _LATIN or low in _POSTNOMINALS or low in _PUBLIC_BODY_FOLDED:
+    if low in _MODERN or low in _LATIN or low in _POSTNOMINALS or low in _PUBLIC_BODY_FOLDED:
+        return True
+    if low in _vendor_words() or _brand_shape(word):
         return True
     m = _PREFIX_RE.fullmatch(low)
     return m is not None and low not in _b().all_first_names and _dict_word(m.group("rest"))
@@ -298,28 +349,83 @@ am an as at be by do go he hi if in is it me my no of oh ok on or ox so to up us
 """.split())
 
 
-def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool = False
-         ) -> Optional[tuple[int, int, int]]:
+@lru_cache(maxsize=4096)
+def _caps_name_like(word: str) -> bool:
+    """``word`` in capitals ("THISTLEWOOD") can be a word of a name in a cued place: its usual written form is
+    name-like (so no acronym of the lists, no title, no role, no English word that is no name)."""
+    return name_like(word[:1] + word[1:].lower())
+
+
+@lru_cache(maxsize=1)
+def _org_words() -> frozenset:
+    b = _b()
+    return frozenset(b.org_suffixes | b.org_generic | b.org_triggers | frozenset(b.legal_forms))
+
+
+def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool = False, caps: bool = False,
+         lone: bool = False) -> Optional[tuple[int, int, int]]:
     """A name run starting at ``p``: an optional title, then 1 to ``max_words`` name words (lower-case particles
-    allowed between two of them). ``loose``: after a name word, the last word may also be an English word that can
-    be a surname (:func:`_surname_slot`). Returns (start of the name, end of the name, number of name words) or
-    None."""
+    allowed between two of them). An initial with a dot may stand before a name word or between two ("K.
+    Thistlewood", "Kaverion J. Thistlewood"); with no dot only between two name words. ``loose``: after a name
+    word, the last word may also be an English word that can be a surname (:func:`_surname_slot`). ``caps``: the
+    name may be written in capitals as a whole ("KAVERION THISTLEWOOD"); it then needs two words, or an initial,
+    or a first name or a surname of the lexicon, one word that is no plain English word or a first name, and no
+    company word after it (``lone``: one unknown word in capitals is accepted, for the caller that reads the given
+    name after a comma); ``loose`` does not apply to a name in capitals. Returns (start of the name, end of the name, number of name words; an initial with a
+    surname counts as two) or None."""
     if title:
-        t = _TITLE_RE.match(text, p)
+        t = _title_re().match(text, p)
         if t:
             p = t.end()
     s = p
     e = None
     n = 0
+    initials = 0
+    upper: Optional[bool] = None  # the run is written in capitals (read at its first word)
+
+    def word_at(q: int):
+        """The word at ``q`` and how it is written (None when no word of the run's writing starts there)."""
+        if upper is not True:
+            m = _WORD_RE.match(text, q)
+            if m:
+                return m, False
+        if caps and upper is not False:
+            m = _CAPS_WORD_RE.match(text, q)
+            if m:
+                return m, True
+        return None
+
+    def ok(m, in_caps: bool) -> bool:
+        return _caps_name_like(m.group()) if in_caps else name_like(m.group())
+
     while n < max_words:
-        m = _WORD_RE.match(text, p)
-        if not m:
+        im = None
+        if initials < 3:
+            im = _INITIAL_DOT_RE.match(text, p) or (_INITIAL_BARE_RE.match(text, p) if n else None)
+        if im:
+            g = _GAP_RE.match(text, im.end())
+            if g is None and text[im.end() - 1] != ".":
+                break
+            q = g.end() if g else im.end()
+            nxt = word_at(q)
+            if _INITIAL_DOT_RE.match(text, q) or (nxt and (ok(*nxt) or (loose and n and not nxt[1]
+                                                                    and _surname_slot(nxt[0].group())))):
+                initials += 1
+                p = q
+                continue
+            if n and text[im.end() - 1] == "." and _INITIAL_END_RE.match(text, im.end()):
+                e = im.end()  # "Thistlewood, Kaverion J." at the end of a field: the initial closes the name
             break
-        if not name_like(m.group()):
-            if loose and n and _surname_slot(m.group()):
+        w = word_at(p)
+        if not w:
+            break
+        m, in_caps = w
+        if not ok(m, in_caps):
+            if loose and n and not in_caps and _surname_slot(m.group()):
                 n += 1
                 e = m.end()
             break
+        upper = in_caps
         n += 1
         e = m.end()
         if _POSS_RE.match(text, e):
@@ -336,6 +442,21 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
         p = q
     if not n:
         return None
+    if upper:
+        b = _b()
+        lows = [fold_word(w).lower() for w in re.findall(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", text[s:e])
+                if len(w) > 1]
+        known = any(w in b.all_first_names or w in b.surname_role for w in lows)
+        if n < 2 and not initials and not known and not lone:
+            return None  # one unknown word in capitals may be an acronym or a company
+        if not any(w in b.all_first_names or not _plain(w.capitalize()) for w in lows):
+            return None  # "PRICE CHANGE": English words in capitals
+        g = _GAP_RE.match(text, e)
+        nx = _CAPS_WORD_RE.match(text, g.end()) if g else None
+        if nx and fold_word(nx.group()).lower() in _org_words():
+            return None  # "ZARVEX TRADING LTD": a company
+    if initials and n < 2:
+        n = 2
     return s, e, n
 
 
@@ -415,6 +536,7 @@ def _field_matches(text: str):
 _FIELD_END_RE = re.compile(
     r"[   ]*(?:$|[\n\r|•;,(<\[]|[   ]?[–—][   ]|[.!?](?:[   ]|$)|[   ]-[   ]|"
     r"(?<=[   ])(?:[A-Z][a-z]+[   ]?){1,3}:)")
+_FIELD_COMMA_RE = re.compile(_SP + r"?," + _SP + r"{1,2}(?=[A-ZÀ-Þ])")
 _BY_RE = re.compile(
     r"(?i)(?<![\w])(?:led|authored|written|signed|prepared|chaired|submitted|overseen|curated|drafted|presented|"
     r"hosted|organi[sz]ed|moderated|facilitated|coordinated|conducted|reviewed|approved|edited|compiled|issued|"
@@ -483,7 +605,7 @@ _CONTACT_BRACKET_RE = re.compile(
 def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 1. greetings
     for m in _det()._scan_at_stems(_GREET_RE, text, (), _GREET_STEMS):
-        r = _run(text, m.end(), 3, loose=True)
+        r = _run(text, m.end(), 3, loose=True, caps=True)
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
     for m in _DEAR_ANY_RE.finditer(text):
@@ -493,7 +615,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 2. sign-offs: the name alone on the next line (or before ", role"), or at the end of the same line
     for m in _det()._scan_at_stems(_SIGNOFF_RE, text, _SIGNOFF_STEMS):
         p = m.end()
-        r = _run(text, p, 5, loose=True)
+        r = _run(text, p, 5, loose=True, caps=True)
         if not r:
             continue
         s, e, n = r
@@ -513,22 +635,39 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 3. field labels
     for m in _field_matches(text):
         lab = m.group("lab").lower()
-        r = _run(text, m.end(), 5, loose=True)
+        r = _run(text, m.end(), 5, loose=True, caps=True)
+        alone = r is None
+        if alone:
+            r = _run(text, m.end(), 2, caps=True, lone=True)  # "PATIENT: THISTLEWOOD, KAVERION"
         if not r:
             continue
         s, e, n = r
         if not _FIELD_END_RE.match(text, e) or _ORG_AFTER_RE.match(text, e):
             continue
-        if lab in ("to", "from", "cc", "lead", "chair", "host", "agent", "rep", "manager") and n < 2 \
+        # "Name: Thistlewood, Kaverion": the given names after a comma (each part is a name, one code each)
+        more: list[tuple[int, int]] = []
+        k = e
+        while len(more) < 3:
+            c = _FIELD_COMMA_RE.match(text, k)
+            r2 = _run(text, c.end(), 3, title=False, caps=True, lone=True) if c else None
+            if not r2 or not _FIELD_END_RE.match(text, r2[1]) or _ORG_AFTER_RE.match(text, r2[1]):
+                break
+            more.append((r2[0], r2[1]))
+            k = r2[1]
+        if alone and not more:
+            continue
+        if lab in ("to", "from", "cc", "lead", "chair", "host", "agent", "rep", "manager") and n < 2 and not more \
                 and fold_word(text[s:e]).lower() not in _b().all_first_names:
             continue  # "To: Finance", "Lead: Kestrel": one unknown word after a header word may be a team
         yield s, e, "short_field"
+        for s2, e2 in more:
+            yield s2, e2, "short_field"
     # 4. authorship with "by"
     for m in _by_matches(text):
         r = _run(text, m.end(), 3)
         if r and _ORG_AFTER_RE.match(text, r[1]) is None:
             s, e, n = r
-            if n >= 2 or fold_word(text[s:e]).lower() in _b().all_first_names or _TITLE_RE.match(text, m.end()):
+            if n >= 2 or fold_word(text[s:e]).lower() in _b().all_first_names or _title_re().match(text, m.end()):
                 yield s, e, "short_by"
     # 5. speakers and writers
     dialogue = None  # read once: the text has two dialogue lines or more
@@ -567,7 +706,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 6. self-introductions
     for rx in (_SELF_RE, _I_COMMA_RE):
         for m in (rx.finditer(text) if rx is _SELF_RE or "I," in text else ()):
-            r = _run(text, m.end(), 3)
+            r = _run(text, m.end(), 3, caps=rx is _I_COMMA_RE)
             if not r:
                 continue
             s, e, n = r
@@ -579,7 +718,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     # 7. e-mail local parts, and a full name before a contact bracket
     locals_ = [m.group(1).lower() for m in _EMAIL_RE.finditer(text)] if "@" in text else []
     if locals_:
-        locals_ = [loc for loc in locals_ if not any(p in _ROLE_LOCALS for p in re.split(r"[._\-+\d]+", loc))]
+        locals_ = [loc for loc in locals_ if not _shared_local(loc)]
         # pieces of a local part of two pieces or more ("zarvenka.q", "z.quillfeather"); a one-piece local part
         # ("denver@", "zarvenkaq@") is read only as the joined form of two name words (below)
         pieces = {p for loc in locals_ for p in re.split(r"[._\-+\d]+", loc)
@@ -623,8 +762,8 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
 _RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[   ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
                      + r")[   ]{1,2})?" + _WORD + r")+")  # never across a table column
 _NUM_BEFORE_RE = re.compile(r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[   ]+\Z|\b\d{1,5}[A-Za-z]?[   ]+\Z")
-# the name of a public body in its own language, in brackets after the English name ("the Court (Askeri ...)",
-# "the Governor (Wojewoda ...)"): a translation, not a person (parties and unions are companies of the data sets)
+# the name of a public body in its own language, in brackets after the English name ("the Regional Court
+# (<two words of that language>)"): a translation, not a person
 _BODY_BRACKET_RE = re.compile(
     r"(?:Court|Courts|Prosecutor|Prosecutors|Office|Committee|Commission|Panel|Governor|Board|Council|Ministry|"
     r"Minister|Agency|Tribunal|Authority|Authorities|Service|Services|Fund|Institute|Institution|Inspectorate|"
@@ -634,13 +773,101 @@ _BODY_BRACKET_RE = re.compile(
 _THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[   ]the)[   ]+\Z")
 
 
+# A name pair with no cue needs a second signal (0.4.6, review of round 3): in long prose two capital words that
+# are no English words are as often a foreign place, a paper or a product as a person.
+#: a short everyday text (a message, a note, a short letter): at most this many characters
+_SHORT_TEXT = 1200
+#: a line of a form, a list or a table: the pair starts it or follows a field mark, or the line is a few words long
+_FORM_LINE_WORDS = 6
+_FIELD_MARK_BEFORE_RE = re.compile(r"(?:^|[\n\r|\t•;]|:[ \u00a0\u202f]|[ \u00a0\u202f]{2}|[ \u00a0\u202f][–—\-][ \u00a0\u202f])"
+                                   r"[ \u00a0\u202f>*\-•]*\Z")
+_CAP_TOKEN_RE = re.compile(r"(?<![\w'’\-])[A-ZÀ-Þ][" + _L + r"'’\-]{1,60}")
+
+
+class _PairSignals:
+    """The second signal of a name pair: a first name or a surname of the lexicon, a repeat of one of its words
+    that is no English word, a short text, or a line of a form."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.short = len(text) <= _SHORT_TEXT
+        self._counts: Optional[dict[str, int]] = None
+
+    def _count(self, word: str) -> int:
+        if self._counts is None:
+            counts: dict[str, int] = {}
+            for m in _CAP_TOKEN_RE.finditer(self.text):
+                w = m.group()
+                if w.endswith(("'s", "’s")):
+                    w = w[:-2]
+                counts[w] = counts.get(w, 0) + 1
+            self._counts = counts
+        return self._counts.get(word, 0)
+
+    def ok(self, words: list, s: int, e: int) -> bool:
+        if self.short:
+            return True
+        b = _b()
+        lows = [fold_word(w.group()).lower() for w in words]
+        if lows[0] in b.all_first_names or any(w in b.surname_role for w in lows):
+            return True
+        if any(not _plain(w.group()) and self._count(w.group()) >= 2 for w in words):
+            return True
+        text = self.text
+        ls = text.rfind("\n", 0, s) + 1
+        le = text.find("\n", e)
+        le = len(text) if le < 0 else le
+        if _FIELD_MARK_BEFORE_RE.search(text, max(ls, s - 6), s) is not None:
+            return True
+        return len(text[ls:le].split()) <= _FORM_LINE_WORDS
+
+
+_CAP_NEXT_RE = re.compile(_SP + r"(?:(?:of|and|for|&)" + _SP + r")?([A-ZÀ-Þ][" + _L + r"'’\-]{1,40})")
+
+
+def _company_after(text: str, e: int) -> bool:
+    """One of the two capital words right after ``e`` is a company word of the bundle ("<Name> <Name> Commercial
+    Banking", "<Name> <Name> Estates"): the words before it are a part of the name of a company."""
+    for _ in range(2):
+        m = _CAP_NEXT_RE.match(text, e)
+        if m is None:
+            return False
+        if fold_word(m.group(1)).lower() in _org_words():
+            return True
+        e = m.end()
+    return False
+
+
 def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
-    """8. Two to four name words in a row, each of them no English word ("Kaverion Thistlewood"): a full name, also
-    with no cue. Not after an article ("the Quillfern Marsh"), not before a company word."""
+    """8. Two to four name words in a row, one of them no English word ("Kaverion Thistlewood"): a full name, also
+    with no cue, when a second signal stands with it (:class:`_PairSignals`), or when it stands in a list next to
+    a pair that has one ("Priya Quellmark, Dunvarro Thistlewood and Ottrella Varnock"). Not after an article ("the
+    Quillfern Marsh"), not before a company word."""
+    signals = _PairSignals(text)
+    found: list[list] = []  # [start, end, has a second signal]
+    for s, e, words in _pair_candidates(text):
+        found.append([s, e, signals.ok(words, s, e)])
+    for step, order in ((-1, range(1, len(found))), (1, range(len(found) - 2, -1, -1))):
+        for i in order:
+            j = i + step  # the name before (first pass) or after (second pass) in the list
+            a, b = (found[j], found[i]) if j < i else (found[i], found[j])
+            if not found[i][2] and found[j][2] and _LIST_LINK_RE.fullmatch(text, a[1], b[0]):
+                found[i][2] = True
+    for s, e, ok in found:
+        if ok:
+            yield s, e, "short_pair"
+
+
+# what stands between two names of a list ("A B, C D", "A B and C D", "A B, and C D", "A B; C D")
+_LIST_LINK_RE = re.compile(_SP + r"?[,;]" + _SP + r"{1,2}(?:and" + _SP + r")?|" + _SP + r"and" + _SP)
+
+
+def _pair_candidates(text: str) -> Iterator[tuple[int, int, list]]:
+    """The name pairs of :func:`_pairs` before the test of the second signal: (start, end, words)."""
     for m in _RUN_RE.finditer(text):
         words = list(_WORD_RE.finditer(text, m.start(), m.end()))
         if any(_public_body_word(w.group()) for w in words):
-            continue  # "Juzgado de Primera Instancia": the name of a court or a public body
+            continue  # the name of a court or a public body in its own language
         k = 0
         while k < len(words):
             j = k
@@ -657,8 +884,9 @@ def _pairs(text: str) -> Iterator[tuple[int, int, str]]:
                         and not _BODY_BRACKET_RE.search(text, max(0, s - 24), s) \
                         and first_low not in _RANK_WORDS and last_low not in _PLACE_END \
                         and first_low not in _PLACE_FIRST and fold_word(text[s:e]).lower() not in _CITIES \
-                        and not _NUM_BEFORE_RE.search(text, max(0, s - 10), s):
-                    yield s, e, "short_pair"
+                        and not _NUM_BEFORE_RE.search(text, max(0, s - 10), s) \
+                        and not _company_after(text, e):
+                    yield s, e, words[k:last + 1]
             k = j + 1 if j == k else j
 
 
