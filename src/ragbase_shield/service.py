@@ -1165,7 +1165,10 @@ class Service:
 
     def _ci_sync(self, index: _cidx.CanaryIndex, ds: list[Dossier]) -> list[Dossier]:
         reg = self.registry
-        _listed, nums = reg.poll_changes()
+        listed, nums = reg.poll_changes()
+        if listed:
+            # Open newly registered vaults before consuming their change notices.
+            ds = self._open_dossiers()
         with self._ci_lock:
             dirty, self._ci_dirty = self._ci_dirty, set()
             states = list(self._ci_states)
