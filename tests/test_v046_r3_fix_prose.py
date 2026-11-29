@@ -83,7 +83,9 @@ def test_l06_control_a_new_sentence_after_initials_is_no_surname():
     text = "Three of them were injured, including L.L. According to the medical report, L.L. had a bruise.\n"
     assert not [text[s:e] for s, e in enr2.dotted_initial_names(text) if "According" in text[s:e]]
     for text in ("The draft is followed by Schedules A, B and C. Pagination in this copy matches the original.\n",
-                 "The note was written by Ilmar Brannick (brief) and T. Corrected in this draft: the second line.\n"):
+                 "The note was written by Ilmar Brannick (brief) and T. Corrected in this draft: the second line.\n",
+                 "She runs the Commercial Banking P&L. Coverage is shared across the general accounts.\n",
+                 "REPORT: Rising Cost for U.S. Households\n\nA new study was published.\n"):
         assert enr2.dotted_initial_names(text) == [], text
 
 

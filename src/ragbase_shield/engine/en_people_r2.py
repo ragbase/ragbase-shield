@@ -424,7 +424,12 @@ _WORD_GOES_ON_RE = re.compile(r"[ \t]*(?:;|:|\n|$|(?:to|the|of|that|he|she|it|th
                               r"her|its|their|was|were|is|are|had|has|not)[ \t])")
 
 
-def _sentence_after_initials(text: str, e: int, sur_low: str, b) -> bool:
+# Dotted abbreviations of States and of world bodies: before an ordinary word they are never the initials of a person
+# ("U.S. Households", "U.K. Exports").
+_STATE_LETTERS = frozenset({"U.S.", "U.K.", "E.U.", "U.N.", "U.S.A.", "U.A.E."})
+
+
+def _sentence_after_initials(text: str, e: int, sur_low: str, b, letters: str = "") -> bool:
     """The "surname" after dotted initials is an ordinary English word that starts a new sentence: a word of the
     public dictionary, no surname-like common word and no first name, followed by an article, a pronoun or "to" (never
     by a comma or the end of the line alone: a surname stands there as often)."""
@@ -434,7 +439,7 @@ def _sentence_after_initials(text: str, e: int, sur_low: str, b) -> bool:
 
     if not en_cross_guard.dictionary_word(sur_low):
         return False
-    if _SENTENCE_GOES_ON_RE.match(text, e) is not None:
+    if letters in _STATE_LETTERS or _SENTENCE_GOES_ON_RE.match(text, e) is not None:
         return True
     if len(sur_low) > 6 and (sur_low.endswith(_NO_SURNAME_ENDINGS) or sur_low.endswith("ed")
                              and not sur_low.endswith("eed")):
@@ -473,8 +478,11 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
             continue  # "the D.C. Circuit's ruling", "E.D. Tex.": a court
         if not _surname_like(m.group("sur"), b, common_ok=True):
             continue
-        if _sentence_after_initials(text, e, sur_low, b):
+        if _sentence_after_initials(text, e, sur_low, b, letters):
             continue  # round 3 (legal): "three of them, including L.L. According to the report, ..."
+        if s > 0 and text[s - 1] in "&/" and _sentence_after_initials(text, e, sur_low, b, "U.S."):
+            continue  # "P&L. Coverage is ...", "R&D. Spending rose": the letter ends an abbreviation, and an
+            # ordinary word (a dictionary word, no first name, no surname-like word) starts the next sentence
         if _company_after(text, e, b):
             continue
         # round 3 (legal): a second surname word ("A. Calot Esquivel", "M. Campos Sanchez-Bordona": the double
