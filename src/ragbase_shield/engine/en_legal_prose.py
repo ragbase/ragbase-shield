@@ -767,13 +767,30 @@ def _person_name_ok(words: list[str], strict_first: bool = True) -> bool:
     # with one word of a public body after it stays a person ("a neighbour, <Given name> House").
     if flow not in b.all_first_names and _TREATY_ADJ_LIKE.fullmatch(caps[0]):
         return False
-    if any(_low(w) in _PUBLIC_HEADS for w in caps) and not (len(caps) == 2 and flow in b.all_first_names
-                                                           and flow not in _PUBLIC_HEADS):
+    if any(_low(w) in _PUBLIC_HEADS for w in caps) and not _given_then_head(caps):
         return False
     if any(_foreign_public_word(w) for w in caps):
         return False
     if len(caps) == 1 and flow not in b.all_first_names and (flow in b.places or _english_word(caps[0])):
         return False
+    return True
+
+
+def _given_then_head(caps: list[str]) -> bool:
+    """Repair of the L32 fix: a name of 2 or 3 words whose last word alone is also the head word of a public body
+    ("a neighbour, <Given name> House", "the witness, <Given name> <Surname> House") stays a person when the words
+    before it have the shape of a name: a given name of the lexicon, or a word that is no English word, no place
+    and no adjective of nationality. A body named by an unknown town ("<Town> Council") then gets a PERSON code:
+    it stays masked."""
+    b = _bundle()
+    if not 2 <= len(caps) <= 3 or any(_low(w) in _PUBLIC_HEADS for w in caps[:-1]):
+        return False
+    for w in caps[:-1]:
+        low = _low(w)
+        if low in b.all_first_names:
+            continue
+        if _english_word(w) or low in b.places or _TREATY_ADJ_LIKE.fullmatch(w) or _foreign_public_word(w):
+            return False
     return True
 
 
@@ -1145,15 +1162,19 @@ _JUDGE_LIST_BEFORE_RE = re.compile(
 _POSSESSIVE_END_RE = re.compile(r"(?:['’]s|s['’]|['’])$")
 # Fix of the round 3 review (L34): the words for a people, a faith or a way of life that stand before "family" as an
 # adjective and are not adjectives of nationality of the list above ("the Yazidi family", "the Bedouin family").
-# Closed list of group words of the Court's judgments and of the reports of the UN treaty bodies; the words that
-# the English dictionary holds are already left readable by the word test.
+# Closed list of adjectives of a faith or of a people. A word that is also a frequent surname is NOT in this list
+# (repair of the fix): "the <Surname> family" stays masked. Such a word is a group word only before the plural
+# "families" (second list).
 _GROUP_WORDS = frozenset("""
-    yazidi yezidi alevi sunni shia shiite shi'ite druze coptic bahai baha'i ahmadi ahmadiyya hazara pashtun
-    rohingya uighur uyghur tibetan sinhalese hutu tutsi igbo yoruba oromo tigrayan zulu xhosa maasai tuareg berber
-    amazigh bedouin basque flemish walloon frisian sorbian bosniak pomak gagauz ossetian abkhaz abkhazian
-    circassian assyrian chaldean maronite mennonite amish quaker hasidic haredi ashkenazi sephardi sephardic
-    hindu sikh buddhist zoroastrian mormon protestant anglican lutheran pentecostal evangelical adventist roma
-    romani romany sinti ashkali maori inuit aboriginal indigenous hmong kurdish
+    yazidi yezidi sunni shia shiite shi'ite coptic bahai baha'i ahmadiyya rohingya uighur uyghur tibetan sinhalese
+    tigrayan amazigh bedouin flemish walloon frisian sorbian bosniak pomak gagauz ossetian abkhazian circassian
+    assyrian chaldean maronite mennonite amish quaker hasidic haredi sephardic hindu sikh buddhist zoroastrian
+    mormon protestant anglican lutheran pentecostal evangelical adventist romani romany sinti ashkali inuit
+    aboriginal indigenous kurdish
+""".split())
+_GROUP_WORDS_PLURAL = frozenset("""
+    alevi druze ahmadi hazara pashtun hutu tutsi igbo yoruba oromo zulu xhosa maasai tuareg berber basque abkhaz
+    ashkenazi sephardi maori hmong
 """.split())
 
 
@@ -1210,7 +1231,8 @@ def _judges_roles_families(text: str, out: list, words: list) -> None:
                 sur = sur[:poss.start()]
             low = _low(sur)
             if len(sur) < 2 or low in b.stopwords or low in b.places or _english_word(sur) and low not in b.common_words \
-                    or _TREATY_ADJ_LIKE.fullmatch(sur) or low in _GROUP_WORDS:
+                    or _TREATY_ADJ_LIKE.fullmatch(sur) or low in _GROUP_WORDS \
+                    or low in _GROUP_WORDS_PLURAL and w == "families":
                 continue  # "the royal family", "the Turkish family"; review L34: "the Yazidi family"
             if poss is not None and (low in b.roles or low in b.titles or low in _PERSON_NOUNS or _public_name([sur])):
                 continue
@@ -1239,8 +1261,8 @@ _FIRM_SPLIT_RE = re.compile(r"," + _SP + r"{1,2}(?:(?:and|&)" + _SP + r"{1,2})?|
 
 def _lawyer_names(firm: str) -> Optional[list[tuple[int, int]]]:
     """Review L33: the parts of ``firm`` when it is a list of two or more persons, each written with a given name
-    of the lexicon first and one or two more name words ("Ayla Kaya and Deniz Brannick"); None for a firm (a list
-    of surnames, "Kaya, Brannick and Olminsky", or one name)."""
+    of the lexicon first and one or two more name words ("Ayla Kessany and Leander Vrennock"); None for a firm (a list
+    of surnames, "Kessany, Vrennock and Olminsky", or one name)."""
     b = _bundle()
     parts: list[tuple[int, int]] = []
     pos = 0
@@ -1500,9 +1522,30 @@ def _known_acronym(name: str) -> bool:
     return " " not in name and (name in _NOT_CAP_INITIALS or name.lower() in _bundle().acronyms)
 
 
+# Repair of the L07 fix: the modifier alone does not make a body public ("<name>, an international shipping
+# company", "the foundation <name> Regional", "an international non-governmental organisation" are private). A body
+# of states has one of these general kind words, and no word of a private body stands with it.
+_STATE_BODY_KINDS = frozenset({"organisation", "organization", "body", "agency", "institution"})
+# The words that make an agency or an organisation a business ("an international news agency").
+_BUSINESS_MODS = frozenset({"news", "press", "travel", "advertising", "marketing", "employment", "recruitment",
+                            "estate", "rating", "detective", "modelling", "modeling"})
+
+
+def _state_body(mods, kind: str) -> bool:
+    """The words before a kind noun and the kind noun name a body of several states ("an intergovernmental
+    organisation"): a public modifier, a general kind word and no word of a private body."""
+    mods = {w.lower() for w in mods}
+    return kind.lower() in _STATE_BODY_KINDS and bool(mods & _PUBLIC_MODS) \
+        and not mods & ((_PRIVATE_MODS | _PRIVATE_KINDS | _ARMED_WORDS | _BUSINESS_MODS) - _STATE_BODY_KINDS)
+
+
 def _public_mod_name(name: str) -> bool:
-    """A word of ``name`` makes it a body of several states ("International ... Organization")."""
-    return any(w.lower() in _PUBLIC_MODS for w in re.findall(r"[^\W\d_][\w\-]*", name))
+    """``name`` is itself the name of a body of several states: a public modifier and a general kind word
+    ("International Maritime Organization", "International Organization for Migration"), with no word of a private
+    body ("International Shipping Company", "<name> Regional" and "International <name> Movement" are private)."""
+    words = re.findall(r"[^\W\d_][\w\-]*", name)
+    kind = next((w for w in words if w.lower() in _STATE_BODY_KINDS), None)
+    return kind is not None and _state_body([w for w in words if w is not kind], kind)
 
 
 def _orgs(text: str, out: list, words: list, prot=None) -> None:
@@ -1545,8 +1588,8 @@ def _orgs(text: str, out: list, words: list, prot=None) -> None:
             kind = m.group("kind").lower().split()[-1]
             if not (mods & _PRIVATE_MODS or kind in _PRIVATE_KINDS) or mods & {"public", "state", "governmental",
                                                                                 "statutory", "government"} \
-                    or mods & _PUBLIC_MODS:
-                continue  # (review L07: "..., an intergovernmental organisation")
+                    or _state_body(mods, kind):
+                continue  # (review L07: "..., an intergovernmental organisation"; a private kind stays a body)
             e = m.start()
             acr = _ACR_BEFORE_RE.search(text, max(0, e - 48), e)
             if acr is not None:
@@ -1681,13 +1724,17 @@ def _alias_of(alias: str, name: str) -> bool:
     if not words:
         return False
     a = alias.replace(" ", "")
-    if alias[:1].isupper() and re.search(r"(?<![\w'’\-])" + re.escape(alias) + r"(?![\w'’\-])", name):
-        # fix of the round 3 review (L17): whole words of the name, and not an ordinary word, a place or an acronym
-        # of public use alone ("Finance" of "<name> Finance", "Lyon" of "<name> Lyon", "EU" of "EU <name>"): that
-        # short name would be masked in the whole text
+    if alias[:1].isupper() and alias in name:
+        # fix of the round 3 review (L17): not an ordinary word, a place or an acronym of public use alone
+        # ("Finance" of "<name> Finance", "Lyon" of "<name> Lyon", "EU" of "EU <name>"): that short name would be
+        # masked in the whole text. A declared short name that is the start of a word of the name stays an alias
+        # (3 letters or more); a whole word of the name has no length rule.
         b = _bundle()
         aw = re.findall(r"[^\W\d_][\w'’\-]*", alias)
-        return bool(aw) and not all(_english_word(w) or _low(w) in b.places or _known_acronym(w) for w in aw)
+        if not aw or all(_english_word(w) or _low(w) in b.places or _known_acronym(w) for w in aw):
+            return False
+        whole = re.search(r"(?<![\w'’\-])" + re.escape(alias) + r"(?![\w'’\-])", name) is not None
+        return whole or len(a) >= 3
     if _known_acronym(a):
         return False
     initials = "".join(w[0] for w in words)
