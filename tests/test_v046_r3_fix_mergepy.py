@@ -57,11 +57,11 @@ def test_n03_a_date_a_sum_and_a_reference_are_no_phone_number():
 
 def test_n04_a_sum_with_its_currency_before_it_is_no_identity_number():
     text = ("The price was $ 150999 and EUR 250999 and £350999. Passport number 999000123 and card 450999. Her pay "
-            "handle is $QuillanOrwin99.")
+            "handle is $TovicOrwin99.")
     spans = _spans(text, "ID_CODE", "urchade:identity card number", 0.9, "150999", "250999", "350999", "999000123",
-                   "450999", "QuillanOrwin99")
+                   "450999", "TovicOrwin99")
     # a sign of money before a value that is no number is no sum (a payment handle)
-    assert _kept(text, spans, _two(*spans)) == ["999000123", "450999", "QuillanOrwin99"]
+    assert _kept(text, spans, _two(*spans)) == ["999000123", "450999", "TovicOrwin99"]
 
 
 def test_n04_digits_alone_need_two_models_a_label_word_or_a_long_number():
@@ -120,9 +120,9 @@ def test_n10_a_postcode_part_of_a_model_address_needs_the_marks_of_an_address():
 
 
 def test_n10_n11_a_short_code_or_a_number_next_to_another_address_find_is_a_part_of_it():
-    text = ("The venue is 14 Hindlip Lane, Dunbrook - ZZ14. Her land is on 12 Quarvel Road at number 2399 there. "
+    text = ("The venue is 14 Bexlow Lane, Dunbrook - ZZ14. Her land is on 12 Quarvel Road at number 2399 there. "
             "The plan has number 2398 and code ZZ15.")
-    spans = [(*_find(text, "14 Hindlip Lane, Dunbrook"), "ADDRESS", "urchade:full address", 0.95),
+    spans = [(*_find(text, "14 Bexlow Lane, Dunbrook"), "ADDRESS", "urchade:full address", 0.95),
              (*_find(text, "ZZ14"), "ADDRESS", "knowledgator:location zip", 0.9),
              (*_find(text, "12 Quarvel Road"), "ADDRESS", "urchade:full address", 0.95),
              (*_find(text, "2399"), "ADDRESS", "knowledgator:location street", 0.9),
@@ -150,12 +150,12 @@ def test_n11_a_bare_number_is_an_address_only_after_a_building_or_street_word():
 
 def test_n06_two_votes_alone_do_not_make_a_company_of_ordinary_words():
     text = ("Human Rights matter here. Single Market rules apply. The contract with Bright Path Foods was renewed, "
-            "and Open Harvest Kitchen's invoice came. Proofs came from Larkspur Print Works on Monday.")
+            "and Open Harvest Kitchen's invoice came. Proofs came from Bulrush Print Works on Monday.")
     spans = _spans(text, "ORG", "urchade:organization", 0.9, "Human Rights", "Single Market", "Bright Path Foods",
-                   "Open Harvest Kitchen", "Larkspur Print Works")
+                   "Open Harvest Kitchen", "Bulrush Print Works")
     kept = _kept(text, spans, _two(*spans))
     # a preposition before it or a possessive after it: the vote confirms these
-    assert kept == ["Bright Path Foods", "Open Harvest Kitchen", "Larkspur Print Works"], kept
+    assert kept == ["Bright Path Foods", "Open Harvest Kitchen", "Bulrush Print Works"], kept
     assert _kept(text, spans, _one(*spans)) == []   # one model: none, as before
     # the rules, or a company word before the name, still confirm it without a vote
     t2 = "Our supplier Bright Path Foods wrote."
@@ -166,30 +166,30 @@ def test_n06_two_votes_alone_do_not_make_a_company_of_ordinary_words():
 # ------------------------------------------------------------------ N07: a rule name inside a sure model address
 
 def test_n07_a_person_inside_a_sure_address_stays_with_the_rules_and_the_address_is_kept_around_it():
-    text = "Write to 12 Quarry Wynd Road, Dunbrook, Oswin Threlkeld before Friday."
-    a = _find(text, "12 Quarry Wynd Road, Dunbrook, Oswin Threlkeld")
-    rules = [(*_find(text, "Oswin Threlkeld"), "PERSON")]
+    text = "Write to 12 Quarry Wynd Road, Dunbrook, Mirrin Jorvale before Friday."
+    a = _find(text, "12 Quarry Wynd Road, Dunbrook, Mirrin Jorvale")
+    rules = [(*_find(text, "Mirrin Jorvale"), "PERSON")]
     out = [(text[m.start:m.end], m.kind, m.origin) for m in _run(text, [(*a, "ADDRESS", "urchade:full address", 0.99)],
                                                                   _two(a), rules)]
     assert out == [("12 Quarry Wynd Road, Dunbrook", "ADDRESS", "ner")], out   # no "supersede": the person stays
     # a person at the head of the address: the same
-    t2 = "Send it to Orla Hall, 14 Quarvel Road, Dunbrook now."
-    a2 = _find(t2, "Orla Hall, 14 Quarvel Road, Dunbrook")
+    t2 = "Send it to Ottilie Hall, 14 Quarvel Road, Dunbrook now."
+    a2 = _find(t2, "Ottilie Hall, 14 Quarvel Road, Dunbrook")
     out2 = [(t2[m.start:m.end], m.kind, m.origin)
             for m in _run(t2, [(*a2, "ADDRESS", "urchade:full address", 0.99)], _two(a2),
-                          [(*_find(t2, "Orla Hall"), "PERSON")])]
+                          [(*_find(t2, "Ottilie Hall"), "PERSON")])]
     assert out2 == [("14 Quarvel Road, Dunbrook", "ADDRESS", "ner")], out2
 
 
 def test_n07_a_street_or_a_building_that_the_rules_read_as_a_name_is_still_replaced():
-    text = "Bring it to Quarvel Road 224 tomorrow, then to Brackwell House, 9 Hindlip Lane, Dunbrook."
+    text = "Bring it to Quarvel Road 224 tomorrow, then to Brackwell House, 9 Bexlow Lane, Dunbrook."
     a1 = _find(text, "Quarvel Road 224")
-    a2 = _find(text, "Brackwell House, 9 Hindlip Lane, Dunbrook")
+    a2 = _find(text, "Brackwell House, 9 Bexlow Lane, Dunbrook")
     rules = [(*_find(text, "Quarvel Road"), "ORG"), (*_find(text, "Brackwell House"), "ORG")]
     spans = [(*a1, "ADDRESS", "urchade:full address", 0.99), (*a2, "ADDRESS", "urchade:full address", 0.99)]
     out = [(text[m.start:m.end], m.kind, m.origin) for m in _run(text, spans, _two(*spans), rules)]
     assert ("Quarvel Road 224", "ADDRESS", "ner") in out and ("Quarvel Road", "ORG", "supersede") in out, out
-    assert ("Brackwell House, 9 Hindlip Lane, Dunbrook", "ADDRESS", "ner") in out, out
+    assert ("Brackwell House, 9 Bexlow Lane, Dunbrook", "ADDRESS", "ner") in out, out
     assert ("Brackwell House", "ORG", "supersede") in out, out
 
 
@@ -204,7 +204,7 @@ def test_n12_a_sector_word_with_a_company_cue_or_a_legal_form_is_a_company():
     assert kept == ["Harbour Logistics", "Summit Energy", "Harbour Payroll"], kept
     # a unit of the writer stays readable also with a cue, and a sector name without any cue is left as before;
     # a practice group after the word for a person of the firm is no company
-    sig = "Yours,\nOrla Quillon\nPartner, Banking and Energy\nHead of Property Services"
+    sig = "Yours,\nOttilie Halvey\nPartner, Banking and Energy\nHead of Property Services"
     sp = _spans(sig, "ORG", "urchade:organization", 0.9, "Banking and Energy", "Property Services")
     assert _kept(sig, sp, _two(*sp)) == []
 
@@ -230,29 +230,30 @@ def test_n22_a_numbered_or_lettered_label_is_no_company():
 
 
 def test_n22_a_list_of_parties_and_a_model_year():
-    text = "The claims of Cascabel, Granite Hollow and the Estate of Harrowgate were joined with Marrowfield or its Affiliates."
-    a = _find(text, "Cascabel, Granite Hollow and the Estate of Harrowgate")
+    text = ("The claims of Zelwick, Tovic Hollow and the Estate of Welbrink were joined with Marrowfield or its "
+            "Affiliates.")
+    a = _find(text, "Zelwick, Tovic Hollow and the Estate of Welbrink")
     b = _find(text, "Marrowfield or its Affiliates")
     spans = [(*a, "ORG", "urchade:organization", 0.9), (*b, "ORG", "urchade:organization", 0.9)]
     assert _kept(text, spans, _two(*spans)) == []
-    firm = "The firm Marrowfield, Harrowgate and Quillon advised."
-    f = _find(firm, "Marrowfield, Harrowgate and Quillon")
-    assert _kept(firm, [(*f, "ORG", "urchade:organization", 0.9)], _two(f)) == ["Marrowfield, Harrowgate and Quillon"]
+    firm = "The firm Marrowfield, Welbrink and Halvey advised."
+    f = _find(firm, "Marrowfield, Welbrink and Halvey")
+    assert _kept(firm, [(*f, "ORG", "urchade:organization", 0.9)], _two(f)) == ["Marrowfield, Welbrink and Halvey"]
     year = "She drove a 2019 Quarvelle to the depot. In 2023 Kestrevale bought the site."
     sp = _spans(year, "ORG", "urchade:organization", 0.9, "Quarvelle", "Kestrevale")
     assert _kept(year, sp, _two(*sp)) == ["Kestrevale"]   # a year after a preposition is a date, the company stays
 
 
 def test_n22_a_room_named_before_the_address_stays_readable_whatever_its_name():
-    text = ("Meet in the Garden Room, 2199 Quarvel New Road, Dunbrook, or in the Upper Reading Hall, 14 Hindlip Lane, "
-            "Dunbrook, or at Quarvel Hall, 9 Hindlip Lane, Dunbrook.")
+    text = ("Meet in the Garden Room, 2199 Quarvel New Road, Dunbrook, or in the Upper Reading Hall, 14 Bexlow Lane, "
+            "Dunbrook, or at Quarvel Hall, 9 Bexlow Lane, Dunbrook.")
     a = _find(text, "Garden Room, 2199 Quarvel New Road, Dunbrook")
-    b = _find(text, "Upper Reading Hall, 14 Hindlip Lane, Dunbrook")
-    c = _find(text, "Quarvel Hall, 9 Hindlip Lane, Dunbrook")
+    b = _find(text, "Upper Reading Hall, 14 Bexlow Lane, Dunbrook")
+    c = _find(text, "Quarvel Hall, 9 Bexlow Lane, Dunbrook")
     spans = [(*x, "ADDRESS", "urchade:full address", 0.95) for x in (a, b, c)]
     kept = _kept(text, spans, _two(*spans))
-    assert "2199 Quarvel New Road, Dunbrook" in kept and "14 Hindlip Lane, Dunbrook" in kept, kept
-    assert "Quarvel Hall, 9 Hindlip Lane, Dunbrook" in kept, kept   # a named building is a part of the address
+    assert "2199 Quarvel New Road, Dunbrook" in kept and "14 Bexlow Lane, Dunbrook" in kept, kept
+    assert "Quarvel Hall, 9 Bexlow Lane, Dunbrook" in kept, kept   # a named building is a part of the address
 
 
 # ------------------------------------------------------------------ M06: an address typed in lower case
@@ -288,27 +289,28 @@ def test_m10_a_surname_that_is_also_a_rank_is_kept_after_a_title_and_offices_are
 
 def test_m13_a_lead_word_that_may_be_a_name_is_cut_only_inside_a_sentence():
     L = mg.lists_for_set("en")
-    text = "Imam Hassan Orwin spoke first. Later the Imam Hassan Orwin left with Chef Vetra Quillon. Chef Orla Quillon cooked."
-    a = _find(text, "Imam Hassan Orwin")
-    b = _find(text, "Imam Hassan Orwin", 1)
+    text = ("Imam Vetra Orwin spoke first. Later the Imam Vetra Orwin left with Chef Vetra Halvey. Chef Ottilie Halvey "
+            "cooked.")
+    a = _find(text, "Imam Vetra Orwin")
+    b = _find(text, "Imam Vetra Orwin", 1)
     assert mg._cut_role_lead(text, *a, L) == a[0]                        # start of the text: the find stays whole
-    assert text[mg._cut_role_lead(text, *b, L):b[1]] == "Hassan Orwin"    # after "the": a role
-    c = _find(text, "Chef Vetra Quillon")
-    d = _find(text, "Chef Orla Quillon")
-    assert text[mg._cut_role_lead(text, *c, L):c[1]] == "Vetra Quillon"
-    assert text[mg._cut_role_lead(text, *d, L):d[1]] == "Orla Quillon"    # an ordinary role noun: cut everywhere
+    assert text[mg._cut_role_lead(text, *b, L):b[1]] == "Vetra Orwin"    # after "the": a role
+    c = _find(text, "Chef Vetra Halvey")
+    d = _find(text, "Chef Ottilie Halvey")
+    assert text[mg._cut_role_lead(text, *c, L):c[1]] == "Vetra Halvey"
+    assert text[mg._cut_role_lead(text, *d, L):d[1]] == "Ottilie Halvey"    # an ordinary role noun: cut everywhere
     spans = [(*a, "PERSON", "knowledgator:name", 0.99), (*b, "PERSON", "knowledgator:name", 0.99)]
-    assert _kept(text, spans, _two(*spans)) == ["Imam Hassan Orwin", "Hassan Orwin"]
+    assert _kept(text, spans, _two(*spans)) == ["Imam Vetra Orwin", "Vetra Orwin"]
 
 
 # ------------------------------------------------------------------ M14: a stop word inside a sure name
 
 def test_m14_a_joining_word_inside_a_sure_name_is_never_a_part_of_it():
-    text = "Quillan And Orla Threlkeld signed. Court Of Quarvelle sat. Quillan Orwin Be Threlkeld spoke."
-    bad = _spans(text, "PERSON", "knowledgator:name", 0.99, "Quillan And Orla Threlkeld", "Court Of Quarvelle")
+    text = "Tovic And Ottilie Jorvale signed. Court Of Quarvelle sat. Tovic Orwin Be Jorvale spoke."
+    bad = _spans(text, "PERSON", "knowledgator:name", 0.99, "Tovic And Ottilie Jorvale", "Court Of Quarvelle")
     assert _kept(text, bad, _two(*bad)) == []
-    good = _spans(text, "PERSON", "knowledgator:name", 0.99, "Quillan Orwin Be Threlkeld")
-    assert _kept(text, good, _two(*good)) == ["Quillan Orwin Be Threlkeld"]
+    good = _spans(text, "PERSON", "knowledgator:name", 0.99, "Tovic Orwin Be Jorvale")
+    assert _kept(text, good, _two(*good)) == ["Tovic Orwin Be Jorvale"]
 
 
 # ------------------------------------------------------------------ N17: the label of a name field
@@ -333,15 +335,15 @@ def test_n17_a_bare_name_label_is_a_person_cue_only_at_a_field_start_or_after_a_
 # ------------------------------------------------------------------ N18: the connectors inside a model address
 
 def test_n18_a_place_name_with_a_connector_is_not_split_and_a_lower_case_street_stays():
-    text = "Deliver to 12 Quarvel Road, Dunbrook on Trent today, or to 14 Hindlip Lane in Orwin, or to 12 main street."
+    text = "Deliver to 12 Quarvel Road, Dunbrook on Trent today, or to 14 Bexlow Lane in Orwin, or to 12 main street."
     a = _find(text, "12 Quarvel Road, Dunbrook on Trent")
-    b = _find(text, "14 Hindlip Lane in Orwin")
+    b = _find(text, "14 Bexlow Lane in Orwin")
     c = _find(text, "12 main street")
     spans = [(*a, "ADDRESS", "urchade:full address", 0.95), (*b, "ADDRESS", "urchade:full address", 0.95),
              (*c, "ADDRESS", "urchade:full address", 0.95)]
     kept = _kept(text, spans, _two(*spans))
     assert "12 Quarvel Road, Dunbrook on Trent" in kept, kept       # one find, the town whole
-    assert "14 Hindlip Lane" in kept and not any(" in " in k for k in kept), kept   # a street, then a town: cut
+    assert "14 Bexlow Lane" in kept and not any(" in " in k for k in kept), kept   # a street, then a town: cut
     assert "12 main street" in kept, kept
     assert mg._piece_edges("at Quarvel Road office", 3, 22) == (3, 15)  # a word of the sentence is still cut
 
@@ -349,10 +351,10 @@ def test_n18_a_place_name_with_a_connector_is_not_split_and_a_lower_case_street_
 # ------------------------------------------------------------------ N25: the number before a model address
 
 def test_n25_the_number_before_an_address_is_never_the_end_of_a_longer_number():
-    text = "Ref 99887766554433221100 Quarvel Road, then 24 Hindlip Lane."
+    text = "Ref 99887766554433221100 Quarvel Road, then 24 Bexlow Lane."
     a = _find(text, "Quarvel Road")
     assert mg._grow_address(text, *a)[0] == a[0]            # the long number is no house number
-    b = _find(text, "Hindlip Lane")
-    assert text[slice(*mg._grow_address(text, *b))] == "24 Hindlip Lane"
-    t2 = "24 Hindlip Lane"
+    b = _find(text, "Bexlow Lane")
+    assert text[slice(*mg._grow_address(text, *b))] == "24 Bexlow Lane"
+    t2 = "24 Bexlow Lane"
     assert mg._grow_address(t2, 3, len(t2)) == (0, len(t2))  # at the start of the text

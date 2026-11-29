@@ -880,7 +880,7 @@ def _street_misreads(text: str, s: int, e: int, hits, *, sure: bool = False, L: 
     return True
 
 
-# 0.4.6 (English set): the street words at the end of a street name ("Quarvel Road", "Hindlip Street East"), at
+# 0.4.6 (English set): the street words at the end of a street name ("Quarvel Road", "Bexlow Street East"), at
 # its head ("Rang du Quarvel", "Chemin du Quarvel"), or just after a name that the rules read ("Orwin Lee | Road")
 _EN_STREET_ALT = r"(?:road|rd|street|st|lane|ln|avenue|ave|highway|hwy|way|drive|dr|close|court|ct|place|pl|" \
                 r"terrace|crescent|gardens|grove|row|square|boulevard|blvd|parkway|marg|expressway|bypass|trail|" \
@@ -900,7 +900,7 @@ def _sure_street_misread(text: str, s: int, e: int, hs: int, he: int, hk: str = 
     Round 3 fix (N07): nothing else. A name that only stands next to a number, or after a comma at the end of the
     address, may be a person or a company at that address: the rules keep it (and its entry for the later short
     mentions), and the address is kept around it (``_address_around_names``). A person whose first word is a given
-    name is no building ("Orla Hall")."""
+    name is no building ("Ottilie Hall")."""
     name, after = text[hs:he], text[he:e]
     if _STREET_END_RE.search(name) or _STREET_HEAD_RE.match(name) or _STREET_AFTER_RE.match(after):
         return True
@@ -942,7 +942,7 @@ _EXT_LOWER_OK = frozenset({"de", "du", "la", "le", "upon", "on", "in", "of", "th
 
 # 0.4.6 (English set): the label words and the connectors inside a model address find: a postcode label ("ZIP",
 # "postal code"), a dash or a bracket between parts, lower-case words that join a street to a number or a town
-# ("Hindlip Lane number 3499 in Dunbrook"). They are no part of the address.
+# ("Bexlow Lane number 3499 in Dunbrook"). They are no part of the address.
 _ADDR_SPLIT_RE = re.compile(r"[ \t\u00a0\u202f]*(?:[()\[\]]|[–—]|(?<=\s)-(?=\s)|(?i:\b(?:zip(?:[ \-\u2010\u2011]?code)?|"
                             r"post(?:al)?[ \-\u2010\u2011]?code|postcode|pin[ \-\u2010\u2011]?code)\b[:#.]?)|"
                             r"\b(?:near|number|building|eg)\b|\b(?P<join>in|on|at|and)\b|\b(?:e\.g|i\.e)\.?(?!\w)|"
@@ -1166,8 +1166,8 @@ _TOWN_STOP = frozenset({"the", "and", "or", "but", "please", "thanks", "thank", 
 
 # Round 3 fixes (N03, N04): a sum of money. A currency sign or code before the value ("$ 150,000", "EUR 25,000"),
 # or groups of three digits cut by commas ("1,500,000", "250,000.00").
-_AMOUNT_BEFORE_RE = re.compile(r"(?:[\u20ac$\u00a3\u00a5\u20b9]|(?<![^\W_])(?:EUR|USD|GBP|CHF|JPY|CAD|AUD|NZD|INR|SEK|NOK|"
-                               r"DKK|PLN|CZK|HUF|RON|BGN|US\$|Rs\.?))[ \t\u00a0]?$")
+_AMOUNT_BEFORE_RE = re.compile(r"(?:[\u20ac$\u00a3\u00a5\u20b9]|(?<![^\W_])(?:EUR|USD|GBP|CHF|JPY|CAD|AUD|NZD|INR|SEK|"
+                               r"NOK|DKK|PLN|CZK|HUF|RON|BGN|US\$|Rs\.?))[ \t\u00a0]?$")
 _COMMA_GROUPS_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 #: Round 3 fix (N04): from this count of digits a value with no letter is an identity number on its shape (a sum, a
 #: year, a count or a paragraph number is shorter); a shorter one needs two models or a label word before it
@@ -1355,7 +1355,7 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     if (L.dict_vocab and kind == "PERSON" and seg[0].islower() and len(words) == 1 and SIGNAL_VOTE in signals
             and score >= one_word_sure_min and folded[0] in L.all_first_names
             and _GREETING_BEFORE_RE.search(text[max(0, s - 24):s])):
-        return True  # 0.4.6 (English set): "hey orla", "thanks quillan": two models read a given name after a greeting
+        return True  # 0.4.6 (English set): "hey ottilie", "thanks tovic": two models read a given name after a greeting
     if seg[0].islower() or not (seg[0].isalpha() or (kind == "ORG" and seg[0].isdigit())):
         return False
     ls, le = _line_bounds(text, s, e)
@@ -1439,7 +1439,7 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
         if L.dict_vocab and _en_rank_phrase(folded):
             return False  # round 3 merge (English set): "Deputy Chief Constable", "Police Constable": a rank, no person
         # 0.4.6 (English set): a sure name of three words or more (two models, high score) may hold a capitalised
-        # stop word inside it ("Quillan Orwin Be Threlkeld"): a part of the name, never its first or last word.
+        # stop word inside it ("Tovic Orwin Be Jorvale"): a part of the name, never its first or last word.
         # Round 3 fix (M14): never a word that joins two names or two parts of a title ("And", "Of", "The", "For"),
         # nor a word of the model's stop list
         sure_inner = bool(L.dict_vocab and SIGNAL_SURE in signals and SIGNAL_VOTE in signals and len(words) >= 3)
@@ -1478,7 +1478,7 @@ def _guard_name(text: str, s: int, e: int, kind: str, score: float, L: Lists, *,
     return len(lower) <= len(words) // 2
 
 
-# 0.4.6 (English set): a greeting or a thanks word just before a given name written in lower case ("hey orla")
+# 0.4.6 (English set): a greeting or a thanks word just before a given name written in lower case ("hey ottilie")
 _GREETING_BEFORE_RE = re.compile(r"(?i)(?:^|[\s,.!(])(?:hey|hi|hiya|hello|thanks|thank you|thx|cheers|ok|okay|dear|"
                                  r"morning|evening|sorry|bye|congrats|welcome)[ \t,]*$")
 
@@ -1743,8 +1743,8 @@ def _en_rank_phrase(folded: list[str]) -> bool:
     return all(head(p) or p in _EN_RANK_MODIFIER_WORDS for p in parts)
 
 
-# 0.4.6 (English set): the role, rank or family words that a model person find may hold before the name ("Chef Orla
-# Quillon", "Mayoress Vetra Orwin", "Grandma Orla Threlkeld"): they stay clear, as the rules keep them
+# 0.4.6 (English set): the role, rank or family words that a model person find may hold before the name ("Chef Ottilie
+# Halvey", "Mayoress Vetra Orwin", "Grandma Ottilie Jorvale"): they stay clear, as the rules keep them
 _EN_ROLE_LEAD_WORDS = frozenset({
     "chef", "artist", "coach", "pastor", "father", "brother", "sister", "mother", "uncle", "aunt", "auntie",
     "grandma", "grandpa", "granny", "nana", "mom", "mum", "dad", "mayor", "mayoress", "councillor", "councilor",
@@ -1781,7 +1781,7 @@ def _cut_role_lead(text: str, s: int, e: int, L: Lists) -> int:
 
 def _sure_name_word(word: str, L: Lists) -> bool:
     """0.4.6 (English set): a word that two sure models put in a person's name next to the name the rules read
-    ("Wren" of "Wren Threlkeld"): capitalised, two letters or more, no function, legal, title, greeting, role or place
+    ("Wren" of "Wren Jorvale"): capitalised, two letters or more, no function, legal, title, greeting, role or place
     word; an ordinary word of the language is accepted (many given names are words: Wren, Ivy, Hope)."""
     f = fold_word(word)
     return bool(f) and word[0].isupper() and sum(c.isalpha() for c in word) >= 2 and not L.excluded(f) \
@@ -1877,7 +1877,7 @@ def _determiner_before(text: str, s: int) -> bool:
 
 def _rare_head_org(words: list[str], folded: list[str], L: Lists, signals: tuple, text: str, s: int, e: int) -> bool:
     """0.4.6 (English set): two models agree on a company whose first word is a rare word of the dictionary
-    ("Larkspur Print Works", "Larkspur Office Interiors"): its other words may then be ordinary, legal or document
+    ("Bulrush Print Works", "Bulrush Office Interiors"): its other words may then be ordinary, legal or document
     words. Never after a determiner (a defined term, a public body) nor for a name that ends with the head word of a
     public body."""
     if not (L.dict_vocab and SIGNAL_VOTE in signals and words and words[0][0].isupper()):
@@ -2244,9 +2244,9 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 e = ft  # 0.4.6 (English set): a legal form written with dots ends the name ("S.à r.l.", "sp. z o.o.")
         s, e = trim_span(text, s, e, kind, lang, lists=L)
         if en_set and kind == "PERSON" and s > s0 and _INITIALS_BEFORE_RE.fullmatch(text[s0:s]):
-            s = s0  # 0.4.6 (English set): "M. Threlkeld": an initial, not the French title M. (Monsieur)
+            s = s0  # 0.4.6 (English set): "M. Jorvale": an initial, not the French title M. (Monsieur)
         if en_set and kind == "PERSON":
-            s = _cut_role_lead(text, s, e, L)  # 0.4.6: "Chef Orla Quillon": the role before the name stays clear
+            s = _cut_role_lead(text, s, e, L)  # 0.4.6: "Chef Ottilie Halvey": the role before the name stays clear
         if e - s < 2:
             continue
         if en_set and kind in ("ID_CODE", "ACCOUNT_NUMBER", "EMPLOYEE_ID", "PHONE"):
@@ -2301,14 +2301,14 @@ def merge_ner(text: str, ner_spans: Iterable[tuple[int, int, str, str, float]], 
                 extra = _words_of(text[s:rs]) + _words_of(text[re_:e])
                 if en_set and rk == "PERSON" and _INITIALS_BEFORE_RE.fullmatch(text[s:rs]):
                     extra = [w for w in extra if not (len(w) == 1 and w.isupper())] or ["X" + "y"]
-                    # 0.4.6 (English set): "M. Orwin Threlkeld", "G. Van Quillon": the initial before the name
+                    # 0.4.6 (English set): "M. Orwin Jorvale", "G. Van Halvey": the initial before the name
                     # that the rules read is a part of the name (the placeholder word keeps the test below true)
                 sure_ext = en_set and voted and kind == rk == "PERSON" and score >= sure_min
                 if en_set and rk == "ORG" and _unit_extension(text, s, e, rs, re_, extra, L):
                     continue  # 0.4.6: "Payments Partnerships, Quarvelle": a team before the company stays clear
                 if en_set and rk == "PERSON" and any(fold_word(w) in _EN_ROLE_CUES or fold_word(w) in _EN_RANK_WORDS
                                                      or fold_word(w) in nm._ROLE_WORDS for w in extra):
-                    continue  # 0.4.6: "Deputy Quillan Brevard": the rank stays readable, the rule name alone
+                    continue  # 0.4.6: "Deputy Tovic Brevard": the rank stays readable, the rule name alone
                 if extra and all(is_name_word(w, lang, rk, lists=L) or (sure_ext and _sure_name_word(w, L))
                                  for w in extra) \
                         and not (rk == "PERSON" and "\n" in text[s:e].strip()):
