@@ -637,7 +637,9 @@ class Masker:
 
     ``use_ner``: ``None`` uses the optional NER when a backend is installed (``engine/ner.py``: a GLiNER model
     downloaded with ``ragbase-shield ner download``, or the v0.1 spaCy model); ``True`` asks for it (warning if
-    missing); ``False`` disables it. ``ner_model``: "auto", "fastino", "urchade" or "spacy". ``ner`` lets a
+    missing); ``False`` disables it. ``ner_model``: "auto", "fastino", "urchade" or "spacy": the multilingual model.
+    English text is read by the English model set when it is installed, whatever ``ner_model`` says (see
+    :attr:`mode`). ``ner`` lets a
     caller plug another recogniser: a function ``text -> [(start, end, "PERSON"|"ORG"), ...]``. The model is
     loaded on the first :meth:`mask` that needs it, never at construction (hooks build maskers often).
     ``language``: "auto" (detected per text, default French), "fr" or "en": picks the name rules, the protected
