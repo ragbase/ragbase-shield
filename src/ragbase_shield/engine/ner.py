@@ -87,6 +87,11 @@ class ModelSpec:
     extra_revisions: tuple[Optional[str], ...] = ()
     allow_patterns: tuple[str, ...] = ()
     licence_page: str = ""
+    # 0.4.5: a model that is not on the Hugging Face hub (our fine-tune): ``url`` is the folder of a release that
+    # never changes, ``files`` holds (name, bytes, SHA-256) of every file. ``ner download`` fetches each file over
+    # HTTPS and checks its size and SHA-256 before the snapshot folder appears
+    url: str = ""
+    files: tuple[tuple[str, int, str], ...] = ()
 
 
 MODELS: dict[str, ModelSpec] = {
@@ -126,11 +131,35 @@ MODELS: dict[str, ModelSpec] = {
                         "added_tokens.json", "spm.model"),
         licence_page="https://huggingface.co/knowledgator/gliner-pii-base-v1.0 (license: apache-2.0)",
     ),
+    # 0.4.5: the fine-tuned English member of Précis: knowledgator_base above, stage 2 of the round 3 fine-tune, the
+    # weights the English benchmark measures. Published with its model card in a release that never changes
+    # (https://github.com/ragbase/ragbase-shield-models). The cache layout keeps the name of the measured snapshot:
+    # ragbase-local/gliner-pii-base-ft-r3 at the revision = the first 40 hex of the SHA-256 of the weights. On disk,
+    # it takes the place of knowledgator_base in the English set (ner_en.LOCAL_VARIANTS)
+    "knowledgator_base_ft2": ModelSpec(
+        key="knowledgator_base_ft2", repo="ragbase-local/gliner-pii-base-ft-r3", package="gliner",
+        licence="Apache-2.0; fine-tuned on OpenPII 1M rows by Ai4Privacy / Ai Suisse SA (CC BY 4.0)",
+        size_mb=645, weights=("pytorch_model.bin",), config=("gliner_config.json",),
+        revision="2c451d6e3f1c479a65daeeca6da19baf31f99297",
+        url="https://github.com/ragbase/ragbase-shield-models/releases/download/gliner-pii-base-ft2-2c451d6e",
+        files=(
+            ("added_tokens.json", 65, "c358eb74586ab438484d8acf4534f67283b33041bc5ffee6b20a4a075cdc3cd6"),
+            ("gliner_config.json", 4531, "e7fbb987d68a1b5fcaf9f479323f158139621801fa5fffe956fbc4685fa99759"),
+            ("pytorch_model.bin", 664140379, "2c451d6e3f1c479a65daeeca6da19baf31f99297653d41440a2d573f18bb60ac"),
+            ("special_tokens_map.json", 970, "b2f1b2f15f29a6b6d9d6ea4eca1675d2c231a71477f151d48f79cc83a625ba21"),
+            ("spm.model", 2464616, "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"),
+            ("tokenizer.json", 8649232, "ee028763434d18611c1c36356ea1d050e90a9fa94ede57fac48b39f85f818ad1"),
+            ("tokenizer_config.json", 1691, "3ec8a90d8758fbc56d50831990c3a3a65660f020c5b06534adf43b04091ffa9e"),
+        ),
+        licence_page="https://github.com/ragbase/ragbase-shield-models#gliner-pii-base-ft2 (weights: Apache-2.0; "
+                     "training rows: https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1m, CC BY 4.0)",
+    ),
 }
 _SPACY_MODELS = ("fr_core_news_lg", "fr_core_news_md", "fr_core_news_sm")
 _ORDER = ("fastino", "urchade", "spacy")
-#: What ``ner download`` fetches by default (0.4.6): the multilingual model of Précis and the English set.
-PRECIS_KEYS = ("fastino", "knowledgator_base", "urchade")
+#: What ``ner download`` fetches by default: the multilingual model of Précis and the English set, with the
+#: fine-tuned member in place of knowledgator_base (0.4.5; ``--model knowledgator_base`` still fetches the base).
+PRECIS_KEYS = ("fastino", "knowledgator_base_ft2", "urchade")
 
 # Shield kind <- model label. Labels not listed are ignored (cities, dates, card fields: the rules own them).
 KIND_FASTINO: dict[str, str] = {
@@ -885,7 +914,8 @@ def as_hook(backend: Optional[NerBackend], *, kinds: Iterable[str] = ("PERSON", 
 
 
 #: ``ner download --model``: one model, the English set of Précis, or every model of Précis (the default).
-DOWNLOAD_CHOICES = ("precis", "english", "all", "fastino", "urchade", "knowledgator")
+DOWNLOAD_CHOICES = ("precis", "english", "all", "fastino", "urchade", "knowledgator_base", "knowledgator_base_ft2",
+                    "knowledgator")
 
 
 def _download_keys(model: str) -> tuple[str, ...]:
@@ -912,13 +942,100 @@ def _write_main_ref(target: Path, repo: str, revision: Optional[str]) -> None:
         pass
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_files(spec: ModelSpec, snap: Path, *, hashes: bool = True) -> list[str]:
+    """The files of ``spec.files`` that are missing in ``snap`` or differ from the published file (size, then
+    SHA-256 when ``hashes``). Empty: the snapshot holds exactly the published files."""
+    bad: list[str] = []
+    for name, size, sha in spec.files:
+        path = snap / name
+        try:
+            if not path.is_file() or path.stat().st_size != size or (hashes and _sha256_file(path) != sha):
+                bad.append(name)
+        except OSError:
+            bad.append(name)
+    return bad
+
+
+def _tls_context():
+    """TLS context of the direct download: the CA file of ``SSL_CERT_FILE`` / ``REQUESTS_CA_BUNDLE`` when set,
+    else the certifi bundle (installed with huggingface_hub), else the system store."""
+    import ssl
+
+    cafile = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
+    if not cafile:
+        try:
+            import certifi  # type: ignore
+
+            cafile = certifi.where()
+        except Exception:  # noqa: BLE001  # no certifi: the system store
+            cafile = None
+    return ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+
+
+def _fetch_files(spec: ModelSpec, target: Path, log_fn: Callable[[str], None]) -> None:
+    """Direct download of a model of ``spec.url`` into the Hugging Face cache layout of ``target``
+    (``models--<repo>/snapshots/<revision>``). Each file goes to a temporary folder next to the snapshot and must
+    have its published size and SHA-256; the snapshot folder appears only when every file is right (one rename), so
+    an interrupted or wrong download leaves nothing that Shield would use."""
+    import shutil
+    import tempfile
+    import urllib.error
+    import urllib.request
+
+    from .. import __version__
+
+    snaps = target / ("models--" + spec.repo.replace("/", "--")) / "snapshots"
+    snaps.mkdir(parents=True, exist_ok=True)
+    final = snaps / str(spec.revision)
+    tmp = Path(tempfile.mkdtemp(prefix=f".{str(spec.revision)[:8]}-", dir=str(snaps)))
+    ctx = _tls_context()
+    try:
+        for name, size, sha in spec.files:
+            h = hashlib.sha256()
+            n = 0
+            req = urllib.request.Request(f"{spec.url}/{name}", headers={"User-Agent": f"ragbase-shield/{__version__}"})
+            with urllib.request.urlopen(req, timeout=60, context=ctx) as resp, open(tmp / name, "wb") as out:
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                    if n > size:
+                        break
+                    h.update(chunk)
+                    out.write(chunk)
+            if n != size or h.hexdigest() != sha:
+                raise RuntimeError(f"{spec.key}: {name} differs from the published file ({n} bytes, SHA-256 "
+                                   f"{h.hexdigest()[:12]}...; expected {size} bytes, {sha[:12]}...). Nothing was "
+                                   f"installed.")
+            log_fn(f"  {name}: {n} bytes, SHA-256 ok")
+        if final.exists():
+            shutil.rmtree(final)
+        os.replace(tmp, final)
+    except OSError as exc:  # network (URLError, timeouts) and disk errors
+        raise RuntimeError(f"{spec.key}: the download failed ({exc}). Nothing was installed.") from None
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+    _write_main_ref(target, spec.repo, spec.revision)
+
+
 def download_model(model: str = "precis", *, models_dir_path: Optional[Path] = None, dry_run: bool = False,
                    force: bool = False, log_fn: Callable[[str], None] = print) -> list[Path]:
     """Download models into the models directory (Hugging Face hub cache layout) and verify their files.
 
     ``model``: "precis" (default: every model of Précis, the multilingual one and the English set), "english" (the
     English set), "all" (= "precis"), or one key of ``MODELS``. A model with a pinned revision is fetched at that
-    commit. ``dry_run`` prints the plan and returns without any network call. A model already present is kept
+    commit. A model with ``files`` (the fine-tuned member, 0.4.5) comes from its release URL and every file must
+    have its published size and SHA-256, on download and when it is already on disk. ``dry_run`` prints the plan and returns without any network call. A model already present is kept
     unless ``force``. Needs the ``ner`` extra (``pip install "ragbase-shield[ner]"``). Returns the snapshot
     directories.
     """
@@ -928,13 +1045,18 @@ def download_model(model: str = "precis", *, models_dir_path: Optional[Path] = N
     for k in keys:
         spec = MODELS[k]
         have = snapshot_dir(spec, roots=[target], pinned_only=bool(spec.revision))
+        if have is not None and spec.files and check_files(spec, have):
+            log_fn(f"{spec.key}: the files on disk differ from the published files; downloading them again")
+            have = None
         extras = ", ".join(r for r, _p in spec.extra_repos)
         pin = f", revision {spec.revision[:8]}" if spec.revision else ""
         log_fn(f"{spec.repo} ({spec.licence}, about {spec.size_mb} MB{pin}{', + ' + extras if extras else ''})"
                f" -> {target}" + (" [already present]" if have else ""))
         if dry_run:
             continue
-        if have is None or force:
+        if (have is None or force) and spec.url:
+            _fetch_files(spec, target, log_fn)
+        elif have is None or force:
             if not _importable("huggingface_hub"):
                 raise RuntimeError("huggingface_hub is not installed: pip install \"ragbase-shield[ner]\"")
             from huggingface_hub import snapshot_download  # type: ignore  # lazy: the download step only
@@ -962,6 +1084,9 @@ def download_model(model: str = "precis", *, models_dir_path: Optional[Path] = N
         snap = snapshot_dir(spec, roots=[target], pinned_only=bool(spec.revision))
         if snap is None:
             raise RuntimeError(f"{spec.repo}: download finished but the model files are incomplete in {target}")
+        if spec.files and check_files(spec, snap):
+            raise RuntimeError(f"{spec.repo}: the files in {snap} differ from the published files: "
+                               + ", ".join(check_files(spec, snap)))
         log_fn(f"  ok: {snap} ({_dir_size_mb(snap)} MB on disk)")
         out.append(snap)
     if not dry_run:

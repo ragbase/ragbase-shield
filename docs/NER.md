@@ -40,17 +40,20 @@ On a Mac with an Intel processor, use this line:
 uv tool install --python 3.12 --with "numpy<2" --with "sentencepiece<0.2.3" "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl"
 ```
 
-Then download a model once. The default model is fastino/gliner2-privacy-filter-PII-multi, about 1.25 GB:
+Then download the models of Précis once, about 3.1 GB: fastino/gliner2-privacy-filter-PII-multi (all
+languages, about 1.25 GB) and the English set, urchade/gliner_multi_pii-v1 (about 1.16 GB) and gliner-pii-base-ft2,
+our fine-tune of knowledgator/gliner-pii-base-v1.0 (about 0.68 GB):
 
 ```sh
 ragbase-shield ner download
 ```
 
-The other model is urchade/gliner_multi_pii-v1, about 1.16 GB:
+One model only: `--model fastino`, `--model urchade`, `--model knowledgator_base_ft2`, or `--model
+knowledgator_base` (the base model of the fine-tune; the English set uses the fine-tune when it is on disk).
 
-```sh
-ragbase-shield ner download --model urchade
-```
+The fine-tune comes from its release at https://github.com/ragbase/ragbase-shield-models, which never changes. Shield
+checks the size and the SHA-256 of each file, and the model folder appears only when every file is right. Its model
+card gives the training rows and the credit: OpenPII 1M by Ai4Privacy / Ai Suisse SA, CC BY 4.0.
 
 `ner status` lists the packages, the cached models and the backend that "auto" resolves to. `doctor` with
 `RAGBASE_SHIELD_NER=on` checks Precise mode:
@@ -208,7 +211,8 @@ without a cue. To change them, use the `guard_kw` of `as_hook` or the arguments 
 - **Plug-in path.** `Masker(store, ner=ner.as_hook(backend))` plugs a model in through the same guards (tests in
   `tests/test_v02_ner.py`).
 - **Command line** (`cli.py`). `ragbase-shield ner status` and `ragbase-shield ner download [--model
-  fastino|urchade|all] [--dir DIR] [--dry-run] [--force]`; `doctor` prints the same status lines. The download is a
+  precis|english|fastino|urchade|knowledgator_base_ft2|knowledgator_base|knowledgator|all] [--dir DIR] [--dry-run]
+  [--force]`; `doctor` prints the same status lines. The download is a
   user action: an AI agent's shell cannot start it.
 - **Service** (`service.py`). `status()` has a `ner` block. The hooks, the canary and the label pass never use a
   model.

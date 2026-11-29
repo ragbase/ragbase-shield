@@ -186,8 +186,9 @@ CANDIDATES["urchade_v3"] = Member(**{**CANDIDATES["urchade_card"].__dict__, "key
                                          ("organization", "ORG"), ("identity card number", "ID_CODE"),
                                          ("credit card number", "ID_CODE"), ("tax identification number", "ID_CODE"))})
 
-#: 0.4.6 (round 3, fine-tune): local models, never downloaded and not published: a fine-tune of a member of the set.
-#: Its spec lives here, not in ``ner.MODELS``, so ``ner download`` and ``ner status`` never offer it.
+#: 0.4.6 (round 3, fine-tune): local models, never downloaded and not published: stage 1 of the fine-tune of a member
+#: of the set. Its spec lives here, not in ``ner.MODELS``, so ``ner download`` and ``ner status`` never offer it.
+#: Stage 2 (``knowledgator_base_ft2``) is published and lives in ``ner.MODELS`` (0.4.5): ``ner download`` fetches it.
 LOCAL_MODELS: dict[str, "nr.ModelSpec"] = {
     "knowledgator_base_ft": nr.ModelSpec(
         key="knowledgator_base_ft", repo="ragbase-local/gliner-pii-base-ft-r3", package="gliner",
@@ -197,19 +198,16 @@ LOCAL_MODELS: dict[str, "nr.ModelSpec"] = {
         licence_page="local fine-tune of knowledgator/gliner-pii-base-v1.0 at 61726e0a; data card "
                      "en_bench/dev/notes/round3/NER_FT_DATA_CARD.txt"),
 }
-# stage 2 of the fine-tune: the stage 1 weights, one more epoch on 10,000 new rows (data card version 2)
-LOCAL_MODELS["knowledgator_base_ft2"] = nr.ModelSpec(
-    **{**LOCAL_MODELS["knowledgator_base_ft"].__dict__, "key": "knowledgator_base_ft2",
-       "revision": "2c451d6e3f1c479a65daeeca6da19baf31f99297",
-       "licence_page": "local fine-tune of knowledgator/gliner-pii-base-v1.0 at 61726e0a, stage 2; data card "
-                       "en_bench/dev/notes/round3/NER_FT_DATA_CARD_v2.txt"})
+# Stage 2 of the fine-tune (the stage 1 weights, one more epoch on 10,000 new rows, data card version 2) is
+# ``ner.MODELS["knowledgator_base_ft2"]``: the same repository name and revision as the measured snapshot.
 # The fine-tuned knowledgator_base: the same prompt and scores as its base, other weights
 CANDIDATES["knowledgator_ft"] = Member(**{**CANDIDATES["knowledgator_base"].__dict__, "key": "knowledgator_ft",
                                           "model": "knowledgator_base_ft"})
 CANDIDATES["knowledgator_ft2"] = Member(**{**CANDIDATES["knowledgator_base"].__dict__, "key": "knowledgator_ft2",
                                            "model": "knowledgator_base_ft2"})
-#: A local variant takes the place of its base member when its snapshot is on disk (``active_members``), the first
-#: one on disk in this order; ``RAGBASE_SHIELD_NER_EN_LOCAL=off`` keeps the base member.
+#: A variant takes the place of its base member when its snapshot is on disk (``active_members``), the first one on
+#: disk in this order; ``RAGBASE_SHIELD_NER_EN_LOCAL=off`` keeps the base member. ``ner download`` fetches
+#: knowledgator_ft2 (0.4.5), so the default English set is knowledgator_ft2 + urchade_v3.
 LOCAL_VARIANTS: dict[str, tuple[str, ...]] = {"knowledgator_base": ("knowledgator_ft2", "knowledgator_ft")}
 
 #: The English set of Précis (round 3 choice, see NER_REPORT): the small PII model of knowledgator and urchade with
