@@ -900,7 +900,12 @@ def status_lines(lang: str = "fr") -> list[tuple[str, str, str]]:
     members = active_members()
     missing = [m.key for m in members if _snapshot(m.model_key) is None]
     if not missing and nr._importable("gliner"):
-        return [("OK", label, "+".join(m.key for m in members))]
+        # review N19: this set reads English text, whatever multilingual model is chosen
+        return [("OK", label, "+".join(m.key for m in members) + (
+            " : lisent le texte anglais, quel que soit le modèle choisi" if fr
+            else ": read English text, whatever model is chosen"))]
     what = ", ".join(missing) if missing else "gliner"
-    return [("INFO", label, (f"absents ({what}) : ragbase-shield ner download" if fr
-                             else f"missing ({what}): ragbase-shield ner download"))]
+    return [("INFO", label, (f"absents ({what}) : ragbase-shield ner download ; d'ici là, le modèle choisi lit "
+                             "le texte anglais" if fr
+                             else f"missing ({what}): ragbase-shield ner download; until then the chosen model "
+                             "reads English text"))]

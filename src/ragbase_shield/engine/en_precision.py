@@ -138,7 +138,7 @@ def title_not_a_name(text: str, s: int, e: int, kind: str, rule: str) -> bool:
 def in_title_run(text: str, s: int, e: int) -> bool:
     """The capitalised word ``text[s:e]`` stands in a Title Case run: the word right after it or right before it,
     on the same line with only spaces between, is a capitalised ordinary English word that is no function word, no
-    first name, no surname-like word and no place ("National Identification Number", "Action Required", "Personal
+    first name, no surname-like word and no place ("National Identification Number", "Documents Required", "Personal
     Information"). There the capital is the capital of a title or a label, not of a name. Mid-sentence, between
     words in lower case ("the Firth account"), the capital says "name"."""
     b = lc.bundle("en")

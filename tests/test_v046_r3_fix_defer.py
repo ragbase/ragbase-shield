@@ -775,3 +775,20 @@ def test_p07_the_language_test_reads_the_french_texts_as_french():
         if key.startswith("fr_"):
             assert lc.detect_language(text, default="fr") == "fr", key
             assert not cg.english_text(text, None, False), key
+
+
+def test_n19_the_ner_status_lines_say_who_reads_english_text(tmp_path, monkeypatch):
+    """Review N19, status lines of ``ner status`` and ``doctor`` (engine/ner_en.py): the same sentence as the help."""
+    monkeypatch.setenv("RAGBASE_SHIELD_MODELS_DIR", str(tmp_path / "empty"))
+    monkeypatch.delenv("RAGBASE_SHIELD_NER_EN", raising=False)
+    for lang, words in (("en", "until then the chosen model reads English text"),
+                        ("fr", "le modèle choisi lit le texte anglais")):
+        lines = ne.status_lines(lang)
+        assert len(lines) == 1 and "ner download" in lines[0][2] and words in lines[0][2], lines
+    monkeypatch.setattr(ne, "_snapshot", lambda key: tmp_path)
+    monkeypatch.setattr(ne.nr, "_importable", lambda name: True)
+    for lang, words in (("en", ": read English text, whatever model is chosen"),
+                        ("fr", " : lisent le texte anglais, quel que soit le modèle choisi")):
+        (level, _label, value), = ne.status_lines(lang)
+        assert level == "OK" and value == "+".join(m.key for m in ne.active_members()) + words
+
