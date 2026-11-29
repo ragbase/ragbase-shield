@@ -1414,8 +1414,8 @@ class Service:
             # English text: the lists of ``_strong_name_word`` are the French ones. Round 3 merge, narrowed by the
             # review fix M02: a day, a month or a function word of English that is only PART of a name of the other
             # dossier ("Thursday" of a misread "Thursday's Brigham") is no distinctive name word. A word of the
-            # first names, of the surname-like common words ("Baker", "Stone") or of the places stays one: a part
-            # of a client name of one dossier is still replaced in another dossier.
+            # first names, of the surname-like common words ("Baker", "Stone") or of the places stays one, also
+            # when another list holds it: a part of a client name of one dossier is still replaced in another one.
             from .engine import en_cross_guard as cg
             from .engine import locale as lc
 
@@ -1424,6 +1424,15 @@ class Service:
                 return False
             if folded in b.all_first_names or folded in b.common_words or folded in b.places:
                 return True
+            # The other words of the English word lists of Shield (the capitalised common words that are never a
+            # name by themselves, legal and role words, generic company words: "Global", "Account", "Platform",
+            # "Three") stay the words of the text, as since the round 3 merge. They are no first name, no
+            # surname-like word and no place (the test above). Without this, one misread "Global Accounts" made
+            # "Global" a name of every dossier read after it (privacybench Rapide 81.18 -> 80.51)
+            from .engine import en_people_r2 as enr2
+
+            if enr2._english_word(folded, b):
+                return False
             # round 3, precision step: an ordinary word of the public English dictionary (no first name, no
             # frequent surname) that is part ONLY of values made of ordinary English words, AND that stands in a
             # Title Case run of this text ("National Identification Number", "Personal Information", "Action

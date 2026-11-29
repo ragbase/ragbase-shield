@@ -188,3 +188,18 @@ def test_an_ordinary_word_of_a_client_name_of_another_dossier_is_still_replaced(
             "the tribunal with the bundle.\n1. Personal Information of the client.\n")
     out = svc.guard_output(text, mine)
     assert "Firth" not in out and "Personal" not in out
+
+
+def test_m02_a_common_word_of_the_lists_that_is_no_name_word_stays(svc_en):
+    # "Global" and "Account" of names of the first matter: words of the English lists, no first name, no
+    # surname-like word, no place. The whole name is replaced
+    svc_en("first", orgs=["Global Tregwynt Partners", "Account Quillfeather Advisers"])
+    mine = svc_en("second", people=["Ysolde Okonedo"])
+    svc = service.default()
+    text = ("We spoke to the Global team about the lease, and the Account manager agreed to the completion date "
+            "and to the costs of the inquiry before the tribunal.")
+    assert svc.guard_output(text, mine) == text
+    out = svc.guard_output("We wrote to Global Tregwynt Partners about the timetable for the hearing of the claim.",
+                           mine)
+    assert "Tregwynt" not in out and "Global" not in out
+
