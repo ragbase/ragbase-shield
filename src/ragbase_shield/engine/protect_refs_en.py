@@ -36,6 +36,9 @@ from typing import Callable, Optional
 __all__ = ["legal_ref_spans_en"]
 
 _SP = r"[ \u00a0]"
+# Fix of the round 3 review (L30): the capital letters of the Latin alphabets of Europe, as a character class. The
+# range "Ā-Ž" also holds the small letters of that block.
+_UC = "A-ZÀ-ÖØ-Þ" + "".join(chr(_c) for _c in range(0x100, 0x250) if chr(_c).isupper())
 _NAME_TOK_RE = re.compile(r"(?:St|Ste|Mt|Ft)\.|[A-Z][\w'’\-]*")
 _CAPS_TOK_RE = re.compile(r"(?:ST|STE|MT|FT)\.|[A-Z][A-Z'’\-]+")
 # Place particles that open a county name of two or three words (US Census county list: "San Luis Obispo", "St.
@@ -324,7 +327,65 @@ _TREATY_RE = re.compile(
 # The title after the head word: "on the Law of Treaties", "of Human Rights", "for the Protection of ...".
 _TREATY_TAIL_RE = re.compile(r"[ \u00a0]+(?:on|of|for|relating[ \u00a0]+to)[ \u00a0]+(?:the[ \u00a0]+)?")
 _TREATY_TAIL_WORD_RE = re.compile(r"(?:(?:of|and|on|for|the|in)[ \u00a0]+)*([A-Z][\w'’\-]*)")
-_TREATY_ADJ_RE = re.compile(r"[A-Z][a-z]+(?:an|ian|ish|ese|ic|ch|ss|i)")
+# Fix of the round 3 review (L01). A word before the head word, or in the title after it, is read in three classes:
+# - a person word: a word that the text writes after a courtesy title, a first name, a surname of the lexicon or a
+#   surname-like common word that names no place. Never part of a treaty ("the Potter Declaration", "Sworn
+#   Declaration of Mark Hale");
+# - a place word that is also a name ("Paris", "Washington", "Jackson"): part of a treaty only with a sure place
+#   word next to it, with the head word Convention or Treaty, or with the date or the title of the treaty after the
+#   head word ("the Paris Protocol of 23 October 1954"). "The Second Jackson Declaration" is the statement of a
+#   witness;
+# - a sure word: a place or an adjective of place that is no name, or an ordinary English word.
+# The adjectives are a closed list (states, peoples and regions, and the towns that name treaties). A pattern of
+# endings ("-an", "-ish", "-i") also matches surnames, so there is none.
+_TREATY_ADJECTIVES = frozenset("""
+    afghan african albanian algerian american andean andorran angolan antarctic arab arabian arctic argentine
+    argentinian armenian asian atlantic australian austrian azerbaijani bahraini balkan baltic bangladeshi
+    belarusian belgian benelux bolivian bosnian brazilian british bulgarian burmese cambodian cameroonian canadian
+    caribbean chilean chinese colombian commonwealth congolese croatian cuban cypriot czech czechoslovak danish
+    dutch eastern ecuadorian egyptian english eritrean estonian ethiopian eurasian european finnish french georgian
+    german ghanaian greek guatemalan hellenic helvetic hungarian iberian icelandic indian indonesian iranian iraqi
+    irish islamic israeli italian ivorian jamaican japanese jordanian kazakh kenyan korean kuwaiti kyrgyz latvian
+    lebanese libyan lithuanian luxembourg macedonian malaysian maltese mediterranean mexican moldovan mongolian
+    montenegrin moroccan nepalese nigerian nordic northern norwegian omani ottoman pacific pakistani palestinian
+    panamanian paraguayan peruvian philippine polish portuguese qatari romanian russian rwandan saudi scandinavian
+    scottish senegalese serbian singaporean slovak slovenian somali southern soviet spanish sudanese swedish swiss
+    syrian tajik tanzanian thai tunisian turkish turkmen ugandan ukrainian uruguayan uzbek venezuelan vietnamese
+    welsh western yemeni yugoslav zambian zimbabwean
+    aarhus basel berne bonn brussels budapest cartagena cotonou dayton espoo faro geneva granada hague helsinki
+    istanbul kyoto lanzarote lisbon lugano luxembourg maastricht marrakesh minamata montreal nagoya oviedo palermo
+    rome rotterdam schengen stockholm strasbourg tampere valletta vienna warsaw
+""".split())
+_TREATY_SURE_HEADS = frozenset({"convention", "conventions", "treaty", "treaties"})
+# the date or the title after the head word: "of 23 October 1954", "of 1954", "on the Law of Treaties"
+# Repair of the fix (L01): the first word of a title has a capital ("for the Protection of ...", "against
+# Torture"). "The <name> Declaration for the claimant" and "... on behalf of ..." are words of the sentence.
+_TREATY_DATED_RE = re.compile(r"[ \u00a0]+of[ \u00a0]+(?:\d{1,2}[ \u00a0]+[A-Z][a-z]+[ \u00a0]+)?(?:1[5-9]|20)\d{2}(?![\w])"
+                              r"|[ \u00a0]+(?:on|for|relating[ \u00a0]+to|concerning|against)[ \u00a0]+(?:the[ \u00a0]+)?[A-Z]")
+# Repair of the fix (L01). An English word that is no place is also a surname ("Hood", "Glass", "Stark"), so
+# before a weak head word (Declaration, Charter, Protocol, Pact, Covenant) and with no place word and no date or
+# title, the words must all come from this closed list: the ordinary words of treaty names (the titles of the UN
+# Treaty Series and of the Council of Europe Treaty Series).
+_TREATY_MODIFIERS = frozenset("""
+    additional optional supplementary amending revised final general universal international framework
+    social cultural economic political civil fundamental constitutional stability growth energy fiscal
+    first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth
+    fifteenth sixteenth joint united nations
+""".split())
+# a capital word right after a capital word: the pair "<first name> <surname>" of a person named in full
+_NAME_PAIR_RE = re.compile(r"(?<![\w'’\-])([A-Z][\w'’\-]*)\.?[ \u00a0]+(?=([A-Z][\w'’\-]+))")
+_SURNAMES_EN: Optional[frozenset] = None
+
+
+def _lexicon_surnames() -> frozenset:
+    """The surnames of the English lexicon (``en_surnames.txt``), folded. Read once."""
+    global _SURNAMES_EN
+    if _SURNAMES_EN is None:
+        from . import locale as lc
+
+        _SURNAMES_EN = frozenset(f for f in (lc.fold_word(x) for x in lc.read_sections("en_surnames.txt")
+                                             .get("default", ())) if f)
+    return _SURNAMES_EN
 
 
 def _treaty_spans(text: str) -> list[tuple[int, int]]:
@@ -337,31 +398,81 @@ def _treaty_spans(text: str) -> list[tuple[int, int]]:
     from . import locale as lc
 
     b = lc.bundle("en")
-    def ordinary(w: str) -> bool:
-        low = w.lower()
-        return low in b.places or bool(_TREATY_ADJ_RE.fullmatch(w)) or en_cross_guard.dictionary_word(low) \
-            or (w.isupper() and len(w) > 1)
+    surnames = _lexicon_surnames()
+    titled: Optional[frozenset] = None
+
+    def word_class(w: str) -> str:
+        """ "person", "name-place" (a place word that is also a name), "place" (a sure place word or an acronym),
+        "word" (an ordinary English word) or "" (an unknown word)."""
+        nonlocal titled
+        if titled is None:
+            # the words after a courtesy title, and (repair, L01) the capital word after a first name of the
+            # lexicon that is no place: "Ellen Hood gave evidence" makes "Hood" the word of a person
+            found = {x.lower() for m in _TITLE_NAME_RE.finditer(text) for x in m.groups() if x}
+            for m in _NAME_PAIR_RE.finditer(text):
+                first = lc.fold_word(m.group(1))
+                if first not in b.all_first_names or first in b.places or first in _TREATY_ADJECTIVES \
+                        or first in b.months_days or first in b.stopwords:
+                    continue  # "Paris", "May", "Will" before a capital word start no name of a person here
+                second = lc.fold_word(m.group(2))
+                if second in _TREATY_ADJECTIVES or second in _TREATY_MODIFIERS or second in b.months_days \
+                        or (second in b.places and first not in b.first_names):
+                    continue  # "<name> European ...": a place word is judged by its own class
+                found.add(m.group(2).lower())
+            titled = frozenset(found)
+        if w.lower() in titled:
+            return "person"
+        low = lc.fold_word(w)
+        name_like = low in b.all_first_names or low in surnames or low in b.common_words
+        if w.isupper() and len(w) > 1:
+            # an acronym of a body or of a treaty ("EU Charter", "UN Convention"), never a name in capitals
+            return "place" if not name_like and (lc.is_acronym(w, b) or len(w) <= 4) else ""
+        if low in b.places or low in _TREATY_ADJECTIVES:
+            return "name-place" if name_like else "place"
+        if name_like:
+            return "person"
+        return "word" if en_cross_guard.dictionary_word(low) else ""
 
     for m in _TREATY_RE.finditer(text):
         words = m.group("words").split()
         # the name stops at a word that names no place and is no ordinary word (a person, a firm)
         k = len(words)
-        while k > 0 and (words[k - 1].lower() in ("the", "of", "and") or ordinary(words[k - 1])):
+        classes: list[str] = []
+        while k > 0:
+            w = words[k - 1]
+            c = "the" if w.lower() in ("the", "of", "and") else word_class(w)
+            if c in ("", "person"):
+                break
+            classes.append(c)
             k -= 1
-        if k == len(words) or all(w.lower() in ("the", "of", "and") for w in words[k:]):
+        if k == len(words) or all(c == "the" for c in classes):
             continue  # "Smolnev Protocol", "The Covenant of ...": no modifier of a treaty before the head word
+        if k > 0 and word_class(words[k - 1]) == "person":
+            continue  # "Delia Paris Declaration", "Mr Lincoln Charter": the words after a person word are a name
+        if "place" not in classes and m.group("head").lower() not in _TREATY_SURE_HEADS \
+                and _TREATY_DATED_RE.match(text, m.end()) is None:
+            if "name-place" in classes:
+                # "the Jackson Declaration", "the Second Jackson Declaration": a place word that is also a name,
+                # no sure place word (an ordinary word does not make the name a place) and no sign of a treaty
+                continue
+            if any(c == "word" and w.lower() not in _TREATY_MODIFIERS for w, c in zip(reversed(words[k:]), classes)):
+                continue  # repair (L01): "the Hood Declaration": an English word that is also a surname
         start = m.start("words") + len(" ".join(words[:k])) + (1 if k else 0)
         while text[start:start + 1] in " \u00a0":
             start += 1
         end = m.end()
-        # the title after the head word, while its words are ordinary words or places (never a person: "the
-        # Covenant of Ms <name>" ends before the title)
+        # the title after the head word, while its words are ordinary words or sure places. A person word, a
+        # place word that is also a name or an unknown capital word ends the title ("Declaration of Paris Hale",
+        # "the Covenant of Ms <name>").
         t = _TREATY_TAIL_RE.match(text, end)
         if t is not None:
             pos, last = t.end(), None
             for _n in range(7):
                 w = _TREATY_TAIL_WORD_RE.match(text, pos)
-                if w is None or not ordinary(w.group(1)) or w.group(1).lower() in ("mr", "mrs", "ms", "dr", "miss"):
+                if w is None:
+                    break
+                if word_class(w.group(1)) not in ("place", "word") \
+                        or w.group(1).lower() in ("mr", "mrs", "ms", "dr", "miss"):
                     break
                 last = w.end(1)
                 g = re.match(r"[ \u00a0]+", text[last:last + 3])
@@ -380,13 +491,72 @@ def _treaty_spans(text: str) -> list[tuple[int, int]]:
 # the European Case Law Identifier (Council conclusions 2011/C 127/01) and the CELEX number of EUR-Lex.
 _EU_ACT_RE = re.compile(
     r"(?<![\w])(?:(?:Council|Commission|Parliament|Implementing|Delegated|Framework)[ \u00a0]+){0,2}"
-    r"(?:Regulations?|Directives?|Decisions?)[ \u00a0]*(?:\([ \u00a0]*(?:EU|EC|EEC|Euratom|CFSP|JHA|ECSC)[ \u00a0]*\)[ \u00a0]*)?"
+    r"(?:Regulations?|Directives?|Decisions?)[ \u00a0]*(?:\([ \u00a0]*(?:EU|EC|EEC|Euratom|CFSP|JHA|ECSC)"
+    r"(?:[ \u00a0]*,[ \u00a0]*(?:EU|EC|EEC|Euratom|CFSP|JHA|ECSC)){0,2}[ \u00a0]*\)[ \u00a0]*)?"
     r"(?:No\.?[ \u00a0]*)?\d{1,4}[ \u00a0]*/[ \u00a0]*\d{1,4}(?:[ \u00a0]*/[ \u00a0]*(?:EU|EC|EEC|CFSP|JHA|Euratom))?(?![\w/])"
 )
 _ECLI_RE = re.compile(r"(?<![\w])ECLI[ \u00a0]*:[ \u00a0]*[A-Z]{2}[ \u00a0]*:[ \u00a0]*[A-Z0-9]{1,7}[ \u00a0]*:[ \u00a0]*\d{4}"
                       r"[ \u00a0]*:[ \u00a0]*[A-Z0-9.]{1,25}(?<![.])")
-_CELEX_RE = re.compile(r"(?<![\w])(?:CELEX(?:[ \u00a0]+(?:number|no\.?))?[ \u00a0]*:?[ \u00a0]*)?[0-9CE][12]\d{3}[A-Z]{1,2}\d{4}"
-                       r"(?:\(\d{1,2}\))?(?![\w])")
+# Fix of the round 3 review (L31): a CELEX number is read with or without the word "CELEX" before it. Its form is
+# fixed (EUR-Lex: one sector character, the four digits of the year, one or two capitals for the type of document,
+# four digits, an optional number of a corrigendum), so the year must be a year.
+# Repair of the fix (L31-gate). A client code has the same shape ("12023AB0045"), so a number with no "CELEX" right
+# before it is a CELEX number only when all of this holds:
+# - the text names EU law as a whole word or phrase ("EU", "TFEU", "CJEU", "EUR-Lex", "CELEX", "Official Journal",
+#   "Regulation (EU"): "EUR 1,200" and a word that holds the letters "eu" are no sign;
+# - the type letters are a type of that sector (EUR-Lex, "CELEX numbers": the closed tables of the sectors);
+# - no identifier word stands before it ("reference", "invoice no.", "policy number", "file"): such a number is the
+#   number of a person or of a matter, whatever its shape.
+_CELEX_RE = re.compile(r"(?<![\w])(?P<v>(?P<s>[0-9CE])(?:19|20)\d{2}(?P<t>[A-Z]{1,2})\d{4}(?:\(\d{1,2}\))?)(?![\w])")
+_CELEX_CUE_RE = re.compile(r"(?<![\w])CELEX(?:[  ]+(?:number|no\.?))?[  ]*:?[  ]*\Z")
+_EU_LAW_SIGN_RE = re.compile(
+    r"(?<![\w\-])(?:EU|TEU|TFEU|CJEU|CELEX|EUR-Lex)(?![\w])"
+    r"|(?<![\w])Official[  ]+Journal(?![\w])"
+    r"|(?<![\w])(?:Regulation|Directive|Decision)[  ]*\([  ]*(?:EU|EC|EEC|Euratom)(?![\w])"
+)
+_CELEX_TYPES = {
+    # 1 treaties, 2 international agreements, 3 legal acts, 4 complementary legislation
+    "1": frozenset("A B C D E F G H K L M N P R S T U V W X".split()),
+    "2": frozenset("A D P X".split()),
+    "3": frozenset("A B C D E F G H J K L M O Q R S X Y".split()),
+    "4": frozenset("A D X Y Z".split()),
+    # 5 preparatory documents
+    "5": frozenset("AG KG IG XG PC DC JC SC EC FC GC M AT AS XC AP BP IP DP XP AA TA SA XA AB HB XB AE IE AC XE AR "
+                   "IR XR AK XK XX".split()),
+    # 6 case-law of the Court of Justice, the General Court and the Civil Service Tribunal
+    "6": frozenset("CJ CO CC CS CT CV CX CD CP CN CA CB CU CG TJ TO TC TT TN TA TB FJ FO FT FN FA FB".split()),
+    "7": frozenset("L F".split()),
+    "9": frozenset("E H O".split()),
+    # E: documents of the European Free Trade Association
+    "E": frozenset("A C G J P X O".split()),
+}
+_ID_CUE_BEFORE_RE = re.compile(
+    r"(?i)(?<![\w])(?:reference|ref|refs|number|numbers|no|nos|nr|num|account|acct|invoice|policy|file|customer|"
+    r"client|claim|order|contract|booking|ticket|id|code|serial|member|membership|payment|transaction|matter|"
+    r"docket|licen[cs]e|passport|permit|tax|employee|staff|patient|tracking|voucher|receipt)"
+    r"[  ]*[.:#\-–]?[  ]*(?:(?:is|was|of)[  ]+)?[\"“(\[]?\Z"
+)
+
+
+def _celex_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    eu_law: Optional[bool] = None
+    for m in _CELEX_RE.finditer(text):
+        lo = max(0, m.start() - 40)
+        cue = _CELEX_CUE_RE.search(text, lo, m.start())
+        if cue is not None:
+            out.append((cue.start(), m.end()))  # "CELEX number 32016R0679": the word names the number
+            continue
+        if m.group("t") not in _CELEX_TYPES.get(m.group("s"), ()):
+            continue
+        if _ID_CUE_BEFORE_RE.search(text, lo, m.start()):
+            continue
+        if eu_law is None:
+            eu_law = _EU_LAW_SIGN_RE.search(text) is not None
+        if not eu_law:
+            break
+        out.append((m.start(), m.end()))
+    return out
 
 
 def _eu_ref_spans(text: str) -> list[tuple[int, int]]:
@@ -395,8 +565,9 @@ def _eu_ref_spans(text: str) -> list[tuple[int, int]]:
         out.extend((m.start(), m.end()) for m in _EU_ACT_RE.finditer(text))
     if "ECLI" in text:
         out.extend((m.start(), m.end()) for m in _ECLI_RE.finditer(text))
-    if "CELEX" in text:
-        out.extend((m.start(), m.end()) for m in _CELEX_RE.finditer(text))
+    if ("EU" in text or "CELEX" in text or "Official" in text or "(E" in text or "( E" in text) \
+            and ("19" in text or "20" in text):
+        out.extend(_celex_spans(text))
     return out
 
 
@@ -496,14 +667,152 @@ _ECHR_REPORT_RE = re.compile(r"(?<![\w])(?:ECHR[ \u00a0]+\d{4}(?:-[IVX]{1,5})?|S
 _ECHR_SIGNALS = frozenset({"see", "compare", "cf", "also", "in", "contrast", "and"})
 _NATIVE_COURT_RE = re.compile(r"(?:Courts?|Cassation|Justice|Appeal|State|Tribunal)"
                               r"[ \u00a0]*\((?P<n>[^\W\d_][^()\n\d“\"]{1,60}?)\)")
-_NATIVE_COURT_STEMS = ("sud", "sąd", "soud", "súd", "sodišč", "gericht", "hof", "raad", "cour", "tribunal", "corte",
-                       "conseil", "consiglio", "mahkeme", "yargıtay", "danıştay", "sayıştay", "højesteret", "landsret",
-                       "byret", "hovrätt", "tingsrätt", "domstol", "oikeus", "areios", "curia", "kúria", "bíróság",
-                       "curtea", "judecătoria", "teismas", "tiesa", "kohus", "trybunał", "vrhovni", "ustavni",
-                       "rechtbank", "dikastirio", "efeteio", "protodikeio", "symvoulio", "rada", "soudní", "súdny",
-                       "rett", "rätt", "rétt", "dómstóll", "juzgado", "audiencia", "törvényszék", "ítélőtábla",
-                       "kúria", "naczelny", "okresný", "krajský", "višje", "okrožno", "supremo", "relação",
-                       "amtsgericht", "landgericht", "oberlandesgericht", "finanzgericht", "sozialgericht")
+# Fix of the round 3 review (L03). The court words of the national languages are matched as WORDS, never as letters
+# inside a word: "hof", "sud", "rada", "rett" and "cour" are also inside surnames.
+# - whole words: the short words and their usual case forms;
+_NATIVE_COURT_WORDS = frozenset({
+    "sud", "suda", "sudu", "sad", "sąd", "sądu", "sądzie", "soud", "soudu", "súd", "súdu", "súdny", "hof", "raad",
+    "cour", "curte", "corte", "rada", "rett", "retten", "byret", "curia", "kúria", "tiesa", "kohus", "qorti",
+    "izba", "višje", "beroep", "giudice", "areios", "curtea",
+})
+# - parts: a word that starts with one of them (case endings: "Mahkemesi", "Tribunalul", "sodišče"), ends with one
+#   (compound words: "Riigikohus", "markkinaoikeus", "apgabaltiesa") or, for the long ones, holds one
+#   ("Bundesgerichtshof", "Cégbírósága", "förvaltningsrätten").
+_NATIVE_COURT_STARTS = ("sodišč", "oikeus", "soudní", "curtea", "tribunal", "trybunał", "juzgado", "audiencia",
+                        "conseil", "consiglio", "mahkeme", "yargıtay", "danıştay", "sayıştay", "teismas", "teismo",
+                        "vrhovni", "ustavni", "naczelny", "okresný", "krajský", "okrožno", "supremo", "relação",
+                        "judecători", "dikastirio", "efeteio", "protodikeio", "eirinodikeio", "symvoulio",
+                        "synedrio", "tributaria")
+_NATIVE_COURT_ENDS = ("oikeus", "tiesa", "kohus", "gerecht")
+_NATIVE_COURT_INSIDE = ("gericht", "rechtbank", "domstol", "dómstól", "bíróság", "törvényszék", "ítélőtábla",
+                        "rätt", "rétt", "héraðsdóm", "gerechtshof", "arbeidshof", "landsret", "handelsret",
+                        "højesteret", "høyesterett", "lagmannsrett", "tingrett")
+_LETTERS_RE = re.compile(r"[^\W\d_]+")
+# Words that make the text before or inside a bracket a person or an English phrase, never the name of a court in
+# its own language: a courtesy or judicial title, the letters of a judge after a name, and the English nouns of a
+# case ("the <name> judgment (Supreme Court)").
+_NATIVE_TITLE_WORDS = frozenset({"mr", "mrs", "ms", "mx", "miss", "dr", "sir", "dame", "lord", "lady", "judge",
+                                 "justice", "president", "professor", "prof", "advocate", "counsel", "registrar"})
+_NATIVE_JUDGE_LETTERS = frozenset({"J", "JJ", "LJ", "LJJ", "JA", "JJA", "CJ", "P", "MR", "QC", "KC", "SC", "AG"})
+_NATIVE_CASE_NOUNS = frozenset({"judgment", "judgement", "judgments", "decision", "decisions", "case", "cases",
+                                "ruling", "rulings", "order", "orders", "proceedings", "appeal", "appeals", "action",
+                                "claim", "claims", "trial", "hearing", "application", "opinion", "dispute",
+                                "litigation", "matter", "family", "company", "group", "firm", "estate", "report",
+                                "inquiry", "court", "courts", "line", "test", "principle", "doctrine"})
+# small words of the national languages that are also English stop words ("Tribunal da Relação do Porto", "Sąd
+# Ochrony Konkurencji i Konsumentów", "Landgericht Frankfurt an der Oder", "Tribunale ... per il Lazio")
+_NATIVE_SMALL = frozenset({"a", "i", "do", "as", "no", "we", "o", "e", "u", "v", "w", "z", "s", "d", "l", "an",
+                           "am", "per"})
+
+
+def _court_word(low: str) -> bool:
+    """``low`` (one word in small letters) is a court word of a national language (the three lists above)."""
+    if low in _NATIVE_COURT_WORDS:
+        return True
+    return len(low) >= 6 and (low.startswith(_NATIVE_COURT_STARTS) or low.endswith(_NATIVE_COURT_ENDS)
+                              or any(st in low for st in _NATIVE_COURT_INSIDE))
+
+
+# Repair of the fix (L02): words of court names that French, Spanish, Portuguese, Italian or Romanian write like
+# an English word ("Cour de cassation", "Tribunal de grande instance", "Tribunal de commerce"). Any other English
+# word in small letters makes the run a phrase of the text ("Corte <name> partnership").
+_NATIVE_SHARED = frozenset({"cassation", "instance", "commerce", "justice", "police", "civil", "penal", "social",
+                            "central", "general", "federal", "regional", "provincial", "municipal", "national",
+                            "international", "commercial", "constitutional", "administrative", "arbitral",
+                            "electoral", "superior", "grande", "premier", "instruction", "cantonal", "canton",
+                            "arrondissement", "district", "travail", "pace", "judicial", "fiscal", "section",
+                            "criminal", "marine", "maritime", "militar", "state"})
+_PERSON_BEFORE_RE = re.compile(r"(?<![\w])([^\W\d_][\w'’\-]*)\.?[  ]+\Z")
+
+
+_PERSON_SEEN: tuple = (None, {})  # the last text and its answers (one text at a time, nothing is kept after it)
+
+
+def _written_as_person(text: str, word: str, b) -> bool:
+    """The text writes ``word`` (a capital word) right after a courtesy title, a first name of the lexicon or an
+    initial ("Ms Rada", "Delia Rada", "D. Rada"): the word is the surname of a person of the text."""
+    global _PERSON_SEEN
+    cur = _PERSON_SEEN
+    if cur[0] is not text:
+        cur = _PERSON_SEEN = (text, {})  # one object: a second thread never gets the answers of another text
+    seen = cur[1]
+    if word not in seen:
+        seen[word] = _person_use(text, word, b)
+    return seen[word]
+
+
+def _person_use(text: str, word: str, b) -> bool:
+    from . import locale as lc  # local: locale imports this module
+
+    i = text.find(word)
+    n = 0
+    while i >= 0 and n < 400:
+        n += 1
+        j = i + len(word)
+        if (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "-'’")) and (j >= len(text) or not text[j].isalnum()):
+            m = _PERSON_BEFORE_RE.search(text, max(0, i - 40), i)
+            if m is not None:
+                prev = m.group(1)
+                low = prev.lower()
+                if low in _NATIVE_TITLE_WORDS and low not in ("justice", "president", "counsel", "registrar"):
+                    return True
+                fold = lc.fold_word(prev)
+                if prev[:1].isupper() and (len(prev) == 1 and text[m.end(1):m.end(1) + 1] == "."
+                                           or fold in b.all_first_names and fold not in b.stopwords
+                                           and fold not in b.months_days):
+                    return True
+        i = text.find(word, j)
+    return False
+
+
+def _native_court_name(name: str, text: str = "") -> bool:
+    """``name`` is the name of a court in its own language: it holds a court word, no title, no letters of a judge
+    and no English word in small letters that makes it a phrase of the text. When its only court words are the
+    short ones, which are also surnames ("Hof", "Raad", "Rada"), no first name of the lexicon stands before them
+    ("Rechtbank <town>" may hold a first name).
+
+    Repair of the fix (L02, L03). It is also no name of a court when:
+    - it holds a legal form or a company word ("Rada Holdings Ltd", "Tribunal Media Group");
+    - it holds an English word in small letters that is no word of a court name ("Corte <name> partnership");
+    - a first name of the lexicon or an initial stands right before a court word with a capital ("Anna Gerecht":
+      a court word with a capital after a first name is a surname; "Svea hovrätt" has a small letter);
+    - ``text`` writes one of its court words after a courtesy title, a first name or an initial ("Ms Delia Rada
+      appealed. The Supreme Court (Rada) ...")."""
+    words = _LETTERS_RE.findall(name)
+    court = [w.lower() for w in words if _court_word(w.lower())]
+    if not court:
+        return False
+    from . import en_cross_guard  # local: these modules import this one
+    from . import locale as lc  # local: locale imports this module
+
+    b = lc.bundle("en")
+    seen_court = any(w not in _NATIVE_COURT_WORDS for w in court)
+    for i, w in enumerate(words):
+        low = w.lower()
+        if _court_word(low):
+            seen_court = True
+            if w[:1].isupper():
+                prev = words[i - 1] if i else ""
+                if prev[:1].isupper() and not _court_word(prev.lower()) \
+                        and (len(prev) == 1 or lc.fold_word(prev) in b.all_first_names):
+                    return False
+                if text and _written_as_person(text, w, b):
+                    return False
+            continue
+        if w in _NATIVE_JUDGE_LETTERS or low in _NATIVE_TITLE_WORDS and w[:1].isupper():
+            return False
+        if w[:1].isupper():
+            if not seen_court and lc.fold_word(w) in b.first_names:
+                return False
+            if lc.legal_form(w, b) or low in b.org_suffixes or (low in b.org_generic and low not in _NATIVE_SHARED):
+                return False
+        elif low in _NATIVE_CASE_NOUNS or (low in b.stopwords and low not in _NATIVE_SMALL):
+            return False
+        elif low not in _NATIVE_SMALL and low not in _NATIVE_SHARED and en_cross_guard.dictionary_word(low):
+            return False
+    return True
+
+
 # an acronym of the court in brackets, also in quotes ("the Employment Appeal Tribunal (“EAT”)", "(ECJ)")
 _COURT_ACRONYM_RE = re.compile(r"(?:Courts?|Tribunals?|Cassation|Appeals?|Justice|Council[ \u00a0]+of[ \u00a0]+State|"
                                r"Court[ \u00a0]+of[ \u00a0]+Human[ \u00a0]+Rights|of[ \u00a0]+the[ \u00a0]+European[ \u00a0]+Union)[ \u00a0]*\("
@@ -532,6 +841,7 @@ _STATE_BODY_RE = re.compile(
 )
 
 
+_ECHR_LEAD_CONNECT_RE = re.compile(r"(?:and(?=[ \u00a0])|&)[ \u00a0]*")
 _ECHR_STRONG_MARK_RE = re.compile(r"\[GC\]|\((?!no\.)")
 _ECHR_STRONG_TAIL = ("§", "cited", "Commission", "Series", "ECHR", "Reports")
 _ECHR_REPORT_AFTER_RE = re.compile(r"[^;()\n]{0,40}?,[ \u00a0]*(?:§|Series[ \u00a0]+[AB]|ECHR[ \u00a0]+\d{4}|Reports|"
@@ -577,12 +887,12 @@ _JOURNAL_KEYS = ("Belgisch", "Moniteur", "Bundesgesetzblatt", "Journal", "Gazzet
                  "Staatscourant", "Official")
 _MUNICIPALITY_RE = re.compile(
     r"(?<![\w])(?:Comune[ \u00a0]+di|Gemeente|Ayuntamiento[ \u00a0]+de|Municipality[ \u00a0]+of|Commune[ \u00a0]+de|Stadt|Gmina|Obec|"
-    r"Město|Câmara[ \u00a0]+Municipal[ \u00a0]+de)[ \u00a0]+[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][\w'’\-]+(?:[ \u00a0]+[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][\w'’\-]+)?"
+    r"Město|Câmara[ \u00a0]+Municipal[ \u00a0]+de)[ \u00a0]+[" + _UC + r"][\w'’\-]+(?:[ \u00a0]+[" + _UC + r"][\w'’\-]+)?"
 )
 _MUNICIPALITY_KEYS = ("Comune", "Gemeente", "Ayuntamiento", "Municipality", "Commune", "Stadt", "Gmina", "Obec",
                       "Město", "Câmara")
 _REFERRING_COURT_RE = re.compile(
-    r"(?<![\w])from[ \u00a0]+the[ \u00a0]+(?P<n>[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][^()\n]{1,90}?)[ \u00a0]*\([ \u00a0]*(?P<en>[^()\n]{2,90}?)[ \u00a0]*\)"
+    r"(?<![\w])from[ \u00a0]+the[ \u00a0]+(?P<n>[" + _UC + r"][^()\n]{1,90}?)[ \u00a0]*\([ \u00a0]*(?P<en>[^()\n]{2,90}?)[ \u00a0]*\)"
 )
 _REFERRING_EN_RE = re.compile(r"(?<![\w])(?:Court|Tribunal|Council[ \u00a0]+of[ \u00a0]+State|Kúria)(?![\w])")
 
@@ -592,7 +902,7 @@ _REFERRING_EN_RE = re.compile(r"(?<![\w])(?:Court|Tribunal|Council[ \u00a0]+of[ 
 # holds a court word of a member state, and its later uses ("the Kúria asks whether") stay readable too.
 _BRACKET_COURT_RE = re.compile(r"\([ \u00a0]*(?:[A-Z][\w'’\-]*[ \u00a0]+){0,6}(?:Court|Tribunal|Council[ \u00a0]+of[ \u00a0]+State)"
                                r"(?![\w])[^()\n]{0,90}?\)")
-_NATIVE_NAME_RE = re.compile(r"[" + "A-ZÀ-ÖØ-ÞĀ-Ž" + r"][^()\n;]{0,90}?(?=[ \u00a0]*\Z)")
+_NATIVE_NAME_RE = re.compile(r"[" + _UC + r"][^()\n;]{0,90}?(?=[ \u00a0]*\Z)")
 
 
 def _native_court_spans(text: str) -> list[tuple[int, int]]:
@@ -607,17 +917,20 @@ def _native_court_spans(text: str) -> list[tuple[int, int]]:
         if n is None:
             continue
         name = n.group().strip(" \u00a0")
-        low = name.lower()
-        if not name or name[:1].isdigit() or not any(st in low for st in _NATIVE_COURT_STEMS):
+        if not name or name[:1].isdigit() or not _native_court_name(name, text):
             continue
         out.append((n.start(), m.end()))
         if len(name) >= 4:
             names.add(name)
     for name in names:
+        # repair of the fix (L03): a name that is one short court word ("Rada", "Hof", "Curia") is also a
+        # surname, so its other uses stay readable only with the article of a court ("the Kúria asks whether")
+        article = name.lower() in _NATIVE_COURT_WORDS
         i = text.find(name)
         while i >= 0:
             j = i + len(name)
-            if (i == 0 or not text[i - 1].isalnum()) and (j >= len(text) or not text[j].isalnum()):
+            if (i == 0 or not text[i - 1].isalnum()) and (j >= len(text) or not text[j].isalnum()) \
+                    and (not article or text[max(0, i - 4):i] in ("the ", "The ", "the\u00a0", "The\u00a0")):
                 out.append((i, j))
             i = text.find(name, j)
     return out
@@ -627,13 +940,17 @@ def _eu_body_spans(text: str) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for rx, gate in ((_EU_AGENCY_RE, _EU_AGENCY_KEYS), (_JOURNAL_RE, _JOURNAL_KEYS),
                      (_MUNICIPALITY_RE, _MUNICIPALITY_KEYS)):
-        if any(g in text for g in gate):
+        if any(g in text for g in gate) or ("\u00a0" in text and any(
+                f in text for g in gate if " " in g for f in _space_forms(g))):
             out.extend((m.start(), m.end()) for m in _at_keys(text, gate, rx))
     if "(" in text and ("Court" in text or "Tribunal" in text or "Council of State" in text):
         out.extend(_native_court_spans(text))
     if "from the" in text and "(" in text:
         for m in _REFERRING_COURT_RE.finditer(text):
-            if _REFERRING_EN_RE.search(m.group("en")) and not re.search(r"\d", m.group("n")[:3]):
+            # fix of the round 3 review (L02): the run before the bracket is the name of a court in its own
+            # language, never a family or a company that the sentence names before a court in brackets
+            if _REFERRING_EN_RE.search(m.group("en")) and not re.search(r"\d", m.group("n")[:3]) \
+                    and _native_court_name(m.group("n"), text):
                 out.append((m.start("n"), m.end()))
     return out
 
@@ -648,17 +965,28 @@ def _own_application_numbers(text: str) -> frozenset:
     return frozenset(text[c.start:c.end] for c in detectors_refs_en.find_en_application_numbers(text))
 
 
+def _space_forms(key: str) -> tuple:
+    """``key`` with each of its spaces written as a space or as a no-break space (at most 8 forms)."""
+    forms = [""]
+    for ch in key:
+        forms = [f + c for f in forms for c in ((" ", "\u00a0") if ch == " " and len(forms) < 8 else (ch,))]
+    return tuple(forms)
+
+
 def _at_keys(text: str, keys: tuple, rx: "re.Pattern[str]") -> list:
     """The matches of ``rx`` tried at the places of its first words only (plain ``str.find``): the same matches as
     a scan of the whole text when every match starts with one of ``keys``, at the cost of the keys."""
     out = []
     last = -1
     starts = set()
-    for k in keys:
-        i = text.find(k)
-        while i >= 0:
-            starts.add(i)
-            i = text.find(k, i + 1)
+    nbsp = "\u00a0" in text
+    for key in keys:
+        # fix of the round 3 review (L31): a key with a space also in its forms with a no-break space
+        for k in (_space_forms(key) if nbsp and " " in key else (key,)):
+            i = text.find(k)
+            while i >= 0:
+                starts.add(i)
+                i = text.find(k, i + 1)
     for i in sorted(starts):
         if i < last:
             continue
@@ -701,8 +1029,7 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
         out.extend((m.start(), m.end()) for m in _at_keys(text, _REPORT_KEYS, _ECHR_REPORT_RE))
     if "(" in text and ("Court" in text or "Cassation" in text or "Tribunal" in text or "State" in text):
         for m in _at_keys(text, _NATIVE_KEYS, _NATIVE_COURT_RE):
-            low = m.group("n").lower()
-            if any(st in low for st in _NATIVE_COURT_STEMS):
+            if _native_court_name(m.group("n"), text):
                 out.append((m.start("n"), m.end("n")))
         for m in _at_keys(text, _NATIVE_KEYS + ("Council", "of the European"), _COURT_ACRONYM_RE):
             out.append((m.start("n"), m.end("n")))
@@ -714,7 +1041,14 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
         if t is None or not _echr_form(text, t):
             continue
         # party X: the name tokens before " v. " on the same line, after a signal ("see", "Compare") or a bracket
-        ls = text.rfind("\n", max(0, vm.start() - 160), vm.start()) + 1
+        # fix of the round 3 review (L14): with no line break in the 160 characters before "v.", the scan starts
+        # there (at the next word), never at the start of the text
+        lo = max(0, vm.start() - 160)
+        ls = text.rfind("\n", lo, vm.start()) + 1
+        if ls == 0 and lo > 0:
+            ls = lo
+            while ls < vm.start() and not text[ls - 1].isspace():
+                ls += 1
         toks = list(_ECHR_PARTY_TOK_RE.finditer(text, ls, vm.start()))
         start = None
         prev = vm.start()
@@ -729,8 +1063,11 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
             prev = tok.start()
         if start is None:
             continue
-        while text[start:start + 4] in ("and ", "and\u00a0") or text[start:start + 1] == "&":
-            start = text.find(" ", start) + 1  # a party never starts with a connector
+        while True:  # a party never starts with a connector (fix of the round 3 review, L15: both kinds of space)
+            lead = _ECHR_LEAD_CONNECT_RE.match(text, start, vm.start())
+            if lead is None:
+                break
+            start = lead.end()
         first = text[start:vm.start()].split()
         if not first or not first[0][:1].isupper() or all(w.isupper() and len(w.rstrip(".")) > 1 for w in first):
             continue  # "CASE OF X v. Y": the title of the case itself, in capitals

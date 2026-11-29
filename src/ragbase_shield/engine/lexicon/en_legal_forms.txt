@@ -3,6 +3,8 @@
 #   [forms]   legal forms written after a company name ("Northvale Analytics, Inc."). The form stays in clear,
 #             the words before it are the company. One entry per line: "form<TAB>strong|weak". A strong form
 #             makes a company of one capitalised word before it; a weak form needs two words or a trigger.
+#             "form<TAB>caps" is a weak form that is a form only when written in capitals or with full stops
+#             ("IKE", "SIA", "O.E."): in any other writing the word is an ordinary word or a name ("Ike", "Sia").
 #             A spelled-out form (with spaces) is never a name word and never starts a company name.
 #   [suffix]  words that end a company name ("Brightwater Capital Partners"): the capitalised words before
 #             one of these form a company together with it, no legal form needed
@@ -191,7 +193,7 @@ friendly society
 # (Lda), Germany (e.V., KGaA, OHG), Czechia and Slovakia (a.s., s.r.o.), Croatia and Slovenia (d.d., d.o.o.),
 # Italy and Romania (S.r.l.), Luxembourg (S.à r.l.), Poland (sp. z o.o., sp.j.), Spain (S.L.U.), France (S.A.S.,
 # S.N.C.), Lithuania (UAB), Latvia (SIA), Estonia (OÜ), Iceland (ehf.), Greece (IKE, OE). Two- and three-letter
-# forms without dots are also capital words: weak.
+# forms without dots are also capital words, and some are first names or surnames ("Ike", "Sia", "Oe"): caps.
 oyj	strong
 vzw	strong
 asbl	strong
@@ -204,13 +206,13 @@ zrt.	strong
 nyrt	strong
 nyrt.	strong
 eood	strong
-ead	weak
-ood	weak
+ead	caps
+ood	caps
 lda	strong
 lda.	strong
 e.v.	strong
 kgaa	strong
-ohg	weak
+ohg	caps
 a.s.	strong
 s.r.o.	strong
 d.d.	strong
@@ -224,12 +226,12 @@ sp.j.	strong
 s.l.u.	strong
 s.a.s.	strong
 s.n.c.	strong
-uab	weak
-sia	weak
+uab	caps
+sia	caps
 oü	strong
 ehf.	strong
-ike	weak
-oe	weak
+ike	caps
+oe	caps
 
 # [suffix]
 group
