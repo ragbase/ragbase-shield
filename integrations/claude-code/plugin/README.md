@@ -32,7 +32,7 @@ Ce que le plugin exécute et envoie :
 - Le plugin contient le paquet `ragbase-shield` 0.4.5, dans le fichier
   `vendor/ragbase_shield-0.4.5-py3-none-any.whl`. C'est le fichier de la version 0.4.5 publiée sur GitHub. Son
   SHA-256 est celui du fichier `SHA256SUMS` de cette version :
-  `b70d309802890ef5e7da817e9f5c86171eb9ec461441950fd5e3c4287b8f6e9a`.
+  `6fa6d2e7d6940a3e564cccee02d3d80c5a23802a2d04b911b9feb8ab93a4e09b`.
 - Le serveur MCP et les quatre hooks lancent ce fichier, et rien d'autre :
   `uvx --from ${CLAUDE_PLUGIN_ROOT}/vendor/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield mcp`
   (ou `hook user-prompt-submit`, `hook pre-tool-use`, `hook post-tool-use` à la place de `mcp`).
@@ -130,7 +130,7 @@ What the plugin runs and sends:
 - The plugin holds the `ragbase-shield` 0.4.5 package, in the file
   `vendor/ragbase_shield-0.4.5-py3-none-any.whl`. It is the wheel of the GitHub release 0.4.5. Its SHA-256 is the
   one in the `SHA256SUMS` file of that release:
-  `b70d309802890ef5e7da817e9f5c86171eb9ec461441950fd5e3c4287b8f6e9a`.
+  `6fa6d2e7d6940a3e564cccee02d3d80c5a23802a2d04b911b9feb8ab93a4e09b`.
 - The MCP server and the four hooks run this file and nothing else:
   `uvx --from ${CLAUDE_PLUGIN_ROOT}/vendor/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield mcp`
   (or `hook user-prompt-submit`, `hook pre-tool-use`, `hook post-tool-use` in place of `mcp`).
