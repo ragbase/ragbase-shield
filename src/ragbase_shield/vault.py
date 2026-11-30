@@ -1746,7 +1746,9 @@ class Registry:
                 rows = self._db.query(self._ROW + " WHERE num IN (%s) ORDER BY num" % ",".join("?" * len(added)),
                                       tuple(added))
                 ds, broken = got[1], got[2]
-                have = {d.num for d in ds[-len(added) - 8:]}
+                # every number of the cached list, opened or broken (0.4.6, review of round 3, P16: the test read
+                # only the tail of the list, so a number added twice, far from the tail, gave the dossier twice)
+                have = set(self._list_nums)
                 for r in rows:
                     if r[0] in have:
                         continue

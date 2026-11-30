@@ -12,16 +12,21 @@ texts (forms, e-mails, messages, notices); they hold no value and no name of any
    (phone or card words); else ID_CODE, which the masker drops inside protected legal text.
 2. ``find_code_tokens``: a code of capitals and digits in one token ("AB12345CD", "XK7714302", "Q4410837A") or in
    groups with one separator ("SMITH.701015.J9.9AB", "QW 123456 A9 999"): an id card, a passport, a licence. Refused:
-   a number with a unit ("250MG", "1080P"), a word with a version or a year ("WINDOWS10"), technical names
-   ("SHA256", "COVID19"), a CELEX number of EU law, a hex colour after "#".
+   a number with a unit ("250MG", "1080P"), a word or a known acronym with a version or a year ("WINDOWS10"),
+   the number of a standard ("ISO27001"), a hashtag ("#EXPO2030"), a CELEX number of EU law, a hex colour after
+   "#".
 3. ``find_cued_values``: the value after a label word of a document or a card ("passport", "driver's license",
    "ID card", "national ID", "tax ID", "social security number", "card ending in", "phone", "zip code",
    "postal code"), also when its shape alone is too short or too plain for rules 1 and 2 ("ending in 4417",
    "Tax ID: 51207", "call 555-0147", "postal code: 99999").
 4. ``find_postcodes``: a full UK postcode ("ZZ9 9ZZ", Royal Mail format) or a full Canadian postal code ("K9Z 9Z9",
-   Canada Post format) alone; a US ZIP+4 ("99999-1234").
+   Canada Post format) alone; the four digits of an Australian post code after a town and its state ("Dunvale NSW
+   9999"); a US ZIP+4 ("99999-1234"). An Irish Eircode is read after its label (rule 3) and at the end of a street
+   line (rule 5); alone it is left to ``detectors_addr_en.find_en_irish``, which asks for a locality or a label
+   (two groups of letters and digits are as often a part number).
 5. ``find_address_lines``: a street line of a letter or a form: a house number and a street name ending in a street
-   word ("4821 Quillfern Road"), the street then "#742" or "No. 58", a numbered rural road after an address word
+   word ("4821 Quillfern Road"), the street then "#742" or "No. 58", a post office box ("PO Box 12"), a numbered
+   rural road after an address word
    ("at Range Road 274"), with the unit, the town and the post code that follow on the same line; the value of an
    "Address:", "Street:" or "Building No.:" field.
 6. ``find_continental_lines``: a street line of continental Europe or Ireland ("Quillfernintie 4, 99530 Dunvaara,
@@ -40,6 +45,25 @@ from .detectors import Candidate
 
 __all__ = ["DETECTORS_PII_EN", "find_digit_chains", "find_code_tokens", "find_cued_values", "find_postcodes",
            "find_address_lines", "find_continental_lines"]
+
+
+
+def _shared(name: str):
+    """A helper of ``detectors.py`` that this module uses: its public name when the module has one, else its
+    internal name (review of round 3, P15: ``detectors.py`` gets the public names at the integration; only this
+    block changes then). Every helper of another module is bound here, at one place."""
+    public = getattr(det, name.lstrip("_"), None)
+    return public if public is not None else getattr(det, name)
+
+
+_digit_run_starts = _shared("_digit_run_starts")
+_scan_at_stems = _shared("_scan_at_stems")
+_scan_at_digit_runs = _shared("_scan_at_digit_runs")
+_US_STATE_NAMES = _shared("_US_STATE_NAMES")
+_en_county = _shared("_en_county")
+_en_street_refused = _shared("_en_street_refused")
+_en_weak_street = _shared("_en_weak_street")
+_EN_YEAR_RE = _shared("_EN_YEAR_RE")
 
 # A find of this module ranks under every other detector of the same span: the specific detectors keep their kind
 # and their code when they read the same characters.
@@ -76,10 +100,83 @@ def _kind_by_cue(text: str, start: int) -> str:
     return "ID_CODE"
 
 
+# The alphabetic currency codes of ISO 4217: the codes in use and the codes of the former currencies of Europe
+# and of the countries whose courts and contracts still quote them. A code counts only in capitals, next to the
+# number, never on a line written in capitals, and only when the number is written in groups of three digits
+# (:func:`_iso_code_ok`, :func:`_iso_before`, :func:`_iso_after`). The marks and codes of ``_CURRENCY_BEFORE_RE`` count
+# before every number, as before.
+_ISO_4217 = frozenset("""
+    AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF
+    CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG
+    HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA
+    MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD
+    RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH
+    UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL
+    ATS BEF BGL BYR CSD CSK CYP DDM DEM EEK ESP FIM FRF GRD HRK IEP ITL LTL LUF LVL MTL NLG PLZ PTE ROL RUR SIT SKK
+    SUR TRL UAK XEU YUD YUM ZWD
+""".split())
+_ISO_BEFORE_RE = re.compile(r"(?<![\w.\-/@])(?P<c>[A-Z]{3})" + _SP + r"?\Z")
+_ISO_AFTER_RE = re.compile(_SP + r"?(?P<c>[A-Z]{3})(?![\w\-/@])")
+_CAPS_WORD_END_RE = re.compile(r"(?P<w>[A-Za-z]{2,})[^A-Za-z\n\r]{0,3}\Z")
+_CAPS_WORD_START_RE = re.compile(r"[^A-Za-z\n\r]{0,3}(?P<w>[A-Za-z]{2,})")
+# a number written with groups of three digits ("1 500 000 000", "1.500.000.000"): the way an amount is written
+_THOUSANDS_RE = re.compile(r"\d{1,3}(?:(?:[ \u00a0\u202f]\d{3}){2,}|(?:\.\d{3}){2,})")
+
+
+def _iso_code_ok(code: str, v: str) -> bool:
+    """``code`` is a currency code and the number ``v`` is written as an amount, in groups of three digits. Three
+    capitals before a number in one piece are as often the label of a reference ("<label> 482211093"), and some
+    codes are English words ("PLEASE TRY 07700 900123" holds a phone)."""
+    return code in _ISO_4217 and _THOUSANDS_RE.fullmatch(v.strip()) is not None
+
+
+def _iso_before(text: str, s: int, v: str) -> bool:
+    """A currency code of ISO 4217 in capitals right before the number at ``s``; the word before the code is not
+    written in capitals (a line in capitals holds no code)."""
+    m = _ISO_BEFORE_RE.search(text, max(0, s - 4), s)
+    if m is None or not _iso_code_ok(m.group("c"), v):
+        return False
+    prev = _CAPS_WORD_END_RE.search(text, max(0, m.start() - 24), m.start())
+    return prev is None or not prev.group("w").isupper()
+
+
+def _iso_after(text: str, e: int, v: str) -> bool:
+    """The same right after the number that ends at ``e`` ("1 500 000 000 ITL")."""
+    m = _ISO_AFTER_RE.match(text, e)
+    if m is None or not _iso_code_ok(m.group("c"), v):
+        return False
+    nxt = _CAPS_WORD_START_RE.match(text, m.end())
+    return nxt is None or not nxt.group("w").isupper()
+
+
 def _amount_at(text: str, s: int, e: int) -> bool:
     if _CURRENCY_BEFORE_RE.search(text, max(0, s - 12), s):
         return True
-    return _AMOUNT_AFTER_RE.match(text, e) is not None
+    if _AMOUNT_AFTER_RE.match(text, e) is not None:
+        return True
+    v = text[s:e]
+    return _iso_before(text, s, v) or _iso_after(text, e, v)
+
+
+# A number of 12 digits or more is an amount only when it is written as one, in groups of three digits. In one
+# piece it stays an identifier also after a currency mark (no amount of money is written with 12 digits and no
+# thousands mark); a card is written in groups of four, a phone in uneven groups.
+_DIGIT_NEXT_RE = re.compile(r"[^\n\r\d]{0,3}\d")
+
+
+def _long_amount(text: str, s: int, e: int) -> bool:
+    """A number of 12 digits or more at ``s`` is an amount: groups of three digits, a currency mark or word next
+    to it, no phone or card word before it, and the currency after it does not open the next number ("card
+    4000000000000002 EUR 50": the code belongs to "50")."""
+    if _THOUSANDS_RE.fullmatch(text[s:e]) is None or _kind_by_cue(text, s) != "ID_CODE":
+        return False
+    if _CURRENCY_BEFORE_RE.search(text, max(0, s - 12), s) or _iso_before(text, s, text[s:e]):
+        return True
+    m = _AMOUNT_AFTER_RE.match(text, e)
+    end = m.end() if m else None
+    if end is None and _iso_after(text, e, text[s:e]):
+        end = _ISO_AFTER_RE.match(text, e).end()  # type: ignore[union-attr]
+    return end is not None and _DIGIT_NEXT_RE.match(text, end) is None
 
 
 @lru_cache(maxsize=1)
@@ -94,10 +191,10 @@ def _english_words() -> frozenset:
 def _dictionary_word(low: str) -> bool:
     if low in _english_words():
         return True
-    try:
-        from .en_cross_guard import dictionary_word
-    except ImportError:  # pragma: no cover
-        return False
+    # no ``except ImportError``: with no dictionary module a word in capitals would read as an identifier and a
+    # common word as a town, in silence. The import is here because ``en_cross_guard`` imports ``detectors``.
+    from .en_cross_guard import dictionary_word
+
     return dictionary_word(low)
 
 
@@ -107,7 +204,7 @@ def _dictionary_word(low: str) -> bool:
 
 _SEP = "(?:[   ]?[.\\-\u2011–][   ]?|[   ])"
 _CHAIN_RE = re.compile(
-    r"(?<![\w%/@.,+:\-])"
+    r"(?<![\w%/@,+])"
     r"(?:\+" + _SP + r"?)?"
     r"(?:\(\d{1,5}\)" + _SEP + r"?|\d{1,20})"
     r"(?:(?:" + _SEP + r"|" + _SEP + r"?\(\d{1,5}\)" + _SEP + r"?)\d{1,8}){0,7}"
@@ -115,8 +212,21 @@ _CHAIN_RE = re.compile(
 )
 _GROUP_RE = re.compile(r"\d+")
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
-# a letter prefix glued by a hyphen ("ID-482211093") lets the chain start after the hyphen
-_PREFIX_HYPHEN_RE = re.compile(r"[A-Za-z]{1,6}-\Z")
+# A chain never starts right after ".", ":" or "-" (the middle of a number, a time, a range), unless a label of
+# letters stands right before that mark ("ID-482211093", "Ref:482211093", "No.482211093"). The label is a word of
+# its own: no letter, digit, dot, slash, "@" or hyphen before it (a web address, a file name, a compound).
+_GLUED_LABEL_RE = re.compile(r"(?<![\w./@\-])(?P<label>[A-Za-z]{1,12})[.:\-]\Z")
+_CURRENCY_LABEL_RE = re.compile(
+    r"(?i)(?:Rs|INR|USD|EUR|GBP|CAD|AUD|NZD|CHF|JPY|CNY|SGD|HKD|ZAR|AED|SAR|dollars?|pounds?|euros?)\Z")
+
+
+def _glued_start_ok(text: str, s: int) -> bool:
+    """The chain at ``s`` may start there: no ".", ":" or "-" right before it, or a letter label before that mark
+    (never a currency: "USD:482211093" is an amount)."""
+    if s == 0 or text[s - 1] not in ".:-":
+        return True
+    m = _GLUED_LABEL_RE.search(text, max(0, s - 14), s)
+    return m is not None and _CURRENCY_LABEL_RE.fullmatch(m.group("label")) is None
 
 
 def _chain_ok(text: str, m: "re.Match[str]") -> bool:
@@ -138,8 +248,11 @@ def _chain_ok(text: str, m: "re.Match[str]") -> bool:
         return False  # "1234567.50": an amount
     if spaced and re.search(r"\d\.\d{2}(?!\d)", v):
         return False  # "1500000.00 2800000.00": amounts in a row
-    if digits <= 11 and _amount_at(text, m.start(), m.end()):
-        return False  # no amount of money is written with 12 digits or more and no thousands mark
+    if digits <= 11:
+        if _amount_at(text, m.start(), m.end()):
+            return False
+    elif _long_amount(text, m.start() + (len(v) - len(body)), m.end()):
+        return False  # "USD 482 211 093 017", "12 500 000 000 000 ITL": an amount at any length
     return True
 
 
@@ -159,12 +272,22 @@ def _public_number(text: str, s: int, v: str) -> bool:
 
 def find_digit_chains(text: str) -> Iterator[Candidate]:
     """Rule 1: numbers of 9 to 20 digits (see the module notes)."""
-    runs = det._digit_run_starts(text)
+    runs = _digit_run_starts(text)
     if runs is not None and len(runs) == 0:
         return
     starts: set[int] = set()
+    cands: list["re.Match[str]"] = []
     if runs is None:
-        cands = _CHAIN_RE.finditer(text)
+        pos = 0
+        while True:
+            mm = _CHAIN_RE.search(text, pos)
+            if mm is None:
+                break
+            if _glued_start_ok(text, mm.start()):
+                cands.append(mm)
+                pos = max(mm.end(), mm.start() + 1)
+            else:
+                pos = mm.start() + 1  # as when the pattern itself refused this start: the next start is tried
     else:
         for p in runs:
             starts.add(p)
@@ -174,19 +297,18 @@ def find_digit_chains(text: str) -> Iterator[Candidate]:
                 starts.add(p - 1)
             if p >= 2 and text[p - 2] == "+" and text[p - 1] in "   ":
                 starts.add(p - 2)
-        cands = []
         last = -1
         for p in sorted(starts):
             if p < last:
                 continue
             mm = _CHAIN_RE.match(text, p)
-            if mm is not None:
+            # a start after ".", ":" or "-" with no label is no start: the next run of digits is tried, as when
+            # the pattern itself refused it ("at 12:30 482211093": the number after the time is read)
+            if mm is not None and _glued_start_ok(text, mm.start()):
                 cands.append(mm)
                 last = mm.end()
     for m in cands:
         s = m.start()
-        if s > 0 and text[s - 1] == "-" and not _PREFIX_HYPHEN_RE.search(text, max(0, s - 7), s):
-            continue
         if not _chain_ok(text, m) or _product_before(text, s):
             continue
         v = m.group()
@@ -207,15 +329,16 @@ _HASH_CODE_RE = re.compile(r"(?<=#)(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{6,24}(?![\w@
 _UNIT_RE = re.compile(
     r"\d+(?:KM|KG|MG|ML|GB|MB|TB|KB|MHZ|GHZ|KHZ|HZ|KW|KWH|MW|MWH|GW|PX|DPI|FPS|MM|CM|HP|CC|MAH|LBS|OZ|PM|AM|"
     r"TH|ST|ND|RD|K|M|B|X|P|D|V|W|A|S|H|G|L)")
-_TECH_CODES = frozenset({
-    "COVID19", "SARSCOV2", "SHA256", "SHA512", "SHA384", "SHA224", "AES128", "AES256", "RSA2048", "RSA4096",
-    "OAUTH2", "IPV4", "IPV6", "UTF8", "UTF16", "UTF32", "HTTP2", "HTTP3", "H264", "H265", "X86", "X8664", "ARM64",
-    "WIN32", "WIN64", "MPEG4", "PDFA1", "ISO8601", "ISO9001", "ISO27001", "ISO14001", "IEC62304", "PCIDSS",
-    "BASE64", "WEB20", "WEB30", "GPT4", "GPT35", "MP3", "MP4", "1080P", "2160P", "720P", "4K", "8K",
-})
+# Technical and public names are read by their shape, never by a list of tokens:
+# the number of a standard after the letters of a standards body ("ISO27001", "IEC62304"; ISO, IEC, national
+# bodies and the internet standards);
+_STANDARD_RE = re.compile(r"(?:ISO|IEC|IEEE|ANSI|NIST|ASTM|DIN|BSI|AFNOR|CEN|ETSI|ITU|RFC|FIPS)\d{3,6}")
+# a hashtag: a word of three letters or more with a short number at its end ("#EXPO2030", "#SHA256")
+_HASHTAG_RE = re.compile(r"[A-Z]{3,}\d{1,4}")
+# a word or a known acronym with a number of at most four digits ("WINDOWS10", "AGENDA2030", "HTTP2")
+_WORD_NUM_RE = re.compile(r"([A-Z]{3,})(\d{1,4})")
 _CELEX_RE = re.compile(r"[1-9]\d{4}[A-Z]{1,2}\d{4}")
 _CHEM_RE = re.compile(r"C\d{1,3}H\d{1,3}(?:[A-Z][a-z]?\d{0,3})*")  # "C17H26O4": a chemical formula
-_WORD_NUM_RE = re.compile(r"([A-Z]{3,})(\d{1,4})")
 # a bank's BIC (ISO 9362: bank, country, location, optional branch) names an institution, not a person
 _BIC_RE = re.compile(r"[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?")
 # the short code of a public form or a model ("IHT400", "SH01", "ET1", "XPS13"): two to four capitals and two or
@@ -230,8 +353,8 @@ _PRODUCT_CUE_RE = re.compile(
     r"ean|upc|gtin|barcode|isbn|issn|asin|firmware|software|version|release|build|order|orders|invoice|invoices|"
     r"ticket|tickets|tracking|shipment|shipments|booking|container|containers|campaign|promo|coupon|project|"
     r"projects|job|jobs|po|purchase[ \u00a0\u202f]order|bill[ \u00a0\u202f]of[ \u00a0\u202f]lading|awb|waybill|flight|vessel|"
-    r"voyage|sprint|release|epic|story|issue|build|meeting|conference|webinar|zoom|teams|dial-in|passcode)\b"
-    r"(?:[ \u00a0\u202f]*(?:numbers?|nos?\.?|#|codes?|ids?|refs?\.?|:))*[ \u00a0\u202f:#]*"
+    r"voyage|sprint|release|epic|story|issue|build|meeting|conference|webinar|dial-in|passcode)\b"
+    r"(?:[ \u00a0\u202f]*(?:numbers?|nos?\.?|#|codes?|ids?|refs?\.?|:))*[ \u00a0\u202f:#\-]*"
     r"(?:[A-Z0-9][A-Z0-9\-./]*(?:,|[ \u00a0\u202f]+and|[ \u00a0\u202f]+or)?[ \u00a0\u202f]+){0,3}\Z")
 _DATE_VALUE_RE = re.compile(r"(?:19|20)\d{2}[\-/.]\d{1,2}[\-/.]\d{1,2}|\d{1,2}[\-/.]\d{1,2}[\-/.](?:19|20)?\d{2}\b")
 _LETTER_YEAR_RE = re.compile(r"[A-Z]{1,4}(?:19|20)\d{2}|(?:19|20)\d{2}[A-Z]{1,2}\d?|Q[1-4](?:19|20)\d{2}")
@@ -242,6 +365,27 @@ def _product_before(text: str, start: int) -> bool:
     return _PRODUCT_CUE_RE.search(text, max(0, start - 60), start) is not None
 
 
+@lru_cache(maxsize=1)
+def _acronyms() -> frozenset:
+    from .locale import bundle
+
+    return frozenset(bundle("en").acronyms)
+
+
+def _word_or_acronym(letters: str) -> bool:
+    """``letters`` (three capitals or more) are an English word or a known acronym of the bundle, and no label
+    word of an identifier ("SSN", "PIN", "IBAN": the digits after one are the identifier)."""
+    low = letters.lower()
+    if _dictionary_word(low):
+        return True
+    return low in _acronyms() and low not in _ID_ACRONYMS and _CUE_RE.fullmatch(letters) is None
+
+
+# acronyms that label an identifier or a secret
+_ID_ACRONYMS = frozenset({"ids", "pin", "pins", "otp", "iban", "bic", "dob", "pob", "zip", "sso", "mfa", "nino", "itin",
+                          "ssn", "ein", "tin", "vat", "nhs", "dvla", "hmrc", "irs", "ssa"})
+
+
 def _code_ok(v: str, text: str = "", start: int = 0) -> bool:
     digits = sum(ch.isdigit() for ch in v)
     if digits < 2 and not (digits >= 1 and len(v) >= 8):
@@ -250,25 +394,36 @@ def _code_ok(v: str, text: str = "", start: int = 0) -> bool:
         return False
     if text and _product_before(text, start):
         return False
-    if v in _TECH_CODES or _UNIT_RE.fullmatch(v) or _CELEX_RE.fullmatch(v) or _FORM_CODE_RE.fullmatch(v) \
+    if _STANDARD_RE.fullmatch(v) or _UNIT_RE.fullmatch(v) or _CELEX_RE.fullmatch(v) or _FORM_CODE_RE.fullmatch(v) \
             or _CHEM_RE.fullmatch(v):
+        return False
+    if text and start > 0 and text[start - 1] == "#" and _HASHTAG_RE.fullmatch(v):
         return False
     if _BIC_RE.fullmatch(v) and digits <= 2:
         return False
     if text and _FORM_BEFORE_RE.search(text, max(0, start - 12), start):
         return False
     m = _WORD_NUM_RE.fullmatch(v)
-    if m and _dictionary_word(m.group(1).lower()):
-        return False  # "WINDOWS10", "AGENDA2030": a word with a number
+    if m and _word_or_acronym(m.group(1)):
+        return False  # "WINDOWS10", "AGENDA2030", "HTTP2": a word or a known acronym with a number
     m = re.fullmatch(r"(\d{1,4})([A-Z]{3,})", v)
     if m and _dictionary_word(m.group(2).lower()):
         return False  # "24HOURS", "3DAYS"
     return True
 
 
+# the first group: five capitals, a group with a digit, or two to four capitals when a later group holds the
+# digits ("QW 123456 A9 999": the letters are a part of the code)
 _CHAIN_CODE_RE = re.compile(
-    r"(?<![\w\-./@#])(?:[A-ZÀ-Þ]{5}|[A-Z0-9]{0,7}\d[A-Z0-9]{0,7})(?P<sep>[ .\-  ]|[   ][\-–][   ])[A-Z0-9]{1,8}(?:(?P=sep)[A-Z0-9]{1,8}){1,4}"
+    r"(?<![\w\-./@#])(?:[A-ZÀ-Þ]{5}|[A-Z]{2,4}|[A-Z0-9]{0,7}\d[A-Z0-9]{0,7})(?P<sep>[ .\-  ]|[   ][\-–][   ])[A-Z0-9]{1,8}(?:(?P=sep)[A-Z0-9]{1,8}){1,4}"
     r"(?![\w@]|[\-.][A-Za-z0-9])")
+
+
+# a UK National Insurance number written in groups: two letters, six digits in one, two or three groups, one
+# letter ("AB 123456 C", "AB 12 34 56 C"); the letters are tested by ``detectors.nino_valid`` (HMRC rules)
+_NINO_GROUPS_RE = re.compile(
+    r"(?<![A-Za-z0-9])[A-Z]{2}(?:SP\d{6}|SP\d{2}SP\d{4}|SP\d{4}SP\d{2}|(?:SP\d{2}){3})SP[A-D](?![A-Za-z0-9])"
+    .replace("SP", "[   ]"))
 
 
 def _chain_code_ok(v: str, sep: str) -> bool:
@@ -289,6 +444,22 @@ def _chain_code_ok(v: str, sep: str) -> bool:
     return True
 
 
+_LEAD_LETTERS_RE = re.compile(r"(?P<w>[A-Z]{2,4})(?P<sep>[ .\-\u00a0\u202f]|[ \u00a0\u202f][\-–][ \u00a0\u202f])")
+
+
+def _label_letters(letters: str) -> bool:
+    """Two to four capitals before a spaced code are a word, a known acronym or a label word, not a part of the
+    code ("REF", "THE", "ID", "TAX")."""
+    low = letters.lower()
+    return (low in _english_words() or low in _acronyms() or low in _LABEL_ABBREVIATIONS
+            or (len(low) >= 3 and _dictionary_word(low)))
+
+
+# the short forms of the label words of a number ("Ref", "No", "Tel")
+_LABEL_ABBREVIATIONS = frozenset({"ref", "refs", "no", "nos", "nr", "num", "tel", "fax", "acc", "acct", "reg", "doc",
+                                  "docs", "ext", "id", "ids"})
+
+
 def find_code_tokens(text: str) -> Iterator[Candidate]:
     """Rule 2: codes of capitals and digits (see the module notes)."""
     if not any(c.isdigit() for c in text):
@@ -301,9 +472,25 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
         if (len(v) in (6, 8) and re.fullmatch(r"[0-9A-F]+", v)) or not _code_ok(v, text, m.start()):
             continue  # "#FF5733": a colour
         yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
-    for m in _CHAIN_CODE_RE.finditer(text):
-        if _chain_code_ok(m.group(), m.group("sep")) and not _product_before(text, m.start()):
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code_chain")
+    pos = 0
+    while True:
+        m = _CHAIN_CODE_RE.search(text, pos)
+        if m is None:
+            break
+        pos = m.end()
+        lead = _LEAD_LETTERS_RE.match(m.group())
+        if lead and lead.group("sep").strip() == "" and _label_letters(lead.group("w")):
+            # "REF 701015 J9 999": the first word is a word of the sentence or a label, the code starts after it
+            pos = m.start() + lead.end()
+            continue
+        if _chain_code_ok(m.group(), m.group("sep")):
+            if not _product_before(text, m.start()):
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code_chain")
+        elif lead:
+            pos = m.start() + lead.end()  # the letters are no part of a code: read the groups after them
+    for m in _scan_at_digit_runs(_NINO_GROUPS_RE, text, (3,)):  # two letters and a space before the digits
+        if det.nino_valid(m.group().replace("\u00a0", " ").replace("\u202f", " ")):
+            yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_nino_groups")
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +499,7 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
 
 _CUE_RE = re.compile(
     r"(?i)(?<![\w])(?:"
-    r"(?P<doc>passports?|driv(?:er|ing|ers|er['’]s)[   \-]?licen[cs]es?|licen[cs]e|(?-i:DL)(?!-)|"
+    r"(?P<doc>passports?|driv(?:er|ing|ers|er['’]s)[   \-]?licen[cs]es?|(?P<bare>licen[cs]e)|(?-i:DL)(?!-)|"
     r"(?:national|citizen|voter|resident|residence|government|state|personal|student|employee|staff|member|"
     r"patient|military)[   \-](?:issued[   \-])?(?:id|identity|identification)(?:[   \-]card)?|"
     r"id(?:entity)?[   \-]card|identification(?:[   \-](?:number|no\.?|card|code))?|"
@@ -327,7 +514,7 @@ _CUE_RE = re.compile(
     r"|(?P<phone>phone|telephone|tel\.?|mobile|cell(?:phone)?|fax|whats[   \-]?app|hotline|helpline|"
     r"contact[   \-](?:number|no\.?)|call(?:ing)?|reach(?:ed)?(?:[   \-](?:me|us|him|her|them))?"
     r"[   \-](?:at|on))"
-    r"|(?P<zip>zip(?:[   \-‑]?code)?(?:[   ]+(?:area|district|zone))?|postal[   \-‑]code|postal[   ](?:region|area|district|zone)|post[   \-‑]?code|pin[   \-‑]?code)"
+    r"|(?P<zip>zip(?:[   \-‑]?code)?(?:[   ]+(?:area|district|zone))?|postal[   \-‑]code|postal[   ](?:region|area|district|zone)|post[   \-‑]?code|pin[   \-‑]?code|eircode)"
     r")(?![\w])")
 # the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one)
 _CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter", "resident", "government", "state",
@@ -335,7 +522,7 @@ _CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter",
               "nric", "cnic", "nic", "dni", "nie", "curp", "rfc", "tax", "tin", "tfn", "ein", "utr", "nif", "gstin",
               "itin", "social", "ssn", "sin", "nin", "medicare", "health", "credit", "debit", "bank", "payment",
               "visa", "master", "amex", "card", "ending", "ends", "phone", "tel", "mobile", "cell", "fax", "whats",
-              "hotline", "helpline", "contact", "call", "reach", "zip", "postal", "post", "pin")
+              "hotline", "helpline", "contact", "call", "reach", "zip", "postal", "post", "pin", "eircode")
 _GAP_RE = re.compile(
     r"(?i)(?:[ \t  ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?|num|is|was|of|reads?|reading|ending|in|with|on|"
     r"file|as|at|provided|given|below|card|details?|records?|reference|ref|area|region)\b\.?)){0,4}[ \t  ]*")
@@ -348,9 +535,19 @@ _ID_VALUE_RE = re.compile(r"\+?[A-Z0-9](?:[A-Z0-9]|[ .\-/  ](?=[A-Z0-9])){2,3
 _PHONE_VALUE_RE = re.compile(
     r"\+?[   ]?(?:\(\d{1,5}\)[ .\-  ]?)?\d(?:\d|[ .\-  ](?=\d)|[   ]?\(\d{1,5}\)[   ]?){5,22}"
     r"(?![\w])")
+# an Irish Eircode: a routing key (one letter and two digits, or "D6W") and four characters of the Eircode set;
+# read only after a post code label or at the end of a street line
+_EIRCODE = r"(?:[AC-FHKNPRTV-Y]\d{2}|D6W)[ \u00a0\u202f]?[0-9AC-FHKNPRTV-Y]{4}"
 _ZIP_VALUE_RE = re.compile(
-    r"(?:\d{5}(?:[ \-]\d{4})?|\d{6}|\d{3}[   ]\d{3}|\d{4}(?:[   ]?[A-Z]{2})?|"
+    r"(?:" + _EIRCODE + r"|\d{5}(?:[ \-]\d{4})?|\d{6}|\d{3}[   ]\d{3}|\d{4}(?:[   ]?[A-Z]{2})?|"
     r"[A-Z]{1,2}\d[A-Z\d]?(?:[   ]?\d[A-Z]{2})?|[A-Z]\d[A-Z](?:[ \-  ]?\d[A-Z]\d)?)(?![\w\-])")
+
+
+# an Indian PIN code (six digits, also "999 999"); the secret number after "PIN code"
+_PIN_POSTAL_RE = re.compile(r"\d{6}|\d{3}[ \u00a0\u202f]\d{3}")
+_PIN_SECRET_RE = re.compile(r"\d{4,8}(?![\w\-])")
+# the gap after a label holds a number word or a field mark ("licence number", "Licence: ", "licence #")
+_LABEL_GAP_RE = re.compile(r"(?i)[:#=]|\b(?:numbers?|nos?|num)\b")
 
 
 def _trim_value(v: str) -> str:
@@ -400,13 +597,20 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         v = m.group("v")
         if v.isdigit() or _code_ok(v, text, m.start()):
             yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
-    for m in det._scan_at_stems(_CUE_RE, text, _CUE_STEMS):
+    for m in _scan_at_stems(_CUE_RE, text, _CUE_STEMS):
         g = (_ZIP_GAP_RE if m.group("zip") else _GAP_RE).match(text, m.end())
         p = g.end() if g else m.end()
         if p - m.end() > 30:
             continue
         if m.group("zip"):
             z = _ZIP_VALUE_RE.match(text, p)
+            if m.group("zip")[:3].lower() == "pin" and not (z and _PIN_POSTAL_RE.fullmatch(z.group())):
+                # "PIN code: 4417": the secret number of a card or a door, not a post code (an Indian PIN code
+                # has six digits). The value is masked as an identifier, not as an address.
+                sec = _PIN_SECRET_RE.match(text, p)
+                if sec:
+                    yield Candidate(sec.start(), sec.end(), "ID_CODE", True, _PRI, "pii_pin_cue")
+                continue
             if z and any(c.isdigit() for c in z.group()):
                 yield Candidate(z.start(), z.end(), "ADDRESS", True, _PRI, "pii_zip")
             continue
@@ -421,6 +625,11 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
         if not iv:
             continue
         v = _trim_value(iv.group())
+        if m.group("bare") and not _LABEL_GAP_RE.search(text, m.end(), p) \
+                and 0 < sum(c.isdigit() for c in v) < 4:
+            continue  # "the licence A1B2C of the software": "licence" alone, with no "driving", no "number" and no
+            # field mark, names an identity paper only before a value with four digits or more (or a code of
+            # capital letters, below)
         if v and not _id_value(v) and m.group("doc") and _DOC_LETTERS_CUE_RE.search(m.group("doc")):
             lv = _LETTER_CODE_RE.match(text, p)
             if lv and _letter_code_ok(lv.group()):
@@ -459,18 +668,69 @@ _TOWN_BRACKET_PC_RE = re.compile(
     r"[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?|\d{5}|\d{6})[ \u00a0\u202f]*\)")
 
 
+# the four digits of an Australian post code after a town and a state or territory ("Dunvale NSW 9999"), or after
+# a state of three letters alone ("VIC 9999")
+_AU_TOWN_PC_RE = re.compile(
+    r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24})(?:" + _SP + r"?,)?" + _SP + r"(?:NSW|VIC|QLD|TAS|ACT|WA|SA|NT)(?:" + _SP
+    + r"?,)?" + _SP + r"(?P<pc>\d{4})(?![\w\-])")
+_AU_STATE_MARKS = ("NSW", "VIC", "QLD", "TAS", "ACT", "WA ", "SA ", "NT ", "WA\u00a0", "SA\u00a0", "NT\u00a0",
+                   "WA,", "SA,", "NT,")
+_AU_STATE_PC_RE = re.compile(r"(?<![\w'’\-])(?:NSW|VIC|QLD|TAS)" + _SP + r"(?P<pc>\d{4})(?![\w\-])")
+
+
 def _town_word_ok(word: str) -> bool:
     low = word.lower()
     return _city_ok(word) and not _dictionary_word(low) or low in _town_places()
 
 
+_NAME_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?P<w>[A-Z][a-z]{1,24})\.?" + _SP + r"\Z")
+
+
+def _person_word(text: str, m: "re.Match[str]") -> bool:
+    """The word before a number in brackets names a person, not a town: it is no known place and it is a first
+    name or a surname of the lexicon, or a title, a first name or another unknown capital word stands right
+    before it ("Mr Thistlewood (482211)", "Kaverion Thistlewood (482211)")."""
+    from .locale import bundle
+
+    b = bundle("en")
+    low = m.group("town").lower()
+    if low in _town_places():
+        return False
+    if low in b.all_first_names or low in b.surname_role:
+        return True
+    prev = _NAME_BEFORE_RE.search(text, max(0, m.start() - 28), m.start())
+    if prev is None:
+        return False
+    pl = prev.group("w").lower()
+    return pl in b.titles or pl in b.all_first_names or pl in b.surname_role \
+        or (pl not in _town_places() and not _dictionary_word(pl))
+
+
+def _street_before_state(text: str, start: int) -> bool:
+    before = text[max(0, start - 160):start].rstrip(" ,\u00a0\u202f")
+    return any(c.end == len(before) and c.detector.startswith("pii_street") for c in find_address_lines(before))
+
+
 def find_postcodes(text: str) -> Iterator[Candidate]:
-    """Rule 4: full UK and Canadian post codes alone (see the module notes)."""
+    """Rule 4: full UK and Canadian post codes alone, the Australian post code after its state (see the module
+    notes)."""
     if not any(c.isdigit() for c in text):
         return
     for rx, name in ((_UK_POSTCODE_RE, "pii_postcode_uk"), (_CA_POSTCODE_RE, "pii_postcode_ca")):
         for m in rx.finditer(text):
             yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, name)
+    if any(st in text for st in _AU_STATE_MARKS):  # speed: most texts hold no state of Australia
+        seen_au: set[int] = set()
+        for m in _AU_TOWN_PC_RE.finditer(text):
+            if _town_word_ok(m.group("town")) and not _amount_at(text, m.start("pc"), m.end("pc")):
+                seen_au.add(m.start("pc"))
+                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
+        for m in _AU_STATE_PC_RE.finditer(text):
+            if m.start("pc") in seen_au or _amount_at(text, m.start("pc"), m.end("pc")):
+                continue
+            if _EN_YEAR_RE.fullmatch(m.group("pc")) and not _street_before_state(text, m.start()):
+                continue
+            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
     for rx, name in ((_TOWN_DASH_PIN_RE, "pii_town_pin"), (_TOWN_BRACKET_PC_RE, "pii_town_bracket_pc")):
         for m in rx.finditer(text):
             if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
@@ -478,6 +738,11 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
             if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-Z]\d[A-Z]", m.group("pc")) \
                     and m.group("town").lower() not in _town_places():
                 continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; a UK district needs a known town
+            if rx is _TOWN_BRACKET_PC_RE and m.group("pc").isdigit() and _person_word(text, m):
+                # "<Surname> (482211)": the number of a person (staff, member, file), not a post code. It is
+                # masked as an identifier; the kind ADDRESS needs a town
+                yield Candidate(m.start("pc"), m.end("pc"), "ID_CODE", True, _PRI, "pii_name_bracket_number")
+                continue
             yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, name)
 
 
@@ -517,6 +782,11 @@ _RURAL_ROAD_RE = re.compile(
 _NUMBERED_ROAD_RE = re.compile(
     r"(?<![\w\-])(?:(?:Provincial|State|Private|Forest|Secondary|Regional|Municipal|US|Interstate)" + _SP
     + r"+)?(?:Road|Rd|Highway|Hwy|Route|Rte|Line)" + _SP + r"+#?\d{1,4}[A-Z]?(?![\w])" + _UNIT + r"?")
+# a post office box or a private bag with its number ("PO Box 12", "P.O. Box 12", "GPO Box 12", "Locked Bag 12")
+_PO_BOX_RE = re.compile(
+    r"(?<![\w\-])(?:(?:P\.?" + _SP + r"?O\.?|GPO|G\.P\.O\.|Post" + _SP + r"Office)" + _SP + r"?(?:Box|BOX)|"
+    r"(?:Locked|Private|Mail)" + _SP + r"(?:Bag|BAG)|POB)" + _SP + r"*(?:(?:No|Number)\.?" + _SP + r"*|#" + _SP
+    + r"?)?[A-Z]?\d{1,6}[A-Z]?(?![\w])")
 _TYPE_AT_END_RE = re.compile(r"(?:" + _TYPES_ALT + r")\.?(?:" + _SP + r"+" + _DIRS + r"\.?)?\Z")
 _BUILDING_STEMS = ("building", "bldg", "house", "plot", "flat", "apt", "apartment", "unit", "suite", "ste", "door",
                    "block", "villa", "shop", "stall")
@@ -556,7 +826,7 @@ _TAIL_CITY_RE = re.compile(_SP + r"?," + _SP + r"*(?P<city>" + _CITY + r")(?=" +
 _TAIL_REGION_RE = re.compile(r"(?:(?:" + _SP + r"?,)?" + _SP + r"*(?P<reg>[A-Z]{2})(?![\w]))")
 _TAIL_ZIP_RE = re.compile(
     r"(?:" + _SP + r"?,|" + _SP + r"*[–—\-])?" + _SP + r"*(?P<zip>\d{5}(?:-\d{4})?|\d{6}|\d{3}" + _SP + r"\d{3}|"
-    r"[A-Z]{1,2}\d[A-Z\d]?" + _SP + r"?\d[A-Z]{2}|[A-Z]\d[A-Z]" + _SP + r"?\d[A-Z]\d)(?![\w\-])")
+    r"[A-Z]{1,2}\d[A-Z\d]?" + _SP + r"?\d[A-Z]{2}|[A-Z]\d[A-Z]" + _SP + r"?\d[A-Z]\d|" + _EIRCODE + r")(?![\w\-])")
 # after a town of a street line, a post code may also be written in part: a Canadian forward sortation area
 # ("K9Z") or a UK outward code ("ZZ99")
 _TAIL_PART_ZIP_RE = re.compile(
@@ -602,7 +872,7 @@ _PLACE_FORMING = frozenset({
 
 # the second locality of a street line: a US state, a Canadian province or territory, an Indian state or union
 # territory, a nation of the UK (the county names of the UK and Ireland are read by detectors._en_county)
-_REGIONS = frozenset(w.lower() for w in det._US_STATE_NAMES) | frozenset({
+_REGIONS = frozenset(w.lower() for w in _US_STATE_NAMES) | frozenset({
     "ontario", "quebec", "québec", "british columbia", "alberta", "manitoba", "saskatchewan", "nova scotia",
     "new brunswick", "newfoundland and labrador", "newfoundland", "prince edward island", "yukon",
     "northwest territories", "nunavut", "andhra pradesh", "arunachal pradesh", "assam", "bihar", "chhattisgarh",
@@ -616,7 +886,7 @@ _REGIONS = frozenset(w.lower() for w in det._US_STATE_NAMES) | frozenset({
 
 def _region_ok(town: str, after: str) -> bool:
     low = " ".join(town.lower().split())
-    return low in _REGIONS or det._en_county(town, after, True) == 1
+    return low in _REGIONS or _en_county(town, after, True) == 1
 
 
 def _city_ok(city: str) -> bool:
@@ -636,8 +906,20 @@ _NOT_TOWN_WORDS = frozenset({"court", "courts", "tribunal", "registry", "office"
                              "college", "school", "hospital", "clinic", "church", "station", "airport"})
 
 
+# the codes of US states that are also English words: a state only when a US ZIP stands right after
+_WORD_STATES = frozenset({"ID", "OR", "IN", "ME", "OK", "OH", "HI"})
+_US_ZIP_NEXT_RE = re.compile(_SP + r"*\d{5}(?:-\d{4})?(?![\w\-])")
+# the town, the state or territory and the four digits of an Australian address ("..., Dunvale NSW 9999")
+_AU_STATES = "NSW|VIC|QLD|TAS|ACT|WA|SA|NT"
+_TAIL_AU_RE = re.compile(_SP + r"?," + _SP + r"*(?P<city>" + _CITY + r")(?:" + _SP + r"?,)?" + _SP + r"+(?:"
+                         + _AU_STATES + r")(?:" + _SP + r"?,)?" + _SP + r"+\d{4}(?![\w\-])")
+
+
 def _tail(text: str, e: int) -> int:
     """End of the town, region and post code that follow a street line ``[.., e)`` on the same line."""
+    au = _TAIL_AU_RE.match(text, e)
+    if au and _city_ok(au.group("city")):
+        return au.end()
     m = _TAIL_CITY_RE.match(text, e)
     if m and _city_ok(m.group("city")):
         e = m.end()
@@ -645,7 +927,7 @@ def _tail(text: str, e: int) -> int:
         if m2 and _city_ok(m2.group("city")) and _region_ok(m2.group("city"), text[m2.end():m2.end() + 12]):
             e = m2.end()
         r = _TAIL_REGION_RE.match(text, e)
-        if r and r.group("reg") not in ("ID", "OR", "IN", "ME", "OK", "OH", "HI"):
+        if r and (r.group("reg") not in _WORD_STATES or _US_ZIP_NEXT_RE.match(text, r.end())):
             e2 = r.end()
             z = _TAIL_ZIP_RE.match(text, e2)
             if z:
@@ -668,11 +950,11 @@ def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, rout
     type_ = tm.group().split()[0] if tm else ""
     name = street[:tm.start()].strip() if tm else street
     tail_end = _tail(text, end)
-    if det._en_street_refused(text, start, name, type_, ss + (tm.start() + len(type_) if tm else len(street))):
+    if _en_street_refused(text, start, name, type_, ss + (tm.start() + len(type_) if tm else len(street))):
         return False
-    if det._en_weak_street(text, start, name, type_.rstrip("."), end, tail_end):
+    if _en_weak_street(text, start, name, type_.rstrip("."), end, tail_end):
         return False
-    if num and det._EN_YEAR_RE.fullmatch(num) and tail_end == end \
+    if num and _EN_YEAR_RE.fullmatch(num) and tail_end == end \
             and not _ADDR_CUE_RE.search(text, max(0, start - 30), start):
         return False
     if route and re.match(r"[ \u00a0\u202f]+\d", text[se:se + 3]):
@@ -734,6 +1016,9 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
                 yield Candidate(m.start("num"), end, "ADDRESS", True, pr, "pii_street_num")
             else:
                 yield Candidate(m.start(), end, "ADDRESS", True, pr, "pii_street_num")
+        if "Box" in text or "BOX" in text or "Bag" in text or "BAG" in text or "POB" in text:
+            for m in _PO_BOX_RE.finditer(text):
+                yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_po_box")
         for m in _RURAL_ROAD_RE.finditer(text):
             e = _tail(text, m.end())
             if e > m.end() or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
@@ -746,7 +1031,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
             if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False):
                 continue
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_num_after")
-        for m in det._scan_at_stems(_BUILDING_NUM_RE, text, _BUILDING_STEMS):
+        for m in _scan_at_stems(_BUILDING_NUM_RE, text, _BUILDING_STEMS):
             e = _tail(text, m.end())
             if not m.group("mark").strip() and e == m.end() \
                     and not _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
@@ -760,7 +1045,7 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
     for m in _near(_TYPE_FIRST_RE, text, firsts, 12, 120):
         if m.group("pre") or m.group("num") or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_type_first")
-    for m in det._scan_at_stems(_FIELD_RE, text, _FIELD_STEMS):
+    for m in _scan_at_stems(_FIELD_RE, text, _FIELD_STEMS):
         if _NOT_POSTAL_BEFORE_RE.search(text, max(0, m.start() - 10), m.start()):
             continue  # "e-mail address:", "IP address:": not a postal address
         p = m.end()
