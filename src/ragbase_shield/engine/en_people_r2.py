@@ -32,6 +32,11 @@ from typing import Callable, Iterable, Optional
 from . import locale as lc
 from .normalize import finditer_at, fold_word
 
+# The capitals and the small letters of the Latin alphabets of the EU languages (Latin-1 and Latin Extended-A), as in
+# ``en_legal_prose``: a second surname may start with a capital outside A to Z ("Ó Fenlaigh Élouard").
+_UC = ("A-ZÀ-ÖØ-ÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ")
+_LC = ("a-zß-öø-ÿāăąćĉċčďđēĕėęěĝğġģĥħĩīĭįıĳĵķĸĺļľŀłńņňŉŋōŏőœŕŗřśŝşšţťŧũūŭůűųŵŷźżž")
+
 # ---------------------------------------------------------------------------
 # 0. Shared word tests
 # ---------------------------------------------------------------------------
@@ -344,7 +349,7 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
 
 # Close-out of round 2 (N10): a second surname right after a Gaelic surname ("Ó Ceallaigh Ruane, solicitors"): one
 # capitalised word in lower case after its capital, no English word, no given name, no place, no company word.
-_SECOND_SURNAME_RE = re.compile(r"[ \t]([A-Z][a-z'’\-]{2,30})(?![\w'’\-])")
+_SECOND_SURNAME_RE = re.compile(r"[ \t]([" + _UC + r"][" + _LC + r"'’\-]{2,30})(?![\w'’\-])")
 
 
 def _second_surname(word: str, b) -> bool:
@@ -407,22 +412,42 @@ _ABBREV_AFTER_RE = re.compile(r"\.[ \t]*(?:[A-Z]\.|§|\d|(?:Law|Code|Rules?|Proc
 
 # Round 3 (legal lane): the lower-case words that go on with a sentence ("According to", "Thereafter he", "Moreover,
 # the"): after initials with their full stop, an ordinary word followed by one of them starts a new sentence.
-_SENTENCE_GOES_ON_RE = re.compile(r"[ \t]*(?:,|;|:|\n|$|(?:to|the|of|that|he|she|it|they|in|on|at|a|an|as|there|"
-                                  r"this|these|his|her|its|their|was|were|is|are|had|has|not)[ \t])")
+# Fix of the round 3 review (L06): a comma, a semicolon, a colon or the end of the line after the word is no such sign
+# (a surname ends there as often: "signed by R.Q. Thorn, the tenant", a signature line), and neither is a verb or a
+# preposition that follows a name ("J. Sedge was arrested", "J. Sedge of Brackenmoor"). Only a word that hardly ever
+# follows a surname is one: an article, a pronoun, "to".
+_SENTENCE_GOES_ON_RE = re.compile(r"[ \t]+(?:to|the|he|she|it|they|a|an|there|this|these|his|her|its|their)[ \t]")
+# A dictionary word with the ending of a past participle or of an abstract noun ("Corrected in this draft",
+# "Pagination in this copy") is no surname: for it the wider signs hold (a function word, a colon, the line end).
+_NO_SURNAME_ENDINGS = ("tion", "tions", "sion", "sions", "ment", "ments", "ness", "ship", "ism")
+_WORD_GOES_ON_RE = re.compile(r"[ \t]*(?:;|:|\n|$|(?:to|the|of|that|he|she|it|they|in|on|at|a|an|as|there|this|these|his|"
+                              r"her|its|their|was|were|is|are|had|has|not)[ \t])")
 
 
-def _sentence_after_initials(text: str, e: int, sur_low: str, b) -> bool:
+# Dotted abbreviations of States and of world bodies: before an ordinary word they are never the initials of a person
+# ("U.S. Households", "U.K. Exports").
+_STATE_LETTERS = frozenset({"U.S.", "U.K.", "E.U.", "U.N.", "U.S.A.", "U.A.E."})
+
+
+def _sentence_after_initials(text: str, e: int, sur_low: str, b, letters: str = "") -> bool:
     """The "surname" after dotted initials is an ordinary English word that starts a new sentence: a word of the
-    public dictionary, no surname-like common word and no first name, followed by a function word, a comma or the
-    end of the line."""
-    if sur_low in b.common_words or sur_low in b.all_first_names:
+    public dictionary, no surname-like common word and no first name, followed by an article, a pronoun or "to" (never
+    by a comma or the end of the line alone: a surname stands there as often)."""
+    if sur_low in b.common_words or sur_low in b.all_first_names or sur_low in b.surname_role:
         return False
     from . import en_cross_guard  # local: en_cross_guard imports locale
 
-    return en_cross_guard.dictionary_word(sur_low) and _SENTENCE_GOES_ON_RE.match(text, e) is not None
+    if not en_cross_guard.dictionary_word(sur_low):
+        return False
+    if letters in _STATE_LETTERS or _SENTENCE_GOES_ON_RE.match(text, e) is not None:
+        return True
+    if len(sur_low) > 6 and (sur_low.endswith(_NO_SURNAME_ENDINGS) or sur_low.endswith("ed")
+                             and not sur_low.endswith("eed")):
+        return _WORD_GOES_ON_RE.match(text, e) is not None
+    return False
 
 
-_SECOND_SURNAME_RE = re.compile(r"[ \t]((?:Ma?c|O['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
+_SECOND_SURNAME_RE = re.compile(r"[ \t]((?:Ma?c|O['’])?[" + _UC + r"][\w'’]*(?:-[" + _UC + r"][\w'’]*)?)(?![\w'’\-]|\.\w)")
 
 
 def dotted_initial_names(text: str) -> list[tuple[int, int]]:
@@ -453,8 +478,11 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
             continue  # "the D.C. Circuit's ruling", "E.D. Tex.": a court
         if not _surname_like(m.group("sur"), b, common_ok=True):
             continue
-        if _sentence_after_initials(text, e, sur_low, b):
+        if _sentence_after_initials(text, e, sur_low, b, letters):
             continue  # round 3 (legal): "three of them, including L.L. According to the report, ..."
+        if s > 0 and text[s - 1] in "&/" and _sentence_after_initials(text, e, sur_low, b, "U.S."):
+            continue  # "P&L. Coverage is ...", "R&D. Spending rose": the letter ends an abbreviation, and an
+            # ordinary word (a dictionary word, no first name, no surname-like word) starts the next sentence
         if _company_after(text, e, b):
             continue
         # round 3 (legal): a second surname word ("A. Calot Esquivel", "M. Campos Sanchez-Bordona": the double
