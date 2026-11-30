@@ -300,6 +300,18 @@ def test_stale_desk_pid_is_cleaned(tmp_path):
             p.wait()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="ps command line check")
+def test_the_process_check_reads_the_whole_command_line(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "40")  # a narrow width: ps must still give the module name after a long path
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "-m", "ragbase_shield", "desk",
+                          "--service"])
+    try:
+        assert sm._pid_is_shield(p.pid, "desk") is True
+    finally:
+        p.kill()
+        p.wait()
+
+
 # ------------------------------------------------------------------------------------------ real child
 
 
