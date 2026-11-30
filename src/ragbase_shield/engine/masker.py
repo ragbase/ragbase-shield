@@ -2276,7 +2276,7 @@ class Masker:
                 if c.end >= e:
                     c.start = s
             out.append(_Cand(s, e, "PERSON", "rule", 5, rule="rank_person"))
-        for s, e, kind, rule in enlp.rule_spans(text):  # round 3 (legal lane): court and EU legal prose
+        for s, e, kind, rule in enlp.rule_spans(text, protected):  # round 3 (legal lane): court and EU legal prose
             if not protected.overlaps(s, e) and not code_like.overlaps(s, e):
                 out.append(_Cand(s, e, kind, "rule", 4 if rule in ("apposition", "named_body") else 5, rule=rule))
         return out
