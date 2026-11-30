@@ -6,6 +6,7 @@ No model is loaded: fake members stand in for GLiNER. French text never reaches 
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -897,7 +898,12 @@ def test_a_local_fine_tune_takes_the_place_of_its_base_member_only_when_it_is_on
     keys = [m.key for m in ne.active_members()]
     assert keys[0] == "knowledgator_ft" and keys[1:] == [m.key for m in ne.MEMBERS][1:]
     assert ne.installed()
-    _fake_snapshot(tmp_path, nr.MODELS["knowledgator_base_ft2"])
+    release = nr.MODELS["knowledgator_base_ft2"]
+    manifest = tuple((name, 1, digest) for name, _size, digest in release.files)
+    monkeypatch.setitem(nr.MODELS, release.key, replace(release, files=manifest))
+    snap = _fake_snapshot(tmp_path, release)
+    for name, _size, _digest in manifest:
+        (snap / name).write_bytes(b"x")
     assert ne.active_members()[0].key == "knowledgator_ft2"  # the later stage first
     monkeypatch.setenv("RAGBASE_SHIELD_NER_EN_LOCAL", "off")
     assert [m.key for m in ne.active_members()] == [m.key for m in ne.MEMBERS]

@@ -380,6 +380,10 @@ _APP_OPENING_RE = re.compile(
 _APP_CUE_RE = re.compile(
     r"(?i)(?<![\w])applications?[ \u00a0]*\(?[ \u00a0]*(?:nos?\.?|numbers?)[ \u00a0]*(?=\d)"
 )
+_APP_FILED_BEFORE_RE = re.compile(
+    r"(?i)\b(?:filed|lodged|introduced|brought|submitted)\s+"
+    r"(?:(?:an?|the|their|his|her|its|our|this|these|joint|new|first|second)\s+){0,3}\Z"
+)
 # A number of the Court: serial, then "/" and the two digits of the year; a range of serials of one year
 # ("14553-14554/89") is one value.
 _APP_NO_RE = re.compile(r"(?P<v>\d{1,6}(?:-\d{1,6})?/\d{2})(?![\w/])")
@@ -450,6 +454,7 @@ def find_en_application_numbers(text: str) -> Iterator["Candidate"]:
         if cue.start() in seen:
             continue
         seen.add(cue.start())
+        opening = opening or bool(_APP_FILED_BEFORE_RE.search(text, max(0, cue.start() - 80), cue.start()))
         if not opening and _APP_CITE_BEFORE_RE.search(text, max(0, cue.start() - 120), cue.start()):
             continue  # "Smith v. Ruritania (application no. ...)": a citation of the Court's case-law
         found: list[tuple[int, int]] = []

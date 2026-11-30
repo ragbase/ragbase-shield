@@ -46,7 +46,7 @@ class _Resp(io.BytesIO):
 
 
 def _serve(monkeypatch, served: dict[str, bytes], calls: list[str] | None = None):
-    def fake_urlopen(req, timeout=None, context=None):
+    def fake_urlopen(req, _ctx):
         url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
         assert url.startswith(TEST_URL + "/")
         name = url.rsplit("/", 1)[1]
@@ -56,7 +56,7 @@ def _serve(monkeypatch, served: dict[str, bytes], calls: list[str] | None = None
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
         return _Resp(served[name])
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(rd, "_urlopen", fake_urlopen)
 
 
 def _snap(root: Path, spec: nr.ModelSpec) -> Path:

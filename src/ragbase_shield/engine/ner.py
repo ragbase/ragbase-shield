@@ -389,6 +389,9 @@ def snapshot_dir(spec: ModelSpec, roots: Optional[Iterable[Path]] = None, *,
 
 def _complete(d: Path, spec: ModelSpec) -> bool:
     try:
+        if spec.files:
+            return all((d / name).is_file() and (d / name).stat().st_size == size
+                       for name, size, _sha in spec.files)
         return d.is_dir() and any((d / w).is_file() for w in spec.weights) and any((d / c).is_file() for c in spec.config)
     except OSError:
         return False
@@ -923,10 +926,13 @@ DOWNLOAD_CHOICES = ("precis", "english", "all", "fastino", "urchade", "knowledga
 
 
 def _download_keys(model: str) -> tuple[str, ...]:
-    if model in ("all", "precis"):
-        return PRECIS_KEYS
-    if model == "english":
-        return tuple(k for k in PRECIS_KEYS if k != "fastino")
+    if model in ("all", "precis", "english"):
+        from .ner_en import local_variants_setting
+
+        keys = PRECIS_KEYS
+        if local_variants_setting() == "off":
+            keys = tuple("knowledgator_base" if k == "knowledgator_base_ft2" else k for k in keys)
+        return tuple(k for k in keys if k != "fastino") if model == "english" else keys
     if model in MODELS:
         return (model,)
     raise ValueError(f"unknown model {model!r}; choose " + ", ".join(DOWNLOAD_CHOICES))

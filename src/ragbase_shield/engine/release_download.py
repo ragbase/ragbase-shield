@@ -6,8 +6,7 @@ comes from its immutable GitHub release and is read here.
 
 Limits, checked by tests (``tests/test_local_only.py``, ``tests/test_v045_ft2_download.py``):
 - only ``ner.download_model`` imports this module;
-- only HTTPS addresses under ``RELEASE_PREFIX`` are read (the redirect of GitHub to its file host is followed, the
-  file is then checked);
+- the initial address must be under ``RELEASE_PREFIX`` and redirects must stay on HTTPS;
 - each file must have its published size and SHA-256, and the snapshot folder appears only when every file is
   right (one rename), so an interrupted or wrong download leaves nothing that Shield would use.
 """
@@ -51,6 +50,30 @@ def tls_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
 
 
+class _HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib resolves relative locations before calling redirect_request.
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError("release redirect must use HTTPS")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _urlopen(req: urllib.request.Request, ctx: ssl.SSLContext):
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), _HTTPSRedirect())
+    return opener.open(req, timeout=60)
+
+
+def _publish(snapshot: Path, final: Path, backup: Path) -> None:
+    try:
+        if final.exists():
+            os.rename(final, backup)
+        os.replace(snapshot, final)
+    except BaseException:
+        if backup.exists():
+            os.rename(backup, final)
+        raise
+
+
 def fetch_release(url: str, files: Iterable[tuple[str, int, str]], final: Path, *, key: str, user_agent: str,
                   log_fn: Callable[[str], None]) -> None:
     """Download each ``(name, size, sha256)`` of ``files`` from ``url/<name>`` into the folder ``final``.
@@ -59,17 +82,22 @@ def fetch_release(url: str, files: Iterable[tuple[str, int, str]], final: Path, 
     published size and SHA-256. Raises ``RuntimeError`` (nothing installed) on a wrong file or a network error."""
     base = check_url(url)
     files = tuple(files)
-    final.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f".{final.name[:8]}-", dir=str(final.parent)))
-    ctx = tls_context()
+    tmp = None
+    published = False
     try:
+        ctx = tls_context()
+        final.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=f".{final.name[:8]}-", dir=str(final.parent)))
+        snapshot = tmp / "new"
+        backup = tmp / "previous"
+        snapshot.mkdir()
         for name, size, sha in files:
-            if "/" in name or name in ("", ".", ".."):
+            if not name or name.startswith(".") or any(c in name for c in "/\\:"):
                 raise RuntimeError(f"{key}: refused file name {name!r}. Nothing was installed.")
             h = hashlib.sha256()
             n = 0
             req = urllib.request.Request(f"{base}/{name}", headers={"User-Agent": user_agent})
-            with urllib.request.urlopen(req, timeout=60, context=ctx) as resp, open(tmp / name, "wb") as out:
+            with _urlopen(req, ctx) as resp, open(snapshot / name, "wb") as out:
                 while True:
                     chunk = resp.read(1 << 20)
                     if not chunk:
@@ -84,11 +112,11 @@ def fetch_release(url: str, files: Iterable[tuple[str, int, str]], final: Path, 
                                    f"{h.hexdigest()[:12]}...; expected {size} bytes, {sha[:12]}...). Nothing was "
                                    f"installed.")
             log_fn(f"  {name}: {n} bytes, SHA-256 ok")
-        if final.exists():
-            shutil.rmtree(final)
-        os.replace(tmp, final)
+        _publish(snapshot, final, backup)
+        published = True
     except OSError as exc:  # network (URLError, timeouts) and disk errors
         raise RuntimeError(f"{key}: the download failed ({exc}). Nothing was installed.") from None
     finally:
-        if tmp.exists():
+        # If the filesystem also refused rollback, preserve the previous snapshot for recovery.
+        if tmp is not None and (published or not (tmp / "previous").exists()):
             shutil.rmtree(tmp, ignore_errors=True)

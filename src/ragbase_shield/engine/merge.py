@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import bisect
 import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Iterable, NamedTuple, Optional, Sequence
@@ -761,8 +762,10 @@ _POSTCODE_WORD_RE = re.compile(r"(?i)(?:zip(?:[ \-]?code)?|post(?:al)?[ \-]?code
 # right next to another address find (``_postcode_evidence``, ``_address_neighbour``).
 _FULL_POSTCODE_RE = re.compile(r"[A-Z]{1,2}\d[A-Z\d]?[ \u00a0\u202f]?\d[A-Z]{2}|[A-Z]\d[A-Z][ \u00a0\u202f]?\d[A-Z]\d|"
                                r"\d{5}-\d{4}")
-_POSTCODE_WORD_BEFORE_RE = re.compile(r"(?i)(?<![^\W_])(?:zip(?:[ \-]?codes?)?|post(?:al)?[ \-]?codes?|postcodes?|"
-                                      r"pin[ \-]?codes?)(?![^\W_])(?:(?![.!?;][ \t\u00a0])[^\n]){0,40}$")
+_EN_POSTAL_LABEL = r"(?:zip(?:[ \-\u2010\u2011]?codes?|s)?|post(?:al)?[ \-\u2010\u2011]?codes?)"
+_EN_POSTAL_PREFIX_RE = re.compile(r"(?i)" + _EN_POSTAL_LABEL + r"(?![\w])[ \t\u00a0:#.\-]*")
+_POSTCODE_WORD_BEFORE_RE = re.compile(r"(?i)(?<![^\W_])(?:" + _EN_POSTAL_LABEL + r"|pin[ \-]?codes?)"
+                                      r"(?![^\W_])(?:(?![.!?;][ \t\u00a0])[^\n]){0,40}$")
 # the nouns of a locality: a short code or a number that the model labels a postcode stands for a place next to one
 # ("the ZZ12 area", "the district's 999001", "neighbourhoods such as Z9Z")
 _LOCALITY = r"(?:areas?|districts?|regions?|localit(?:y|ies)|neighbou?rhoods?|suburbs?|towns?|cit(?:y|ies)|" \
@@ -989,8 +992,8 @@ _EXT_LOWER_OK = frozenset({"de", "du", "la", "le", "upon", "on", "in", "of", "th
 # 0.4.6 (English set): the label words and the connectors inside a model address find: a postcode label ("ZIP",
 # "postal code"), a dash or a bracket between parts, lower-case words that join a street to a number or a town
 # ("Bexlow Lane number 3499 in Dunbrook"). They are no part of the address.
-_ADDR_SPLIT_RE = re.compile(r"[ \t\u00a0\u202f]*(?:[()\[\]]|[–—]|(?<=\s)-(?=\s)|(?i:\b(?:zip(?:[ \-\u2010\u2011]?code)?|"
-                            r"post(?:al)?[ \-\u2010\u2011]?code|postcode|pin[ \-\u2010\u2011]?code)\b[:#.]?)|"
+_ADDR_SPLIT_RE = re.compile(r"[ \t\u00a0\u202f]*(?:[()\[\]]|[–—]|(?<=\s)-(?=\s)|(?i:\b(?:"
+                            + _EN_POSTAL_LABEL + r"|pin[ \-\u2010\u2011]?code)\b[:#.]?)|"
                             r"\b(?:near|number|building|eg)\b|\b(?P<join>in|on|at|and)\b|\b(?:e\.g|i\.e)\.?(?!\w)|"
                             r"\b(?i:no)\.?(?=[ \u00a0\u202f]*\d)|(?<=\s)#(?=\s))[ \t\u00a0\u202f:,]*")
 _PIECE_EDGE = " \t\u00a0\u202f,;:"
@@ -1120,10 +1123,16 @@ def _split_model_addresses(text: str, spans, votes, in_address: Optional[set] = 
     marks of an address in another part (``_address_marks``): only those are postcodes on their shape alone."""
     out, new_votes = [], dict(votes or {})
     for s, e, kind, label, score in spans:
+        postal_cue = False
         if kind == "ADDRESS" and 0 <= s < e <= len(text):
-            parts = _postcode_list(text, s, e)
+            postal_prefix = _EN_POSTAL_PREFIX_RE.match(text, s, e)
+            postal_cue = bool(postal_prefix or _POSTCODE_WORD_BEFORE_RE.search(text[max(0, s - 56):s]))
+            list_start = postal_prefix.end() if postal_prefix else s
+            parts = _postcode_list(text, list_start, e)
             if parts:
                 v = (votes or {}).get((s, e))
+                if in_address is not None and postal_cue:
+                    in_address.update(parts)
                 for a, b in parts:
                     out.append((a, b, kind, label.rsplit(":", 1)[0] + ":postal code", score))
                     if v is not None:
@@ -1155,12 +1164,16 @@ def _split_model_addresses(text: str, spans, votes, in_address: Optional[set] = 
         v = new_votes.get((s, e))
         pieces = [_piece_edges(text, a, b) for a, b in pieces]
         pieces = [(a, b) for a, b in pieces if b - a >= 1 and any(c.isalnum() for c in text[a:b])]
+        marked = None
         for a, b in pieces:
             lab = label
             if _POSTCODE_RE.match(text[a:b]) and not _YEAR_RE.match(text[a:b]):
                 lab = label.rsplit(":", 1)[0] + ":postal code"
-                if in_address is not None and any((x, y) != (a, b) and _address_marks(text[x:y]) for x, y in pieces):
-                    in_address.add((a, b))
+                if in_address is not None:
+                    if not postal_cue and marked is None:
+                        marked = {(x, y) for x, y in pieces if _address_marks(text[x:y])}
+                    if postal_cue or (marked and (len(marked) > 1 or (a, b) not in marked)):
+                        in_address.add((a, b))
             out.append((a, b, kind, lab, score))
             if v is not None:
                 new_votes[(a, b)] = v
@@ -1238,6 +1251,37 @@ ID_DIGITS_ALONE_MIN = 8
 
 
 _NUMBER_ONLY_RE = re.compile(r"\d[\d.,'\u2019 \u00a0\u202f]*[kKmM]?")
+_ACCOUNT_LABEL_RE = re.compile(r"(?i)\b(?:account[ \t\u00a0]+(?:number|no\.?|#)|acct)(?![\w])"
+                               r"(?:[ \t\u00a0:\-]|is\b)*\Z")
+_CREDENTIAL_LABEL_RE = re.compile(
+    r"(?i)\b(?:pass[ \-]?code|pin|password|access code|security code|verification code|one[ \-\u2011]time code|otp)"
+    r"(?![\w])(?:[ \t\u00a0:\-=]|is\b)*\Z"
+)
+_ACCOUNT_CURRENCY_AFTER_RE = re.compile(
+    r"(?i)(?:dollars?\b|euros?\b|pounds?\b|sterling\b|yen\b|yuan\b|francs?\b|rupees?\b|"
+    r"roubles?\b|rubles?\b|pesos?\b|kron(?:a|er|or)\b|kuna\b|zlotys?\b|dirhams?\b|riyals?\b|"
+    r"shekels?\b|won\b|reais\b|rand\b|baht\b)"
+)
+_ISO_CURRENCIES = frozenset("""
+AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD
+CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL
+GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW
+KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD
+NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP
+SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS
+VED VES VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR
+ZMW ZWG
+""".split())
+
+
+def _account_currency_after(text: str, e: int) -> bool:
+    after = text[e:e + 24].lstrip(" \t\u00a0\u202f")
+    if after and unicodedata.category(after[0]) == "Sc":
+        return True
+    if _ACCOUNT_CURRENCY_AFTER_RE.match(after):
+        return True
+    code = after[:3]
+    return code in _ISO_CURRENCIES and (len(after) == 3 or not (after[3].isalnum() or after[3] == "_"))
 
 
 def _money(v: str, text: str, s: int, e: int) -> bool:
@@ -1307,8 +1351,12 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *,
         return False
     if _YEAR_RE.match(v) or _DATE_RE.match(v) or _AMOUNT_AFTER_RE.match(text[e:e + 8]):
         return False
-    if L.dict_vocab and _money(v, text, e - len(value), e):
-        return False  # round 3 fix (N04): "$ 150,000", "EUR 25,000", "1,500,000": a sum, with its currency before it
+    start = e - len(value)
+    if L.dict_vocab and _money(v, text, start, e):
+        if not (kind == "ACCOUNT_NUMBER" and _COMMA_GROUPS_RE.fullmatch(v)
+                and _ACCOUNT_LABEL_RE.search(text, max(0, start - 48), start)
+                and not _account_currency_after(text, e)):
+            return False
     if L.dict_vocab and _REFERENCE_CODE_RE.match(v):
         return False  # 0.4.6 (English set): a document, ticket or fiscal-year reference ("AUD-CRM-2025-0099")
     if L.dict_vocab and _PUBLIC_REF_CODE_RE.match(v):
@@ -1328,6 +1376,9 @@ def _value_ok(kind: str, label: str, value: str, text: str, e: int, L: Lists, *,
             return False  # a section of a statute or of a contract ("s.99B ERA 1996", "s 999.999 Fla Stat")
         if _EIN_SHAPE_RE.fullmatch(v) and v[:2] in _EIN_UNUSED_PREFIXES:
             return False  # a US employer number with a prefix the IRS never gives ("08-9999999")
+        if kind == "ID_CODE" and len(v) <= 8 and not any(c.isspace() for c in v) \
+                and _CREDENTIAL_LABEL_RE.search(text, max(0, start - 48), start):
+            return True
         if letters >= 2 and digits >= 2:
             return True  # letters and digits: the shape of a code
         if digits >= 4:
@@ -1987,6 +2038,10 @@ def _rare_head_org(words: list[str], folded: list[str], L: Lists, signals: tuple
     return not (core and fold_word(core[-1]) in _EN_PUBLIC_BODY_HEADS)
 
 
+_PAYMENT_BEFORE_RE = re.compile(r"(?i)\b(?:paid|pay|payments? to|transferred to|remitted to|invoice from|invoiced by)"
+                                r"[ \t\u00a0]+\Z")
+
+
 def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple, score: float,
                   strong_repeat: bool, *, text: str = "", s: int = 0, e: int = 0) -> bool:
     """A model ORG span of two or more words with no distinctive word (brands and units written with ordinary
@@ -2020,7 +2075,8 @@ def _vocab_org_ok(words: list[str], folded: list[str], L: Lists, signals: tuple,
     if L.dict_vocab:
         if set(signals) & _VOCAB_ORG_SIGNALS_EN:
             return True
-        if SIGNAL_VOTE in signals and text and (_cue_before(text, s, "ORG", L) or _cue_after(text, e, "ORG", L)):
+        if SIGNAL_VOTE in signals and text and (_cue_before(text, s, "ORG", L) or _cue_after(text, e, "ORG", L)
+                                                or _PAYMENT_BEFORE_RE.search(text, max(0, s - 40), s)):
             return True
         if SIGNAL_VOTE in signals and words[0].isupper() and folded[0] in _EN_OFFICE_SHORT_FORMS:
             # round 3 repair (N22): initials at the head of capitalised words that ``_job_title`` did not read as
