@@ -861,20 +861,20 @@ def test_f4_an_unreadable_document_is_marked_not_read(plugin, tmp_path):
 
 # ============================================================================================ D: version
 
-def test_version_is_0_4_4():
-    assert __version__ == "0.4.4"
+def test_version_is_0_4_5():
+    assert __version__ == "0.4.5"
     sys.path.insert(0, str(HERE.parent / "packaging" / "claude_plugin"))
     try:
         import shield_boot
     finally:
         sys.path.pop(0)
-    assert shield_boot.VERSION == "0.4.4"
-    assert "0.4.4" in kept.rules_fingerprint() or kept.rules_fingerprint()  # the version is part of it
+    assert shield_boot.VERSION == "0.4.5"
+    assert "0.4.5" in kept.rules_fingerprint() or kept.rules_fingerprint()  # the version is part of it
 
 
 def test_status_shows_the_version(plugin):
     _, text = call(claude_tab.build_server(), "shield_status")
-    assert text.startswith("RAGbase Shield 0.4.4 fonctionne sur cet ordinateur")
+    assert text.startswith("RAGbase Shield 0.4.5 fonctionne sur cet ordinateur")
 
 
 def test_an_old_0_4_3_cache_folder_breaks_nothing(tmp_path, monkeypatch):
@@ -892,7 +892,7 @@ def test_an_old_0_4_3_cache_folder_breaks_nothing(tmp_path, monkeypatch):
     old.mkdir(parents=True)
     (old / boot.MARKER).write_text("RAGbase Shield 0.4.3: 1 entries\n", encoding="ascii")
     new = boot.cache_dir(str(eng))
-    assert Path(new).name.startswith("0.4.4-") and Path(new) != old and not boot.is_complete(new)
+    assert Path(new).name.startswith("0.4.5-") and Path(new) != old and not boot.is_complete(new)
 
 
 # ============================================================================================ slow (runners)

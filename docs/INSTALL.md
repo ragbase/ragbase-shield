@@ -278,7 +278,7 @@ Fermez la fenêtre, puis ouvrez-en une nouvelle.
 Installez la commande `ragbase-shield` une fois, depuis le fichier wheel de la version, puis lancez Shield Desk :
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield desk
 ```
 
@@ -292,7 +292,7 @@ navigateur s'arrête aussi.
 Pour lancer Shield Desk sans installer la commande :
 
 ```sh
-uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield desk
+uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield desk
 ```
 
 
@@ -326,7 +326,7 @@ Le titre et le chemin restent sur votre ordinateur. L'IA ne voit que DOSSIER_1.
 ### 2. Claude Desktop (extension .mcpb)
 
 1. Faites l'étape 0 (ou 0 bis) si ce n'est pas déjà fait : Shield Desk sert à ajouter vos dossiers.
-   Téléchargez `ragbase-shield-0.4.4.mcpb` sur la page des versions du dépôt :
+   Téléchargez `ragbase-shield-0.4.5.mcpb` sur la page des versions du dépôt :
    https://github.com/ragbase/ragbase-shield/releases/latest.
 2. Double-cliquez sur le fichier. Claude Desktop s'ouvre et affiche l'extension. Cliquez sur « Installer ».
    Autre méthode : dans Claude Desktop, Réglages > Extensions, glissez le fichier dans la fenêtre.
@@ -336,7 +336,7 @@ Le titre et le chemin restent sur votre ordinateur. L'IA ne voit que DOSSIER_1.
 Autre méthode, depuis le terminal (la ligne `--dry-run` montre ce qui sera modifié, sans rien écrire) :
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield install claude-desktop --dry-run
 ragbase-shield install claude-desktop
 ```
@@ -379,7 +379,7 @@ Depuis une copie du dépôt : `/plugin marketplace add /chemin/vers/ragbase-shie
 **Méthode terminal :**
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield install claude-code --dry-run
 ragbase-shield install claude-code
 ```
@@ -394,7 +394,7 @@ méthode plugin.
 **Méthode simple (terminal) :**
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield install chatgpt --dry-run
 ragbase-shield install chatgpt
 ragbase-shield install codex
@@ -410,7 +410,7 @@ Version commentée : [integrations/codex/config.toml.example](../integrations/co
 ```toml
 [mcp_servers.ragbase-shield]
 command = "uvx"
-args = ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl", "ragbase-shield", "mcp"]
+args = ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl", "ragbase-shield", "mcp"]
 startup_timeout_sec = 60
 tool_timeout_sec = 120
 default_tools_approval_mode = "writes"
@@ -425,7 +425,7 @@ Nom : `ragbase-shield`. Type : STDIO. Commande : `uvx`. Arguments : le bloc ci-d
 Enregistrez, puis cliquez sur Restart.
 
 ```text
---from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield mcp
+--from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield mcp
 ```
 
 Bon à savoir :
@@ -442,13 +442,13 @@ Bon à savoir :
 **Méthode simple (terminal) :**
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield install vscode --dry-run
 ragbase-shield install vscode
 ```
 
 **Méthode par lien.** Depuis l'ordinateur où VS Code est installé, cliquez sur
-[Installer RAGbase Shield dans VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=ragbase-shield&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fragbase%2Fragbase-shield%2Freleases%2Fdownload%2Fv0.4.4%2Fragbase_shield-0.4.4-py3-none-any.whl%22%2C%22ragbase-shield%22%2C%22mcp%22%5D%7D).
+[Installer RAGbase Shield dans VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=ragbase-shield&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fragbase%2Fragbase-shield%2Freleases%2Fdownload%2Fv0.4.5%2Fragbase_shield-0.4.5-py3-none-any.whl%22%2C%22ragbase-shield%22%2C%22mcp%22%5D%7D).
 
 **Méthode manuelle.** VS Code lit de préférence le fichier `.mcp.json` à la racine du projet, ou
 `~/.copilot/mcp-config.json` pour tous vos projets (clé `"mcpServers"` au lieu de `"servers"`, même contenu).
@@ -461,7 +461,7 @@ Les anciens emplacements marchent encore : `.vscode/mcp.json` dans le projet, ou
     "ragbase-shield": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl", "ragbase-shield", "mcp"]
+      "args": ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl", "ragbase-shield", "mcp"]
     }
   }
 }
@@ -536,8 +536,8 @@ Les vrais noms ne reviennent que dans le panneau latéral de l'extension, jamais
 ### 8. Vérifier que tout fonctionne
 
 ```sh
-uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield doctor
-uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield verify
+uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield doctor
+uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield verify
 ```
 
 La ligne `doctor` vérifie l'installation, le stockage de la clé et chaque intégration. La ligne `verify` place des
@@ -550,11 +550,11 @@ LEAK veut dire qu'un chemin a laissé passer une donnée : n'utilisez pas Shield
 ### 9. Mettre à jour, désinstaller
 
 **Mettre à jour :** avec l'installateur Mac ou Windows (section 0), lancez le nouveau fichier `.pkg` ou `.msi`.
-Avec uv, cette commande installe la version 0.4.4 ou remplace celle que vous avez. Relancez ensuite Shield Desk
+Avec uv, cette commande installe la version 0.4.5 ou remplace celle que vous avez. Relancez ensuite Shield Desk
 et vos applications.
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ```
 
 Mode Précis : relancez plutôt la commande du mode Précis (section 10).
@@ -604,13 +604,13 @@ Il tourne sur le processeur, hors ligne, et pèse environ 1,2 Go. Il s'installe 
 l'installateur Mac ou Windows ne le prend pas encore en charge.
 
 ```sh
-uv tool install --python 3.12 "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl"
+uv tool install --python 3.12 "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl"
 ```
 
 Sur un Mac avec un processeur Intel, utilisez cette ligne :
 
 ```sh
-uv tool install --python 3.12 --with "numpy<2" --with "sentencepiece<0.2.3" "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl"
+uv tool install --python 3.12 --with "numpy<2" --with "sentencepiece<0.2.3" "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl"
 ```
 
 Puis, sur tous les ordinateurs :
@@ -835,7 +835,7 @@ Open a new terminal window.
 Then install the `ragbase-shield` command once, from the wheel of the release, and start Shield Desk:
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield desk
 ```
 
@@ -847,7 +847,7 @@ stops Desk and the browser extension.
 To start Shield Desk without installing the command:
 
 ```sh
-uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield desk
+uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield desk
 ```
 
 ### 1. Add a case folder
@@ -868,7 +868,7 @@ The title and path stay local. Models only see DOSSIER_1.
 
 ### 2. Claude Desktop (.mcpb extension)
 
-1. Do step 0 (or 0b) first: you add your folders in Shield Desk. Download `ragbase-shield-0.4.4.mcpb` from the
+1. Do step 0 (or 0b) first: you add your folders in Shield Desk. Download `ragbase-shield-0.4.5.mcpb` from the
    releases page of the repository: https://github.com/ragbase/ragbase-shield/releases/latest.
 2. Double-click it and click "Install" (or drag it into Settings > Extensions).
 3. In a new chat, ask "What is the Shield status?". Claude should call `shield_status`.
@@ -910,7 +910,7 @@ so. Prefer the plugin method.
 ### 4. ChatGPT desktop and Codex
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield install chatgpt --dry-run
 ragbase-shield install chatgpt
 ragbase-shield install codex
@@ -924,7 +924,7 @@ Annotated version: [integrations/codex/config.toml.example](../integrations/code
 ```toml
 [mcp_servers.ragbase-shield]
 command = "uvx"
-args = ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl", "ragbase-shield", "mcp"]
+args = ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl", "ragbase-shield", "mcp"]
 startup_timeout_sec = 60
 tool_timeout_sec = 120
 default_tools_approval_mode = "writes"
@@ -934,7 +934,7 @@ ChatGPT desktop manual setup: Settings > MCP servers > Add server; name `ragbase
 command `uvx`, arguments: the block below. Save, then Restart.
 
 ```text
---from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield mcp
+--from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield mcp
 ```
 
 Business, Edu and Enterprise admins can restrict MCP servers. It works in local Work threads (running on this
@@ -945,12 +945,12 @@ ChatGPT web is not supported natively: use Shield Desk or the browser extension.
 ### 5. GitHub Copilot in VS Code
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ragbase-shield install vscode --dry-run
 ragbase-shield install vscode
 ```
 
-By link: [Install RAGbase Shield in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=ragbase-shield&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fragbase%2Fragbase-shield%2Freleases%2Fdownload%2Fv0.4.4%2Fragbase_shield-0.4.4-py3-none-any.whl%22%2C%22ragbase-shield%22%2C%22mcp%22%5D%7D).
+By link: [Install RAGbase Shield in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=ragbase-shield&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fragbase%2Fragbase-shield%2Freleases%2Fdownload%2Fv0.4.5%2Fragbase_shield-0.4.5-py3-none-any.whl%22%2C%22ragbase-shield%22%2C%22mcp%22%5D%7D).
 
 Manual: VS Code now prefers `.mcp.json` at the project root, or `~/.copilot/mcp-config.json` for all projects
 (top-level key `"mcpServers"` instead of `"servers"`, same entry). The older places still work: `.vscode/mcp.json`
@@ -962,7 +962,7 @@ in the project, or your user profile `mcp.json` (where `ragbase-shield install v
     "ragbase-shield": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl", "ragbase-shield", "mcp"]
+      "args": ["--from", "https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl", "ragbase-shield", "mcp"]
     }
   }
 }
@@ -1007,8 +1007,8 @@ shows codes before you send.
 ### 8. Check
 
 ```sh
-uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield doctor
-uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl ragbase-shield verify
+uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield doctor
+uvx --from https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl ragbase-shield verify
 ```
 
 The `doctor` line checks the install, the key storage and each app integration. The `verify` line prints CLEAN or
@@ -1017,10 +1017,10 @@ LEAK per path. If `verify` prints LEAK, stop using Shield and report it privatel
 ### 9. Update and uninstall
 
 Update: with the Mac or Windows installer (section 0), run the newer `.pkg` or `.msi`. With uv, this command installs
-version 0.4.4 or replaces the one you have; then restart Shield Desk and your apps:
+version 0.4.5 or replaces the one you have; then restart Shield Desk and your apps:
 
 ```sh
-uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl
+uv tool install https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl
 ```
 
 Precise mode: run the Precise command again instead (section 10).
@@ -1057,13 +1057,13 @@ It runs on the CPU, offline, and takes about 1.2 GB. You install it with uv (sec
 Windows installer does not support it yet.
 
 ```sh
-uv tool install --python 3.12 "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl"
+uv tool install --python 3.12 "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl"
 ```
 
 On a Mac with an Intel processor, use this line:
 
 ```sh
-uv tool install --python 3.12 --with "numpy<2" --with "sentencepiece<0.2.3" "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.4/ragbase_shield-0.4.4-py3-none-any.whl"
+uv tool install --python 3.12 --with "numpy<2" --with "sentencepiece<0.2.3" "ragbase-shield[ner] @ https://github.com/ragbase/ragbase-shield/releases/download/v0.4.5/ragbase_shield-0.4.5-py3-none-any.whl"
 ```
 
 Then, on every computer:
