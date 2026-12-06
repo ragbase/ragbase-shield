@@ -581,9 +581,14 @@ _COURT_OF_RE = re.compile(r"[ \u00a0]+(?:of|for|at)[ \u00a0]+(?:the[ \u00a0]+)?(
 _COURT_CONNECT = frozenset({"of", "for", "and"})
 
 
+_ORDINAL_COURT_GATE_RE = re.compile(r"\d(?:st|nd|rd|th)[ \u00a0]")
+
+
 def _court_spans(text: str) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     if "Court" not in text and "Tribunal" not in text:
+        return out
+    if text.isascii() and not _ORDINAL_COURT_GATE_RE.search(text):
         return out
     for m in _COURT_HEAD_RE.finditer(text):
         start = m.start()
@@ -1082,6 +1087,11 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
+_R_ABBR_GATE_RE = re.compile(r"(?:R\.|S\.)[ \u00a0]?(?:Civ|Crim|App|Evid|Bankr|Jud|Prof|Ct)\.|Civ\.?[ \u00a0]?R\.")
+_COUNTY_KEYS = ("County", "Parish", "COUNTY", "PARISH")
+_COURT_RULE_KEYS = ("Supreme", "Superior", "Local")
+
+
 def legal_ref_spans_en(text: str, jurisdictions: frozenset, given: frozenset = frozenset(),
                        fold: Callable[[str], str] = str.lower) -> list[tuple[int, int]]:
     """The spans of rules 1 to 6 of this module. ``given``: strong given names of the lexicon (folded with
@@ -1090,19 +1100,20 @@ def legal_ref_spans_en(text: str, jurisdictions: frozenset, given: frozenset = f
                                   + _eu_body_spans(text))
     if "ounty" in text or "OUNTY" in text or "arish" in text or "ARISH" in text:
         c = _Ctx(text, jurisdictions, given, fold)
-        for m in _COUNTY_KW_RE.finditer(text):
+        for m in _at_keys(text, _COUNTY_KEYS, _COUNTY_KW_RE):
             sp = _caps_county(c, m.start(), m.end()) if m.group().isupper() else _mixed_county(c, m.start(), m.end())
             if sp is not None:
                 out.append(sp)
-        for m in _COUNTY_OF_RE.finditer(text):
+        for m in _at_keys(text, _COUNTY_KEYS, _COUNTY_OF_RE):
             sp = _county_of(c, m)
             if sp is not None:
                 out.append(sp)
     if "Rule" in text:
-        for m in _RULE_NAME_RE.finditer(text):
+        for m in _at_keys(text, ("Rule",), _RULE_NAME_RE):
             out.append((_rule_prefix(text, m.start(), jurisdictions), m.end()))
-        for m in _COURT_RULE_RE.finditer(text):
+        for m in _at_keys(text, _COURT_RULE_KEYS, _COURT_RULE_RE):
             out.append((_rule_prefix(text, m.start(), jurisdictions), m.end()))
-    if "R." in text or "CPR" in text or "FPR" in text or "CPLR" in text:
+    if ("C.P.L.R." in text or "R.C.P." in text or "CPLR" in text or "CPR" in text or "FPR" in text
+            or "CrimPR" in text or _R_ABBR_GATE_RE.search(text)):
         out.extend((m.start(), m.end()) for m in _RULE_ABBR_RE.finditer(text))
     return out

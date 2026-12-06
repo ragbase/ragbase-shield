@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, replace as dc_replace
 from functools import lru_cache
 from typing import Callable, Iterable, Iterator, Optional
@@ -221,7 +222,7 @@ def ner_available(model: str = "auto") -> bool:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class _Pending:
     kind: str
     value: str
@@ -232,7 +233,7 @@ class _Pending:
     signals: tuple = ()   # v0.3 (S7): the second signals of a model find (``merge.SIGNALS``); empty = unconfirmed
 
 
-@dataclass
+@dataclass(slots=True)
 class _Cand:
     start: int
     end: int
@@ -529,6 +530,7 @@ def drop_text_caches() -> None:
     det._us_addr_matches.cache_clear()
     lc._LAST_SCORES[0] = None
     dei._LAST_FRENCH[0] = None
+    dei._LAST_LABEL_HITS[0] = None
     _LINE_MEMO[0] = None
     det.drop_scan_memos()  # repair of round 2 (speed): the digit runs and the longest word of the last text
     en_orgs._LAST_TERMS[0] = None  # repair of round 2 (speed): the defined terms of the last text
@@ -1303,73 +1305,179 @@ class Masker:
         out: list[_Cand] = []
         seen: set[tuple[int, int, int]] = set()
         # B4 (0.4.5): many known names share a word (a first name, a surname): the case, compound and context
-        # tests of one span are read once per call, not once per owner (they depend on the span, not the owner)
+        # tests of one span are read once per call, not once per owner (they depend on the span, not the owner).
+        # 0.4.6 speed: group phrase entries that share the same matching guards once per matcher, so a token owned
+        # by many people checks case, compound and context once instead of once per owner (same output).
         case_memo: dict = {}
         compound_memo: dict = {}
         context_memo: dict = {}
         views = [ftoks] + list(split or [])
+        ftext = folded.text
+        fstarts = folded.starts
+        fends = folded.ends
+        lang_en = self._lang == "en"
+        out_append = out.append
+        seen_add = seen.add
+        compiled_matchers: list[tuple[dict, object]] = []
+        cache_attr = "_grouped_en" if lang_en else "_grouped_fr"
+        for group in matchers:
+            for matcher in group:
+                if not len(matcher):
+                    continue
+                grouped = getattr(matcher, cache_attr, None) if owners is None else None
+                if grouped is None:
+                    grouped = {}
+                    for first_tok, cands in matcher._index.items():
+                        buckets: dict[tuple, list] = {}
+                        order: list[tuple] = []
+                        for phrase, ref in cands:
+                            v = ref.variant
+                            if owners is not None:
+                                if v.need in _FIRST_NEEDS and len(owners.get(v.tokens, ())) > 1:
+                                    continue  # two known people share this first name: never guess
+                                if v.need == "dir_slot" and (
+                                        owners.get(v.tokens) or len(owners.get((_SLOT_OWNER,) + v.tokens, ())) > 1):
+                                    continue  # v0.4 (T2): a slot form yields to a first name; two owners: never guess
+                            if v.partial and ref.kind == "ORG" and lang_en \
+                                    and self._domain_form_partial(ref.full_text, v.tokens):
+                                continue  # v0.4 (T4): not "Pacific" alone for "Pacific Quay" of pacificquay.example
+                            bk = (phrase, v.case, v.initials, v.need, ref.kind, v.partial)
+                            lst = buckets.get(bk)
+                            if lst is None:
+                                lst = buckets[bk] = []
+                                order.append((bk, phrase, v, ref.kind, v.partial, lst))
+                            lst.append(ref)
+                        if order:
+                            ones = []
+                            by_second: dict[str, list] = {}
+                            for _bk, phrase, v, kind, partial, lst in order:
+                                item = (phrase, len(phrase), v, kind, partial, _strong_tokens(v.tokens),
+                                        v.need not in ("", "comma", "acro", "inits"), lst)
+                                if len(phrase) == 1:
+                                    ones.append(item)
+                                else:
+                                    by_second.setdefault(phrase[1], []).append(item)
+                            grouped[first_tok] = (ones, by_second)
+                    if owners is None:
+                        setattr(matcher, cache_attr, grouped)
+                if grouped:
+                    gap_fn = matcher._gap.fullmatch
+                    compiled_matchers.append((grouped, gap_fn, gap_fn(" ") is not None))
+        if not compiled_matchers:
+            return out
+        particles = nm.PARTICLES
+        is_chat = self._chat_text(text)
         for toks in views:
-            small = len(toks) <= 12
-            for group in matchers:
-                for matcher in group:
-                    if not len(matcher):
+            n_toks = len(toks)
+            small = n_toks <= 12
+            toks_id = id(toks)
+            for grouped, gap, gap_sp in compiled_matchers:
+                if small and not any(t[0] in grouped for t in toks):
+                    continue
+                for i in range(n_toks):
+                    pair = grouped.get(toks[i][0])
+                    if pair is None:
                         continue
-                    if small and not matcher.may_start(toks):
-                        continue  # speed (repair of round 2, B1): no word of this small window opens a phrase
-                    for i, j, ref in matcher.find_all(folded.text, toks):
-                        v = ref.variant
-                        if owners is not None and v.need in _FIRST_NEEDS \
-                                and len(owners.get(v.tokens, ())) > 1:
-                            continue  # two known people share this first name: never guess
-                        if owners is not None and v.need == "dir_slot" and (
-                                owners.get(v.tokens) or len(owners.get((_SLOT_OWNER,) + v.tokens, ())) > 1):
-                            continue  # v0.4 (T2): a slot form yields to a first name; two owners: never guess
-                        s, e = folded.span(toks[i][1], toks[j - 1][2])
-                        key = (s, e, id(ref))
-                        if key in seen:
-                            continue
-                        seen.add(key)
-                        # v0.4.5 (English): initials keep their capitals in the canary too ("a.m." is not "A. M.")
-                        case_ok = (lenient and not (j - i == 1 and self._dict_word(v.tokens[0]))
-                                   and not (self._lang == "en" and (v.initials or v.need in _INITIAL_NEEDS)))
-                        if not case_ok:
-                            ck = (id(toks), i, j, v.case, v.initials, v.tokens)
-                            case_ok = case_memo.get(ck)
-                            if case_ok is None:
-                                case_ok = case_memo[ck] = self._case_ok(text, folded, toks, i, j, v)
-                        if v.partial and ref.kind == "ORG" and self._lang == "en" \
-                                and self._domain_form_partial(ref.full_text, v.tokens):
-                            continue  # v0.4 (T4): not "Pacific" alone for "Pacific Quay" of pacificquay.example
-                        if ref.kind in _NAME_KINDS:
-                            strong = lenient and v.need == "" and v.case != "upper" and _strong_tokens(v.tokens)
-                            inside = compound_memo.get((s, e))
-                            if inside is None:
-                                inside = compound_memo[(s, e)] = _inside_compound(text, s, e)
-                            if not strong and inside:
-                                # "Dupont" inside "Dupont-Morvanti" is another name: never masked in part; with a
-                                # strong known name the whole compound becomes a new name (R1, CL-07)
-                                if compounds is not None and case_ok and v.need == "" and v.case != "upper" \
-                                        and _strong_tokens(v.tokens) and text[s:s + 1].isupper():
-                                    cs, ce = _compound_span(text, s, e)
-                                    if (cs, ce) != (s, e) and _name_compound(text[cs:ce], text[s:e]):
-                                        compounds.append(_Cand(cs, ce, ref.kind, "dictionary", 2, need="compound"))
+                    ones, by_second = pair
+                    if by_second and i + 1 < n_toks:
+                        sec = by_second.get(toks[i + 1][0])
+                    else:
+                        sec = None
+                    if not ones and not sec:
+                        continue
+                    s1 = -1
+                    e1 = -1
+                    cand_lists = (ones, sec) if (ones and sec) else ((ones,) if ones else (sec,))
+                    for entries in cand_lists:
+                        for phrase, n, v, kind, partial, strong_toks, need_ctx, refs in entries:
+                            if n == 1:
+                                j = i + 1
+                                if s1 < 0:
+                                    s1 = fstarts[toks[i][1]]
+                                    e1 = fends[toks[i][2] - 1]
+                                s, e = s1, e1
+                            else:
+                                if i + n > n_toks:
+                                    continue
+                                prev_e = toks[i][2]
+                                nxt1 = toks[i + 1]
+                                if not ((gap_sp and nxt1[1] == prev_e + 1 and ftext[prev_e] == " ")
+                                        or gap(ftext, prev_e, nxt1[1]) is not None):
+                                    continue
+                                ok_p = True
+                                for k in range(2, n):
+                                    nxt = toks[i + k]
+                                    pe = toks[i + k - 1][2]
+                                    if nxt[0] != phrase[k] or not (
+                                            (gap_sp and nxt[1] == pe + 1 and ftext[pe] == " ")
+                                            or gap(ftext, pe, nxt[1]) is not None):
+                                        ok_p = False
+                                        break
+                                if not ok_p:
+                                    continue
+                                j = i + n
+                                s = fstarts[toks[i][1]]
+                                e = fends[toks[j - 1][2] - 1]
+                            # v0.4.5 (English): initials keep their capitals in the canary too ("a.m." is not "A. M.")
+                            if v.case == "any" and not v.initials:
+                                case_ok = True
+                            elif lenient and not (n == 1 and self._dict_word(v.tokens[0])) \
+                                    and not (lang_en and (v.initials or v.need in _INITIAL_NEEDS)):
+                                case_ok = True
+                            elif n == 1 and v.case == "cap" and not v.initials and toks[i][0] not in particles:
+                                if s < e and text[s].isupper():
+                                    case_ok = True
+                                elif s >= e or not is_chat:
+                                    case_ok = False
+                                else:
+                                    case_ok = self._casual_cap_ok(text, v)
+                            else:
+                                ck = (toks_id, i, j, v.case, v.initials, v.tokens)
+                                case_ok = case_memo.get(ck)
+                                if case_ok is None:
+                                    case_ok = case_memo[ck] = self._case_ok(text, folded, toks, i, j, v)
+                            if not case_ok:
                                 continue
-                        if not case_ok:
-                            continue
-                        if v.initials and ref.kind == "PERSON" and toks[i][0] == "m" and j - i >= 2 \
-                                and _PLAIN_TITLE_M.match(text, s):
-                            continue  # "M. Ouardi" is the title + surname, not the initial of "Mehdi"
-                        if not (lenient and v.need.startswith("slot:")):
-                            ok = context_memo.get((s, e, v.need))
-                            if ok is None:
-                                ok = context_memo[(s, e, v.need)] = self._context_ok(text, s, e, v.need)
-                            if not ok:
-                                continue  # the canary (lenient) finds a registered login name or id anywhere
-                        if v.need == "dotted":
-                            e += 1  # "L. P." is replaced with its last dot
-                        out.append(_Cand(s, e, ref.kind, "dictionary", 3 if not v.partial else 2,
-                                         entity=ref.entity, pending=ref.pending, full_text=ref.full_text,
-                                         need=v.need, vtoks=v.tokens))
+                            if kind in _NAME_KINDS:
+                                strong = lenient and v.need == "" and v.case != "upper" and strong_toks
+                                se_key = (s, e)
+                                inside = compound_memo.get(se_key)
+                                if inside is None:
+                                    inside = compound_memo[se_key] = _inside_compound(text, s, e)
+                                if not strong and inside:
+                                    # "Dupont" inside "Dupont-Morvanti" is another name: never masked in part; with a
+                                    # strong known name the whole compound becomes a new name (R1, CL-07)
+                                    if compounds is not None and v.need == "" and v.case != "upper" \
+                                            and strong_toks and text[s:s + 1].isupper():
+                                        cs, ce = _compound_span(text, s, e)
+                                        if (cs, ce) != (s, e) and _name_compound(text[cs:ce], text[s:e]):
+                                            for ref in refs:
+                                                key = (s, e, id(ref))
+                                                if key in seen:
+                                                    continue
+                                                seen_add(key)
+                                                compounds.append(_Cand(cs, ce, kind, "dictionary", 2, need="compound"))
+                                    continue
+                            if v.initials and kind == "PERSON" and toks[i][0] == "m" and n >= 2 \
+                                    and _PLAIN_TITLE_M.match(text, s):
+                                continue  # "M. Ouardi" is the title + surname, not the initial of "Mehdi"
+                            if need_ctx and not (lenient and v.need.startswith("slot:")):
+                                ctx_key = (s, e, v.need)
+                                ok = context_memo.get(ctx_key)
+                                if ok is None:
+                                    ok = context_memo[ctx_key] = self._context_ok(text, s, e, v.need)
+                                if not ok:
+                                    continue  # the canary (lenient) finds a registered login name or id anywhere
+                            e_out = e + 1 if v.need == "dotted" else e  # "L. P." is replaced with its last dot
+                            prio = 3 if not partial else 2
+                            for ref in refs:
+                                key = (s, e, id(ref))
+                                if key in seen:
+                                    continue
+                                seen_add(key)
+                                out_append(_Cand(s, e_out, kind, "dictionary", prio,
+                                                 entity=ref.entity, pending=ref.pending, full_text=ref.full_text,
+                                                 need=v.need, vtoks=v.tokens))
         return out
 
     def _handles(self, text: str, sources: list[tuple[str, Optional[Entity], Optional[_Pending]]],
@@ -2893,11 +3001,29 @@ class Masker:
     def _person_cue_at(self, text: str, s: int, e: int) -> bool:
         """A local cue that the mention is a person: a title, a greeting, "@", a possessive, a comma after it at
         the start of a line, or a word that addresses someone before it."""
+        if (s > 0 and text[s - 1] == "@") or _possessive_at(text, e):
+            return True
         before = text[max(0, s - 40):s]
-        return (s > 0 and text[s - 1] == "@") or _possessive_at(text, e) \
-            or bool(self._title_re().search(before)) or bool(self._salute_re().search(before)) \
-            or (text[e:e + 1] == "," and bool(_LINE_START_RE.search(before))) \
-            or bool(_PERSON_CUE_BEFORE_RE.search(before[-30:]))
+        if text[e:e + 1] == "," and _LINE_START_RE.search(before):
+            return True
+        if not before:
+            return False
+        b_strip = before.rstrip(" \t\u00a0\u202f")
+        if not b_strip:
+            return False
+        last_ch = b_strip[-1]
+        if last_ch in "\n\r":
+            prev = b_strip.rstrip("\r\n \t\u00a0\u202f")
+            if not prev or not (prev[-1].isalpha() or prev[-1] in ",.!"):
+                return False
+            return bool(self._salute_re().search(before))
+        if not (last_ch.isalpha() or last_ch in ".,:/"):
+            return False
+        if before[-1] in " \t\u00a0\u202f" and (last_ch.isalpha() or last_ch == ".") and self._title_re().search(before):
+            return True
+        if self._salute_re().search(before):
+            return True
+        return bool(_PERSON_CUE_BEFORE_RE.search(before[-30:]))
 
     def _person_token(self, tok: str) -> bool:
         d = self._directory()
@@ -3100,16 +3226,23 @@ class Masker:
         # text still shows how the export writes its words
         if _casual_text(text) or "<@" in text:
             return
-        for m in _T5_MID_RE.finditer(text):
-            w = m.group(1)
+        mid = self._t5_mid
+        for w, cnt in Counter(_T5_MID_RE.findall(text)).items():
             if w.islower():
                 slot = 0
+                kw = w.replace("’", "'") if "’" in w else w
             elif w[0].isupper() and w[1:].islower():
                 slot = 1
+                kw = w.lower()
+                if "’" in kw:
+                    kw = kw.replace("’", "'")
             else:
                 continue
-            counts = self._t5_mid.setdefault(w.lower().replace("’", "'"), [0, 0])
-            counts[slot] += 1
+            counts = mid.get(kw)
+            if counts is None:
+                mid[kw] = [cnt, 0] if slot == 0 else [0, cnt]
+            else:
+                counts[slot] += cnt
 
     def _t5_name_token(self, low: str) -> bool:
         """A word that names someone or something of the dossier: a first name of the lexicon, a given, family or
@@ -3298,7 +3431,7 @@ class Masker:
         if why:
             return why
         surface = text[d.start:d.end]
-        low = " ".join(phrase_tokens(surface))
+        low = surface.lower() if (surface.isascii() and surface.isalpha()) else " ".join(phrase_tokens(surface))
         if len(low) >= 3 and low.count(" ") <= 1 and low in lc.bundle("en").places \
                 and d.need not in ("title", "salutation", "dir", "dir_slot", "acro"):
             # FM10: a place written alone names no person and no company of its own ("Mesa" of "Mesa Timber Partners"),

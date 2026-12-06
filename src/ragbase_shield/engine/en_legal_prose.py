@@ -46,7 +46,7 @@ from typing import Optional
 
 from . import en_orgs
 from . import locale as lc
-from .normalize import fold_word
+from .normalize import finditer_at, fold_word
 
 __all__ = ["rule_spans", "person_spans"]
 
@@ -253,7 +253,13 @@ _GROUP_RE = re.compile(
     r"(?<![\w.\-'’‐‑])(?P<g>" + _INI + r"(?:[" + _HYPHENS + r"]?" + _INI + r"){1,3}|[A-Z]\.(?:" + _SP + r"[A-Z]\.){1,2})"
     r"(?![\w])(?!['’](?!s(?![\w])))"
 )
+_INI_ASCII = r"(?:[A-Z]-)?[A-Z][a-z]{0,2}\."
+_GROUP_ASCII_RE = re.compile(
+    r"(?<![A-Za-z0-9_.\-'])(?P<g>" + _INI_ASCII + r"(?:-?" + _INI_ASCII + r"){1,3}|[A-Z]\.(?: [A-Z]\.){1,2})"
+    r"(?![A-Za-z0-9_])(?!'(?!s(?![A-Za-z0-9_])))", re.ASCII
+)
 _SINGLE_RE = re.compile(r"(?<![\w.\-'’‐‑])(?P<g>[^\W\d_]\.)(?![\w])(?!['’](?!s(?![\w])))")
+_SINGLE_ASCII_RE = re.compile(r"(?<![A-Za-z0-9_.\-'])(?P<g>[A-Z]\.)(?![A-Za-z0-9_])(?!'(?!s(?![A-Za-z0-9_])))", re.ASCII)
 _CAPS_RE = re.compile(r"(?<![\w.\-/&'’‐‑])(?P<g>[A-Z]{2,3})(?![\w\-/&])(?!['’](?!s(?![\w])))")
 _ROMAN_RE = re.compile(r"[IVX]+|X?L|XL?X*|C|CC")  # the numbers of parts, chapters and sections ("Part II")
 _VERB_AFTER_RE = re.compile(r"\.?" + _SP + r"{1,2}(?:also" + _SP + r"|then" + _SP + r"|later" + _SP
@@ -298,9 +304,29 @@ def _rank_letter_is_no_initial(title: str, m) -> bool:
     return m.group("ini") == "I"
 
 
+_TITLE_FIRSTS = (
+    "Mr", "Ms", "Mx", "Miss", "Messrs", "Mme", "Mlle", "Dr", "Prof",
+    "Officer", "Constable", "Sergeant", "Inspector", "Detective", "Corporal", "Private",
+    "Witness", "Judge", "Captain", "Major", "Lieutenant", "Colonel", "Commissioner",
+    "Superintendent", "PC", "DC", "DS", "DI", "WPC", "WDC",
+)
+_TWO_UPPER_RE = re.compile(r"[A-Z]{2}")
+
+
 def _title_initials(text: str, out: list, known: set, prot=None) -> None:
     b = _bundle()
-    for t in _TITLE_ANY_RE.finditer(text):
+    n_text = len(text)
+    for t in finditer_at(_TITLE_ANY_RE, text, _TITLE_FIRSTS):
+        te = t.end()
+        # Fast skip for ordinary "Mr John Smith" / "Judge Harrison": none of the 4 initial patterns can match
+        # when the next token starts with a capital + lowercase letter and has no dot within 4 chars.
+        q = te
+        if q < n_text and text[q] in " \u00a0\uf020":
+            q += 1
+            if q < n_text and text[q] in " \u00a0\uf020":
+                q += 1
+        if q + 1 < n_text and text[q + 1].islower() and "." not in text[q + 1:q + 5]:
+            continue
         title = t.group("title")
         if prot is not None and prot(t.start(), t.end() + 2):
             continue  # review L11: nothing is read or learned on protected legal text
@@ -562,41 +588,84 @@ def _context_initials(text: str, out: list, known: set, prot=None) -> None:
     the place is protected legal text (a citation, a court); nothing is read or learned there."""
     found: list[list] = []  # [start, end, group, kind, in a person place]
     if "." in text:
-        for m in _GROUP_RE.finditer(text):
-            g = m.group("g")
-            if not _initials_ok(g, alone=False):
-                continue
-            s, e = m.start("g"), m.end("g")
-            if _excluded_letter(text, s, e) or prot is not None and prot(s, e):
-                continue
-            if not _initials_ok(g) and not _strong_person_place(text, s, e) \
-                    and (_compact(g) not in known or _abbreviation_place(text, s)):
-                continue  # "U.S.", "P.M.": an abbreviation, unless a person word stands with it. Review L13: or
-                # unless a courtesy title already gave that group to a person of this text ("Mr J.D." ... "J.D.
-                # said"); the degree or the form after a name or a determiner stays an abbreviation
-            found.append([s, e, _compact(g), "dotted", _compact(g) in known or _person_place(text, s, e, True)])
-        for m in _SINGLE_RE.finditer(text):
-            g = m.group("g")
-            s, e = m.start("g"), m.end("g")
-            if not g[0].isupper() or _excluded_letter(text, s, e) or _line_start(text, s):
-                continue
-            if _place_letter(text, s) or prot is not None and prot(s, e):
-                continue  # review L10: "the town of N.": a place, no person
-            nxt = _word_after(text, e)
-            if nxt and nxt[:1].isupper() and not _english_word(nxt):
-                continue  # "B. Kaya": an initial before a surname, the name rules read it
-            ok = _person_place(text, s, e, True) or _mid_sentence_letter(text, s, e)
-            found.append([s, e, g[0], "single", ok])
+        ascii_only = text.isascii()
+        if ascii_only:
+            # Anchor dotted initials on "." using C str.find instead of scanning 300KB with two regexes.
+            n_t = len(text)
+            grp_last = -1
+            dot = text.find(".")
+            while dot >= 0:
+                # Single capital + "." ("B.")
+                if dot >= 1 and "A" <= text[dot - 1] <= "Z":
+                    ms = _SINGLE_ASCII_RE.match(text, dot - 1)
+                    if ms is not None:
+                        g = ms.group("g")
+                        s, e = ms.start("g"), ms.end("g")
+                        if not (_excluded_letter(text, s, e) or _line_start(text, s) or _place_letter(text, s)
+                                or (prot is not None and prot(s, e))):
+                            nxt = _word_after(text, e)
+                            if not (nxt and nxt[:1].isupper() and not _english_word(nxt)):
+                                ok = _person_place(text, s, e, True) or _mid_sentence_letter(text, s, e)
+                                found.append([s, e, g[0], "single", ok])
+                # Dotted group ("A.K.", "Kh.Yu.", "J.-P.", "L. R.")
+                if dot >= grp_last and dot >= 1 and text[dot - 1].isalpha():
+                    lo = max(0, dot - 5)
+                    # find earliest capital within 5 chars before this dot
+                    mg = None
+                    for cand_s in range(lo, dot):
+                        if cand_s >= grp_last and "A" <= text[cand_s] <= "Z":
+                            mg = _GROUP_ASCII_RE.match(text, cand_s)
+                            if mg is not None and mg.end() > dot:
+                                break
+                            mg = None
+                    if mg is not None:
+                        grp_last = mg.end()
+                        g = mg.group("g")
+                        if _initials_ok(g, alone=False):
+                            s, e = mg.start("g"), mg.end("g")
+                            if not (_excluded_letter(text, s, e) or (prot is not None and prot(s, e))):
+                                if _initials_ok(g) or _strong_person_place(text, s, e) \
+                                        or (_compact(g) in known and not _abbreviation_place(text, s)):
+                                    found.append([s, e, _compact(g), "dotted",
+                                                  _compact(g) in known or _person_place(text, s, e, True)])
+                dot = text.find(".", dot + 1)
+        else:
+            for m in _GROUP_RE.finditer(text):
+                g = m.group("g")
+                if not _initials_ok(g, alone=False):
+                    continue
+                s, e = m.start("g"), m.end("g")
+                if _excluded_letter(text, s, e) or prot is not None and prot(s, e):
+                    continue
+                if not _initials_ok(g) and not _strong_person_place(text, s, e) \
+                        and (_compact(g) not in known or _abbreviation_place(text, s)):
+                    continue  # "U.S.", "P.M.": an abbreviation, unless a person word stands with it. Review L13: or
+                    # unless a courtesy title already gave that group to a person of this text ("Mr J.D." ... "J.D.
+                    # said"); the degree or the form after a name or a determiner stays an abbreviation
+                found.append([s, e, _compact(g), "dotted", _compact(g) in known or _person_place(text, s, e, True)])
+            for m in _SINGLE_RE.finditer(text):
+                g = m.group("g")
+                s, e = m.start("g"), m.end("g")
+                if not g[0].isupper() or _excluded_letter(text, s, e) or _line_start(text, s):
+                    continue
+                if _place_letter(text, s) or prot is not None and prot(s, e):
+                    continue  # review L10: "the town of N.": a place, no person
+                nxt = _word_after(text, e)
+                if nxt and nxt[:1].isupper() and not _english_word(nxt):
+                    continue  # "B. Kaya": an initial before a surname, the name rules read it
+                ok = _person_place(text, s, e, True) or _mid_sentence_letter(text, s, e)
+                found.append([s, e, g[0], "single", ok])
     b = _bundle()
     caps_seen: dict[str, list] = {}
-    for m in _CAPS_RE.finditer(text):
-        g = m.group("g")
-        if g in _NOT_CAP_INITIALS and g not in known or _ROMAN_RE.fullmatch(g):
-            continue  # (a group of that list that a courtesy title gave to a person is read in person places only)
-        s, e = m.start("g"), m.end("g")
-        if prot is not None and prot(s, e):
-            continue
-        caps_seen.setdefault(g, []).append((s, e))
+    if _TWO_UPPER_RE.search(text):
+        for m in _CAPS_RE.finditer(text):
+            g = m.group("g")
+            if g in _NOT_CAP_INITIALS and g not in known or _ROMAN_RE.fullmatch(g):
+                continue  # (a group of that list that a courtesy title gave to a person is read in person places only)
+            s, e = m.start("g"), m.end("g")
+            if prot is not None and prot(s, e):
+                continue
+            caps_seen.setdefault(g, []).append((s, e))
     declared_person: set[int] = set()
     for g, places in caps_seen.items():
         # a group the text writes after a determiner or declares in brackets is an acronym of a body ("the DLP",
@@ -689,6 +758,7 @@ _PARTICLES = frozenset({"de", "da", "di", "del", "della", "der", "den", "van", "
                         "ibn", "al", "el", "ben", "ter", "ten", "y", "zu", "ap", "ab", "dos", "das"})
 _APPOS_GAP_RE = re.compile(r"(?:," + _SP + r"{1,2}|" + _SP + r"{1,2}(?:(?:called|named)" + _SP + r"{1,2})?)(?=[^\W\d_])")
 _LOWER_WORD_RE = re.compile(r"(?<![\w\-'’])[" + _LC + r"][" + _LC + r"\-]*(?![\w'’])")
+_LOWER_WORD_ASCII_RE = re.compile(r"(?<![A-Za-z0-9_\-'])[a-z][a-z\-]*(?![A-Za-z0-9_'])", re.ASCII)
 
 
 def _lower_words(text: str) -> list[tuple[int, int, str]]:
@@ -696,7 +766,8 @@ def _lower_words(text: str) -> list[tuple[int, int, str]]:
     group and member words), with their places: one scan of the text that several rules share (a set lookup per
     word is faster than a long alternation of literal words)."""
     keys = _index_keys()
-    return [(m.start(), m.end(), w) for m in _LOWER_WORD_RE.finditer(text) if (w := m.group()) in keys]
+    rx = _LOWER_WORD_ASCII_RE if text.isascii() else _LOWER_WORD_RE
+    return [(m.start(), m.end(), w) for m in rx.finditer(text) if (w := m.group()) in keys]
 
 
 @lru_cache(maxsize=1)
@@ -1563,10 +1634,18 @@ def _public_mod_name(name: str) -> bool:
     return kind is not None and _state_body([w for w in words if w is not kind], kind)
 
 
-def _orgs(text: str, out: list, words: list, prot=None) -> None:
-    low_text = None
+_ORG_GATE_SUBS = (
+    "organisation", "organization", "party", "parties", "movement", "front", "group", "association", "union",
+    "compan", "firm", "newspaper", "daily", "weekly", "magazine", "periodical", "channel", "station", "agency",
+    "publish", "bank", "foundation", "societ", "federation", "ngo", "club", "shop", "store", "charit",
+    "undertaking", "subsidiar", "brokerage",
+)
+
+
+def _orgs(text: str, out: list, words: list, prot=None, low_text: Optional[str] = None) -> None:
     found: list[tuple[int, int]] = []
-    if _ORG_GATE_RE.search(text):
+    lt = text.lower() if low_text is None else low_text
+    if any(s in lt for s in _ORG_GATE_SUBS):
         for k in _org_kinds(text, words):
             art = _ORG_ARTICLE_BEFORE_RE.search(text, max(0, k.start() - 60), k.start())
             if art is None:
@@ -1773,12 +1852,16 @@ _CUE_KEYS = {"registered": 0, "head": 0, "residing": 0, "resident": 0, "domicile
              "based": 0, "located": 0, "living": 0, "lives": 0}
 
 
+_CUE_WORD_RE = re.compile(
+    r"(?<![\w\-])(?:registered|head|residing|resident|domiciled|established|address|based|located|living|lives)(?![\w\-])"
+)
+
+
 def _address_cues(text: str) -> list:
     """The matches of ``_ADDRESS_CUE_RE``, tried at the cue words of the text (and one word before "address")."""
     out = []
     prev_start = None
-    for m in re.finditer(r"(?<![\w\-])(?:registered|head|residing|resident|domiciled|established|address|based|"
-                         r"located|living|lives)(?![\w\-])", text):
+    for m in _CUE_WORD_RE.finditer(text):
         w = m.group()
         start = m.start()
         if _CUE_KEYS.get(w) == 1:
@@ -1958,15 +2041,36 @@ _HOUSE_NUMBER_END_RE = re.compile(r"(?:at|in|on|to|from|is)" + _SP + r"+(\d{1,5}
 _ADDR_PART_MAX = 200  # characters: the longest part of an address between two commas
 
 
+_COUNTRY_PROBES = (
+    "Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech", "Denmark", "Estonia", "Finland", "France",
+    "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands",
+    "Poland", "Portugal", "Romania", "Slovak", "Slovenia", "Spain", "Sweden", "Iceland", "Liechtenstein", "Norway",
+    "Switzerland", "Kingdom", "Albania", "Andorra", "Monaco", "Marino", "Serbia", "Montenegro", "Moldova", "Ukraine",
+    "Turkey", "Türkiye", "Georgia", "Armenia", "Azerbaijan", "Macedonia", "Bosnia", "Belarus", "Russia", "Kosovo",
+    "Hellenic", "Vatican", "Holy ", "Holy\u00a0", "Faroe", "Greenland", "Kazakhstan",
+)
+_ADDRESS_CUE_SUBS = (
+    "registered office", "head office", "residing at", "resident at", "domiciled at", "established at",
+    "address", "based at", "located at", "living at", "lives at",
+)
+_ADDRESS_CUE_LOOSE = (
+    "registered", "head", "residing", "resident", "domiciled", "established",
+    "address", "based", "located", "living", "lives",
+)
+
+
 def eu_address_spans(text: str) -> list[tuple[int, int]]:
     """Street addresses of the EU texts: after a registered-office or residence cue, or before the country that ends
     them ("Kuitukatu 4, 53500 Lappeenranta, Finland", "41, rue des Glaïeuls, L-1628 Luxembourg"). Only an address
     with a postcode and another number (or a building word) is taken; a town with its country alone is a place."""
     out: list[tuple[int, int]] = []
     found: list[tuple[int, int]] = []
-    if _ADDRESS_CUE_GATE_RE.search(text):
+    cue_subs = _ADDRESS_CUE_LOOSE if ("\u00a0" in text or "\uf020" in text or "  " in text) else _ADDRESS_CUE_SUBS
+    if any(w in text for w in cue_subs):
         _eu_addresses(text, found)
     out.extend((s, e) for s, e, _k, _r in found)
+    if not any(c in text for c in _COUNTRY_PROBES):
+        return out
     for c in (w.start() for w in _COUNTRY_WORD_RE.finditer(text)):
         m = None
         for back in (4, 3, 2, 1):  # the separator before the country: ", ", " ( ", "(", a postcode and a space
@@ -2200,6 +2304,44 @@ def _protected_test(protected):
     return prot
 
 
+_EU_FORM_TOKENS = frozenset({
+    "sp.", "Sp.", "sp.j.", "Sp.j.", "sp.z", "Sp.z", "S.à", "S.a", "S.àr.l.", "S.ar.l.",
+    "S.", "d.d.", "D.d.", "d.", "D.", "d.o.o.", "D.o.o.", "S.N.C.", "a.s.", "A.s.",
+    "a.", "A.", "s.r.o.", "S.r.o.", "s.", "e.V.", "e.", "vzw", "Vzw", "VZW", "asbl", "Asbl", "ASBL",
+    "bvba", "Bvba", "BVBA", "sprl", "Sprl", "SPRL", "Oyj", "Oy", "AB", "A/S", "ApS", "ASA", "NV", "N.V.",
+    "BV", "B.V.", "SA", "S.A.", "SAS", "S.A.S.", "SARL", "SpA", "S.p.A.", "Srl", "S.r.l.", "SRL", "SL", "S.L.",
+    "S.L.U.", "SLU", "Lda", "Lda.", "Kft", "Kft.", "Zrt", "Zrt.", "Nyrt", "Nyrt.", "EOOD", "EAD", "OOD", "AG",
+    "GmbH", "KG", "OHG", "KGaA", "SE", "IKE", "OE", "UAB", "SIA", "OÜ", "ehf", "Ehf", "ehf.", "Ehf.", "SCSp",
+})
+_EU_FORM_STRONG = frozenset(_EU_FORM_TOKENS - {"S.", "d.", "D.", "a.", "A.", "s.", "e."})
+_EU_FORM_SPLIT_RE = re.compile(r"[,;()\[\]\"'“”‘’\-‐‑]+")
+
+
+def _has_eu_form_probe(text: str) -> bool:
+    """Fast O(tokens) check whether ``text`` holds any EU legal form token before running ``_EU_FORM_GATE_RE``."""
+    # Every _EU_COMPANY_RE match has a space or comma before the form; splitting on whitespace + checking
+    # stripped/comma-split pieces takes ~1.5ms on 300KB (vs 8-18ms for 64 substring scans + regex).
+    strong = _EU_FORM_STRONG
+    for raw in set(text.split()):
+        if raw in strong:
+            return True
+        if len(raw) <= 18:
+            if raw.startswith(("sp.", "Sp.")):
+                return True
+            trimmed = raw.strip(",.;:()[]\"'“”‘’")
+            if trimmed in strong or (raw.rstrip(",;:()[]\"'“”‘’") in strong):
+                return True
+            if ("," in raw or "-" in raw or "‐" in raw or "‑" in raw or "(" in raw or ")" in raw
+                    or "'" in raw or "’" in raw):
+                for part in _EU_FORM_SPLIT_RE.split(raw):
+                    if part in strong:
+                        return True
+    # Only the rare spaced dotted forms ("S. à r.l.", "d. d.", "d. o. o.", "a. s.", "s. r. o.", "e. V.")
+    return any(p in text for p in ("S. à", "S. a", "S.\u00a0à", "S.\u00a0a", "d. d.", "D. d.", "d.\u00a0d.", "D.\u00a0d.",
+                                   "o. o.", "o.\u00a0o.", "a. s.", "A. s.", "a.\u00a0s.", "A.\u00a0s.",
+                                   "r. o.", "r.\u00a0o.", "e. V.", "e.\u00a0V."))
+
+
 def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
     """(start, end, kind, rule) of the rules above. Overlaps are left to the masker's resolver.
 
@@ -2207,6 +2349,8 @@ def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
     laws), as its span index or as (start, end) spans. A letter, a group of initials, a short name of a body or an
     alias of a company is never learned from a place on protected text, so it is not spread to the rest of the
     text from there ("<Surname> J." in a citation teaches no person "J")."""
+    from . import detectors as det
+
     out: list[tuple[int, int, str, str]] = []
     known: set[str] = set()
     prot = _protected_test(protected)
@@ -2215,13 +2359,14 @@ def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
         _trailing_initial(text, out)
     _context_initials(text, out, known, prot)
     words = _lower_words(text)
+    low_text = det.low_text(text)
     _appositions(text, out, words)
     _defined_parties(text, out)
     _composition(text, out)
     _judges_roles_families(text, out, words)
     _firms(text, out, words)
-    _orgs(text, out, words, prot)
-    if _EU_FORM_GATE_RE.search(text):
+    _orgs(text, out, words, prot, low_text=low_text)
+    if _has_eu_form_probe(text) and _EU_FORM_GATE_RE.search(text):
         _eu_companies(text, out, prot)
 
     return [x for x in out if x[1] > x[0]]

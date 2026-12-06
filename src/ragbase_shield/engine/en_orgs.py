@@ -103,6 +103,10 @@ _COMMA_SPELLED = frozenset({
 _DOTS_ONLY = frozenset({"sc", "ps", "cn"})
 _FORM_TOKEN_RE = re.compile(r"[^\W\d_][\w\-]*(?:\.[^\W\d_]{1,2})*\.?|&")
 _GAP_RE = re.compile(r"[   ]{1,2}|,[   ]{1,2}")
+_COVER_GAP_RE = re.compile(r"[   ]{1,2}")
+_ENDS_NAME_RE = re.compile(r"[   ]{1,2}([^\W\d_][\w\-]*)")
+_COVERED_SPELLED_SORTED = tuple(sorted(COVERED_SPELLED, key=len, reverse=True))
+_COVERED_SPELLED_FIRST = frozenset(p[0] for p in COVERED_SPELLED)
 
 
 def _key(tok: str) -> str:
@@ -159,27 +163,34 @@ def cover_form_end(text: str, end: int) -> Optional[int]:
     if t is None:
         return None
     tok = t.group()
+    tok_low = fold_word(tok.rstrip("."))
+    key = tok_low.replace(".", "")
+    may_spelled = tok[:1].isupper() and tok_low in _COVERED_SPELLED_FIRST
+    if not may_spelled and key not in COVERED_FORMS:
+        return None
     # spelled-out forms first (longest first)
-    words: list[tuple[str, int]] = []
-    p = pos
-    for _ in range(5):
-        w = _FORM_TOKEN_RE.match(text, p)
-        if w is None:
-            break
-        words.append((fold_word(w.group().rstrip(".")), w.end() - (1 if w.group().endswith(".") else 0)))
-        g = re.compile(r"[   ]{1,2}").match(text, w.end())
-        if g is None:
-            break
-        p = g.end()
-    if tok[:1].isupper():
-        for phrase in sorted(COVERED_SPELLED, key=len, reverse=True):
+    if may_spelled:
+        words: list[tuple[str, int]] = [(tok_low, t.end() - (1 if tok.endswith(".") else 0))]
+        g = _COVER_GAP_RE.match(text, t.end())
+        if g is not None:
+            p = g.end()
+            for _ in range(4):
+                w = _FORM_TOKEN_RE.match(text, p)
+                if w is None:
+                    break
+                wg = w.group()
+                words.append((fold_word(wg.rstrip(".")), w.end() - (1 if wg.endswith(".") else 0)))
+                g = _COVER_GAP_RE.match(text, w.end())
+                if g is None:
+                    break
+                p = g.end()
+        for phrase in _COVERED_SPELLED_SORTED:
             n = len(phrase)
             if comma and phrase not in _COMMA_SPELLED:
                 continue
             if len(words) >= n and tuple(w for w, _ in words[:n]) == phrase:
                 e = words[n - 1][1]
                 return e if _ends_name(text, e) else None
-    key = _key(tok)
     if key not in COVERED_FORMS or not _letters_ok(tok):
         return None
     if key in _DOTS_ONLY and "." not in tok:
@@ -198,7 +209,7 @@ def cover_form_end(text: str, end: int) -> Optional[int]:
 def _ends_name(text: str, e: int) -> bool:
     """No capitalised word follows on the same line (one or two spaces): "X Company Limited" or "X DAC Group" are
     longer names the other rules read; a lower-case word, a comma, a bracket or a line end is fine."""
-    m = re.compile(r"[   ]{1,2}([^\W\d_][\w\-]*)").match(text, e)
+    m = _ENDS_NAME_RE.match(text, e)
     if m is None:
         return True
     w = m.group(1)
@@ -574,9 +585,16 @@ class DefinedTerms:
         """``surface`` (a name candidate, "the" before it allowed) is a defined term of this text, or a contract
         role or deal word in a text that reads like a contract (review S1: "Holder" alone in a letter is a
         surname)."""
-        key = self._key(surface)
-        if not key:
+        if not self.terms and not self.contract:
             return False
+        if surface.isascii() and surface.isalpha():
+            key = surface.lower()
+            if key in ("the", "a", "an", "this", "such"):
+                return False
+        else:
+            key = self._key(surface)
+            if not key:
+                return False
         return key in self.terms or (self.contract and key in CONTRACT_TERMS)
 
 

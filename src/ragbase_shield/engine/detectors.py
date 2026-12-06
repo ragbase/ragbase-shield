@@ -273,33 +273,51 @@ def _plain_case(text: str) -> bool:
     return "\u0131" not in text and "\u017f" not in text
 
 
+_LOW_MEMO: list = [None]  # (text, text.lower()) of the last text; emptied by drop_scan_memos
+
+
+def _low_text(text: str) -> str:
+    """``text.lower()``, computed once per text across all detectors."""
+    got = _LOW_MEMO[0]
+    if got is not None and got[0] is text:
+        return got[1]
+    low = text.lower()
+    _LOW_MEMO[0] = (text, low)
+    return low
+
+
 def _scan_at_stems(rx: "re.Pattern[str]", text: str, stems: tuple[str, ...], cased: tuple[str, ...] = ()
                    ) -> Iterator["re.Match[str]"]:
     """``rx.finditer(text)`` for a pattern that starts with one of a few trigger words, run only where a stem of
     those words occurs: a C-speed substring search finds the stems in the lower-cased text (``cased`` stems in the
     text as written), then the pattern is matched at the start of each word holding a stem. Same left-to-right,
     non-overlapping matches as ``finditer`` (falls back to it when lower-casing changes the length)."""
-    low = text.lower()
+    low = _low_text(text)
     if len(low) != len(text):
         yield from rx.finditer(text)
         return
     starts: set[int] = set()
+    starts_add = starts.add
     for hay, group in ((low, stems), (text, cased)):
+        if not group:
+            continue
+        hay_find = hay.find
         for stem in group:
-            i = hay.find(stem)
+            i = hay_find(stem)
             while i >= 0:
                 j = i
                 while j > 0 and (hay[j - 1].isalnum() or hay[j - 1] in "-/"):
                     j -= 1
-                starts.add(j)
+                starts_add(j)
                 if j != i:
-                    starts.add(i)
-                i = hay.find(stem, i + 1)
+                    starts_add(i)
+                i = hay_find(stem, i + 1)
     last = -1
+    rx_match = rx.match
     for p in sorted(starts):
         if p < last:
             continue
-        m = rx.match(text, p)
+        m = rx_match(text, p)
         if m:
             last = m.end() if m.end() > p else p + 1
             yield m
@@ -310,19 +328,78 @@ def _scan_at_stems(rx: "re.Pattern[str]", text: str, stems: tuple[str, ...], cas
 # digit before), a fixed number of letters before it, or at a mark such as "+" or "(". The run starts of a text are
 # read once (a C pass) and each pattern is tried there only. Same matches in the same order as ``finditer``. A
 # text with a digit that is not 0 to 9 keeps the plain scan.
-_DIGIT_MEMO: list = [None]  # (text, starts or None) of the last text; emptied after each detect_candidates call
+_DIGIT_MEMO: list = [None]  # (text, _DigitInfo or None) of the last text; emptied after each detect_candidates call
 _NON_ASCII_DIGIT_RE = re.compile(r"[^\D0-9]")
 _ASCII_RUN_RE = re.compile(r"[0-9]+")
 _TOKEN_LEN_MEMO: list = [None]  # (text, length of the longest run with no white space)
 
 
-def _digit_run_starts(text: str) -> Optional[list[int]]:
+class _DigitInfo:
+    __slots__ = ("starts", "max_ad_tok", "ad_positions", "five_runs", "has_plate_hyphen", "has_section_ref")
+
+    def __init__(self, starts: list[int], max_ad_tok: int, ad_positions: list[int],
+                 five_runs: list[tuple[int, int]], has_plate_hyphen: bool, has_section_ref: bool):
+        self.starts = starts
+        self.max_ad_tok = max_ad_tok
+        self.ad_positions = ad_positions
+        self.five_runs = five_runs
+        self.has_plate_hyphen = has_plate_hyphen
+        self.has_section_ref = has_section_ref
+
+
+def _digit_run_info(text: str) -> Optional[_DigitInfo]:
     got = _DIGIT_MEMO[0]
     if got is not None and got[0] is text:
         return got[1]
-    starts = None if _NON_ASCII_DIGIT_RE.search(text) else [m.start() for m in _ASCII_RUN_RE.finditer(text)]
-    _DIGIT_MEMO[0] = (text, starts)
-    return starts
+    if not text.isascii() and _NON_ASCII_DIGIT_RE.search(text):
+        _DIGIT_MEMO[0] = (text, None)
+        return None
+    n = len(text)
+    starts: list[int] = []
+    ad_positions: list[int] = []
+    five_runs: list[tuple[int, int]] = []
+    max_ad_tok = 0
+    has_plate_hyphen = False
+    has_section_ref = False
+    for m in _ASCII_RUN_RE.finditer(text):
+        s = m.start()
+        e = m.end()
+        starts.append(s)
+        dlen = e - s
+        if dlen >= 5:
+            five_runs.append((s, e))
+        if dlen == 3 and not has_plate_hyphen:
+            if (s >= 3 and text[s - 1] == "-" and "A" <= text[s - 2] <= "Z" and "A" <= text[s - 3] <= "Z") or (
+                e + 3 <= n and text[e] == "-" and "A" <= text[e + 1] <= "Z" and "A" <= text[e + 2] <= "Z"
+            ):
+                has_plate_hyphen = True
+        if dlen == 2 and not has_section_ref and e + 5 <= n:
+            p = e + 1 if text[e] in " \u00a0" else e
+            if p < n and text[p] in "/-":
+                q = p + 2 if p + 1 < n and text[p + 1] in " \u00a0" else p + 1
+                if q + 3 < n and "0" <= text[q] <= "9":
+                    has_section_ref = True
+        left_up = s > 0 and "A" <= text[s - 1] <= "Z"
+        right_up = e < n and "A" <= text[e] <= "Z"
+        if left_up or right_up:
+            ad_positions.append(s)
+            lo = s
+            while lo > 0 and (("A" <= text[lo - 1] <= "Z") or ("0" <= text[lo - 1] <= "9") or text[lo - 1] == "#"):
+                lo -= 1
+            hi = e
+            while hi < n and (("A" <= text[hi] <= "Z") or ("0" <= text[hi] <= "9") or text[hi] == "#"):
+                hi += 1
+            tlen = hi - lo
+            if tlen > max_ad_tok:
+                max_ad_tok = tlen
+    info = _DigitInfo(starts, max_ad_tok, ad_positions, five_runs, has_plate_hyphen, has_section_ref)
+    _DIGIT_MEMO[0] = (text, info)
+    return info
+
+
+def _digit_run_starts(text: str) -> Optional[list[int]]:
+    info = _digit_run_info(text)
+    return None if info is None else info.starts
 
 
 def _max_token_len(text: str) -> int:
@@ -375,6 +452,7 @@ def drop_scan_memos() -> None:
     """Forget the texts of the scan memos (they only save time inside one call)."""
     _DIGIT_MEMO[0] = None
     _TOKEN_LEN_MEMO[0] = None
+    _LOW_MEMO[0] = None
 
 
 class IntervalSet:
@@ -713,42 +791,65 @@ _FILE_REF_RE = re.compile(
 )
 
 
+_RG_TC_GATE_RE = re.compile(r"(?:19|20)\d{2}[A-Z]\d")
+_DOCKET_GATE_RE = re.compile(r"\d{2,4}\s?/\s?\d{3,6}")
+_FILE_REF_SUBS = ("dossier", "notre", "votre", "réf", "nos ref", "no ref", "vos ref", "vo ref",
+                  "nos\u00a0ref", "no\u00a0ref", "vos\u00a0ref", "vo\u00a0ref", "nos\n", "vos\n", "no\n", "vo\n",
+                  "nos\t", "vos\t", "ref. dossier", "ref dossier")
+_ISIN_GATE_RE = re.compile(r"[A-Z]{2}[A-Z0-9]{10}")
+_TWO_UPPER_GATE_RE = re.compile(r"[A-Z]{2}")
+_BIRTH_GATE_RE = re.compile(r"(?i)\b(?:n[ée]e?s?|ddn|dob|born)\b|naiss|birth")
+_BIRTH_SUBS = ("born", "birth", "naiss", "dob", "ddn", "né", "ne ", "ne\u00a0", "ne\n", "ne\t",
+               "nee", "nes ", "nes\u00a0", "nes\n", "nes\t")
+_ROUTING_SUBS = ("routing", "aba", "ach", "wire", "transit", "rtn")
+
+
 def _find_case_ref(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["CASE_REF"]
-    for m in _RG_RE.finditer(text):
-        yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "rg")
-    for m in _RG_TC_RE.finditer(text):
-        yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "rg_tc")
+    low = _low_text(text) if _plain_case(text) else None
+    dinfo = _digit_run_info(text)
+    if "RG" in text or "R.G" in text or "pertoire" in text:
+        for m in _RG_RE.finditer(text):
+            yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "rg")
+    if (dinfo is None or dinfo.max_ad_tok >= 10) and _RG_TC_GATE_RE.search(text):
+        for m in _RG_TC_RE.finditer(text):
+            yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "rg_tc")
     for m in (_POURVOI_RE.finditer(text) if _POURVOI_GATE_RE.search(text) else ()):
         if _POURVOI_CTX.search(_before(text, m.start(), 120)):
             yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "pourvoi")
-    for m in _POURVOI_NODOT_RE.finditer(text):
-        yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "pourvoi")
+    if low is None or "pourvoi" in low:
+        for m in _POURVOI_NODOT_RE.finditer(text):
+            yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "pourvoi")
     for m in (_PORTALIS_RE.finditer(text) if _PORTALIS_GATE_RE.search(text) else ()):
         num = m.group("num")
         has_kw = m.group().lower().startswith("portalis")
         if has_kw or re.fullmatch(r"[A-Z0-9]{4}-[A-Z]-B\d[A-Z]-[A-Z0-9]{4,5}", num):
             yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "portalis")
-    for m in _ECLI_RE.finditer(text):
-        yield Candidate(m.start(), m.end(), "CASE_REF", True, pr, "ecli")
-    for m in _DOCKET_RE.finditer(text):
-        before = _before(text, m.start(), 90)
-        if _LAW_REF_BEFORE.search(before):
-            continue
-        ctx = before + " " + fold_word(text[m.end():m.end() + 40])
-        if _DOCKET_CTX.search(ctx):
-            yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "docket")
-    for m in _ADMIN_REQ_RE.finditer(text):
-        yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "requete")
-    for m in _FILE_REF_RE.finditer(text):
-        num = m.group("num")
-        if re.fullmatch(r"(?:19|20)\d{2}", num):
-            continue  # "dossier n° 2024. Il ...": a year is not a reference (v0.2, Max class E)
-        if num.isdigit() and len(num) <= 4 and re.match(r"\.[ \u00a0\n]+[A-ZÀ-Þ]", text[m.end("num"):m.end("num") + 3]):
-            continue  # a short number that ends a sentence
-        if sum(c.isdigit() for c in num) >= 3 and len(num) >= 4:
-            yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr - 1, "file_ref")
-    yield from _find_section_case_ref(text)
+    if "ECLI:" in text:
+        for m in _ECLI_RE.finditer(text):
+            yield Candidate(m.start(), m.end(), "CASE_REF", True, pr, "ecli")
+    if "/" in text and (low is None or "n°" in low or "nº" in low or "no" in low) and _DOCKET_GATE_RE.search(text):
+        for m in _DOCKET_RE.finditer(text):
+            before = _before(text, m.start(), 90)
+            if _LAW_REF_BEFORE.search(before):
+                continue
+            ctx = before + " " + fold_word(text[m.end():m.end() + 40])
+            if _DOCKET_CTX.search(ctx):
+                yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "docket")
+    if low is None or "requ" in low or "req." in low or "dossier" in low:
+        for m in _ADMIN_REQ_RE.finditer(text):
+            yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr, "requete")
+    if low is None or any(s in low for s in _FILE_REF_SUBS):
+        for m in _FILE_REF_RE.finditer(text):
+            num = m.group("num")
+            if re.fullmatch(r"(?:19|20)\d{2}", num):
+                continue  # "dossier n° 2024. Il ...": a year is not a reference (v0.2, Max class E)
+            if num.isdigit() and len(num) <= 4 and re.match(r"\.[ \u00a0\n]+[A-ZÀ-Þ]", text[m.end("num"):m.end("num") + 3]):
+                continue  # a short number that ends a sentence
+            if sum(c.isdigit() for c in num) >= 3 and len(num) >= 4:
+                yield Candidate(m.start("num"), m.end("num"), "CASE_REF", True, pr - 1, "file_ref")
+    if ("/" in text or "-" in text) and (dinfo is None or dinfo.has_section_ref):
+        yield from _find_section_case_ref(text)
 
 
 # Court roll numbers with a section letter and no "n°" (labour courts and others): "F 24/01234", "RG R 23/05678".
@@ -848,14 +949,21 @@ def _mask_toque() -> bool:
     return os.environ.get("RAGBASE_SHIELD_MASK_TOQUE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+_PLATE_SUBS = ("immatricul", "plaque", "hicule", "voiture", "camion", "scooter", "moto", "fourgon")
+_TOQUE_PAREN_GATE_RE = re.compile(r"\(\s*T")
+_PLATE_HYPHEN_GATE_RE = re.compile(r"[A-Z]{2}-\d{3}|\d{3}-[A-Z]{2}")
+_CONCAT_GATE_RE = re.compile(r"[A-Z]{2}(?:19|20)\d{6}")
+
+
 def _find_id_code(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ID_CODE"]
     # Speed (0.4.5 repair of round 2, B1): a plain search for a word that every match holds, before the pattern.
     # Same matches: the test is a necessary condition of the pattern (see ``_plain_case``).
-    low = text.lower() if _plain_case(text) else None
+    low = _low_text(text) if _plain_case(text) else None
     for rx in (_VERIF_RE, _GESTION_RE) + ((_TOQUE_RE,) if _mask_toque() else ()):
         if low is not None and ((rx is _VERIF_RE and "rification" not in low)
-                                or (rx is _GESTION_RE and "gestion" not in low)):
+                                or (rx is _GESTION_RE and "gestion" not in low)
+                                or (rx is _TOQUE_RE and "toque" not in low and not _TOQUE_PAREN_GATE_RE.search(text))):
             continue
         for m in rx.finditer(text):
             v = m.group("v")
@@ -868,26 +976,32 @@ def _find_id_code(text: str) -> Iterator[Candidate]:
                 # nothing else in the brackets. These short numbers were stored as identifiers (v0.2, Max class C)
                 continue
             yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, pr, "kbis_court")
-    for m in _ISIN_RE.finditer(text):
-        v = m.group()
-        if sum(c.isdigit() for c in v) >= 3:
-            yield Candidate(m.start(), m.end(), "ID_CODE", isin_valid(v), PRIORITY["ISIN"], "isin")
-    for m in (_LEI_RE.finditer(text) if _max_token_len(text) >= 20 else ()):
-        v = m.group()
-        if sum(c.isdigit() for c in v) >= 4 and sum(c.isalpha() for c in v) >= 2:
-            yield Candidate(m.start(), m.end(), "ID_CODE", lei_valid(v), PRIORITY["LEI"], "lei")
-    for m in _scan_at_digit_runs(_PLATE_RE, text, (2, 3)):
-        s1, s2 = m.group("s1"), m.group("s2")
-        if m.group("p") == "SS":
-            continue
-        if (s1 == "-" and s2 == "-") or (s1 and s2 and "-" in (s1, s2)):
-            # both separators written, at least one of them a hyphen ("AB-123-CD", "AB 123-CD"): no context needed
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate")
-        elif _PLATE_CTX.search(_before(text, m.start(), 60)):
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate")
-    for m in _scan_at_digit_runs(_PLATE_OLD_RE, text):
-        if _PLATE_CTX.search(_before(text, m.start(), 60)):
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate_old")
+    dinfo = _digit_run_info(text)
+    if (dinfo is None or dinfo.max_ad_tok >= 12) and _ISIN_GATE_RE.search(text):
+        for m in _ISIN_RE.finditer(text):
+            v = m.group()
+            if sum(c.isdigit() for c in v) >= 3:
+                yield Candidate(m.start(), m.end(), "ID_CODE", isin_valid(v), PRIORITY["ISIN"], "isin")
+    if dinfo is None or dinfo.max_ad_tok >= 20:
+        for m in (_LEI_RE.finditer(text) if _max_token_len(text) >= 20 else ()):
+            v = m.group()
+            if sum(c.isdigit() for c in v) >= 4 and sum(c.isalpha() for c in v) >= 2:
+                yield Candidate(m.start(), m.end(), "ID_CODE", lei_valid(v), PRIORITY["LEI"], "lei")
+    has_plate_ctx = low is None or any(w in low for w in _PLATE_SUBS)
+    if (has_plate_ctx or (dinfo.has_plate_hyphen if dinfo is not None else ("-" in text and _PLATE_HYPHEN_GATE_RE.search(text)))) and _TWO_UPPER_GATE_RE.search(text):
+        for m in _scan_at_digit_runs(_PLATE_RE, text, (2, 3)):
+            s1, s2 = m.group("s1"), m.group("s2")
+            if m.group("p") == "SS":
+                continue
+            if (s1 == "-" and s2 == "-") or (s1 and s2 and "-" in (s1, s2)):
+                # both separators written, at least one of them a hyphen ("AB-123-CD", "AB 123-CD"): no context needed
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate")
+            elif has_plate_ctx and _PLATE_CTX.search(_before(text, m.start(), 60)):
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate")
+    if has_plate_ctx:
+        for m in _scan_at_digit_runs(_PLATE_OLD_RE, text):
+            if _PLATE_CTX.search(_before(text, m.start(), 60)):
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "plate_old")
     for m in (_IPV4_RE.finditer(text) if _IPV4_GATE_RE.search(text) else ()):
         before = _before(text, m.start(), 50)
         if _NOT_IP_CTX.search(before):
@@ -1010,9 +1124,9 @@ def _ref_value_at(text: str, pos: int) -> Optional[tuple[int, int, bool]]:
     return None
 
 
-_REF_LABEL_STEMS = ("proc", "enqu", "parquet", "plainte", "verbal", "réf", "ref", "dossier", "matricule",
-                    "identifiant", "allocataire", "adh", "cotisant", "pension", "retraite", "contrat", "recommand",
-                    "lettre", "avis", "suivi", "titre", "sinistre", "num")
+_REF_LABEL_STEMS = ("procé", "proce", "procè", "enqu", "parquet", "plainte", "verbal", "réf", "ref", "dossier",
+                    "matricule", "identifiant", "allocataire", "adhé", "adhe", "cotisant", "pension", "retraite",
+                    "contrat", "recommand", "lettre", "avis", "suivi", "titre", "sinistre", "numéro", "numero")
 _REF_LABEL_CASED = ("PV", "LRAR", "LR/AR", "LR-AR")
 
 
@@ -1120,16 +1234,18 @@ def _bic_after_iban(text: str, end: int) -> Optional[Candidate]:
 
 def _find_bank_and_postal_ids(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ID_CODE"]
-    low = text.lower()
+    low = _low_text(text)
     mode = _bic_mode()
     if mode != "none" and ("bic" in low or "swift" in low):
         for m in _scan_at_stems(_BIC_LABEL_RE, text, ("bic", "swift", "code")):
             if _bic_ok(mode, m.group("v")):
                 yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, pr, "bic")
-    for m in (_CONCAT_RE.finditer(text) if _max_token_len(text) >= 20 else ()):
-        yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "mifir_concat")
+    dinfo = _digit_run_info(text)
+    if (dinfo is None or dinfo.max_ad_tok >= 20) and _max_token_len(text) >= 20 and _CONCAT_GATE_RE.search(text):
+        for m in _CONCAT_RE.finditer(text):
+            yield Candidate(m.start(), m.end(), "ID_CODE", True, pr, "mifir_concat")
     # postal tracking numbers: only in the 160 characters after a mail word
-    hints = sorted({i for w in _POSTAL_HINTS for i in _all_finds(low, w)})
+    hints = sorted({i for w in _POSTAL_HINTS if w in low for i in _all_finds(low, w)})
     seen: set[int] = set()
     for i in hints:
         for m in _POSTAL_RE.finditer(text, i, min(len(text), i + 200)):
@@ -1148,6 +1264,14 @@ def _all_finds(hay: str, needle: str) -> Iterator[int]:
     while i >= 0:
         yield i
         i = hay.find(needle, i + 1)
+
+
+# Public aliases for sibling English detector modules (kept in sync with the internal helpers)
+low_text = _low_text
+all_finds = _all_finds
+scan_at_stems = _scan_at_stems
+scan_at_digit_runs = _scan_at_digit_runs
+digit_run_info = _digit_run_info
 
 
 # ---------------------------------------------------------------------------
@@ -1178,7 +1302,7 @@ def _sentence_window(text: str, start: int, n: int = 160) -> str:
 
 def _find_cadastre(text: str) -> Iterator[Candidate]:
     pr = PRIORITY["ID_CODE"]
-    low = text.lower()
+    low = _low_text(text)
     if "cadastr" not in low and "parcelle" not in low and "section" not in low:
         return
     for m in _scan_at_stems(_CAD_SECTION_RE, text, ("section",)):
@@ -1230,6 +1354,8 @@ _BARE_DOMAIN_RE = re.compile(
     r"(?i)(?<![\w@./\-:])((?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:" + _TLDS + r"))(?![\w\-@])"
     r"(?:/[^\s<>\"'«»()\[\]{}]*)?"
 )
+_DOT_LOWER_TLD_RE = re.compile(r"\.(?:" + _TLDS + r")(?![\w\-@])")
+_URL_PATH_STOP_RE = re.compile(r"[\s<>\"'«»()\[\]{}]")
 
 
 def _url_host(url: str) -> str:
@@ -1275,18 +1401,35 @@ def _find_url(text: str) -> Iterator[Candidate]:
         if url_is_public(text[m.start():e]) and not _personal_path(text[m.start():e]):
             continue
         yield Candidate(m.start(), e, "URL", True, pr, "url")
-    for m in _BARE_DOMAIN_RE.finditer(text):
-        dom = m.group(1)
-        tld = dom.rsplit(".", 1)[1]
-        if tld != tld.lower():
-            continue  # "M.De" or "Ets.Fr": not a domain
-        first_label = dom.split(".", 1)[0]
-        if len(first_label) < 2:
-            continue
-        e = _trim_url(text, m.start(), m.end())
-        if url_is_public(text[m.start():e]) and not _personal_path(text[m.start():e]):
-            continue
-        yield Candidate(m.start(), e, "URL", True, pr - 1, "domain")
+    if "." in text:
+        # Every emitted bare domain ends its host with a lowercase ".<tld>" (line below rejects non-lowercase TLDs),
+        # so anchoring on literal "." + lowercase TLD and scanning merged windows around hits gives exact parity.
+        n_text = len(text)
+        dom_wins: list[list[int]] = []
+        for dm in _DOT_LOWER_TLD_RE.finditer(text):
+            ws = max(0, dm.start() - 256)
+            we = dm.end()
+            if we < n_text and text[we] == "/":
+                stop = _URL_PATH_STOP_RE.search(text, we)
+                we = stop.start() if stop else n_text
+            if dom_wins and ws <= dom_wins[-1][1]:
+                if we > dom_wins[-1][1]:
+                    dom_wins[-1][1] = we
+            else:
+                dom_wins.append([ws, we])
+        for ws, we in dom_wins:
+            for m in _BARE_DOMAIN_RE.finditer(text, ws, we):
+                dom = m.group(1)
+                tld = dom.rsplit(".", 1)[1]
+                if tld != tld.lower():
+                    continue  # "M.De" or "Ets.Fr": not a domain
+                first_label = dom.split(".", 1)[0]
+                if len(first_label) < 2:
+                    continue
+                e = _trim_url(text, m.start(), m.end())
+                if url_is_public(text[m.start():e]) and not _personal_path(text[m.start():e]):
+                    continue
+                yield Candidate(m.start(), e, "URL", True, pr - 1, "domain")
 
 
 # ---------------------------------------------------------------------------
@@ -1325,11 +1468,28 @@ _BIRTH_YEAR_RE = re.compile(r"\b(?:[Nn][ée]e?s?|NÉE?S?)\s+en\s+(?P<y>(?:19|20)
 
 
 def _find_birthdate(text: str) -> Iterator[Candidate]:
-    for m in _DATE_RE.finditer(text):
-        if _BIRTH_CTX.search(_before_raw(text, m.start(), 90)):
-            yield Candidate(m.start(), m.end(), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birthdate")
-    for m in _BIRTH_YEAR_RE.finditer(text):
-        yield Candidate(m.start("y"), m.end("y"), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birth_year")
+    if _plain_case(text):
+        low = _low_text(text)
+        if not any(s in low for s in _BIRTH_SUBS):
+            return
+    n_text = len(text)
+    wins: list[list[int]] = []
+    for bm in _BIRTH_GATE_RE.finditer(text):
+        ws = bm.start()
+        we = min(n_text, bm.end() + 120)
+        if wins and ws <= wins[-1][1]:
+            if we > wins[-1][1]:
+                wins[-1][1] = we
+        else:
+            wins.append([ws, we])
+    if not wins:
+        return
+    for ws, we in wins:
+        for m in _DATE_RE.finditer(text, ws, we):
+            if _BIRTH_CTX.search(_before_raw(text, m.start(), 90)):
+                yield Candidate(m.start(), m.end(), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birthdate")
+        for m in _BIRTH_YEAR_RE.finditer(text, ws, we):
+            yield Candidate(m.start("y"), m.end("y"), "BIRTHDATE", True, PRIORITY["BIRTHDATE"], "birth_year")
 
 
 # ---------------------------------------------------------------------------
@@ -2342,11 +2502,20 @@ def aba_routing_valid(value: str) -> bool:
     return (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])) % 10 == 0
 
 
+_ROUTING_WORD_RES = (
+    ("aba", re.compile(r"\baba\b")),
+    ("ach", re.compile(r"\bach\b")),
+    ("wire", re.compile(r"\bwire\b")),
+    ("rtn", re.compile(r"\brtn\b")),
+)
+
+
 def _find_routing(text: str) -> Iterator[Candidate]:
-    low = text.lower()
-    if not _ROUTING_CTX.search(low):
-        return
-    for m in _ROUTING_RE.finditer(text):
+    low = _low_text(text)
+    if "routing" not in low and "transit" not in low:
+        if not any(w in low and rx.search(low) is not None for w, rx in _ROUTING_WORD_RES):
+            return
+    for m in _scan_at_digit_runs(_ROUTING_RE, text):
         if not aba_routing_valid(m.group()):
             continue
         ls = text.rfind("\n", 0, m.start()) + 1
@@ -2865,6 +3034,9 @@ def blank_long_runs(text: str) -> str:
     return _LONG_RUN_RE.sub(lambda m: "\x00" * (m.end() - m.start()), text)
 
 
+_FIVE_DIGITS_RE = re.compile(r"\d{5}")
+
+
 def _find_address_us(text: str) -> Iterator[Candidate]:
     """US street addresses ("742 Evergreen Terrace, Suite 4, Springfield, IL 62704"), PO boxes and a bare
     "City, ST 12345" line. A year-like house number needs a tail (city or state) or an address label. A bare
@@ -2888,9 +3060,10 @@ def _find_address_us(text: str) -> Iterator[Candidate]:
         yield Candidate(m.start(), end, "ADDRESS", True, pr, "address_us")
     for m in (_PO_BOX_RE.finditer(text) if ("ox" in text or "OX" in text or "Ox" in text or "oX" in text) else ()):
         yield Candidate(m.start(), _us_tail(text, m.end()), "ADDRESS", True, pr, "po_box")
-    for m in _CITY_STATE_ZIP_RE.finditer(blank_long_runs(text)):
-        if m.group("st") in _US_STATE_ABBR and fold_word(m.group("city").split()[0]) not in _ADDR_CITY_STOP:
-            yield Candidate(m.start(), m.end(), "ADDRESS", True, pr - 1, "city_state_zip")
+    if "," in text and _FIVE_DIGITS_RE.search(text):
+        for m in _CITY_STATE_ZIP_RE.finditer(blank_long_runs(text)):
+            if m.group("st") in _US_STATE_ABBR and fold_word(m.group("city").split()[0]) not in _ADDR_CITY_STOP:
+                yield Candidate(m.start(), m.end(), "ADDRESS", True, pr - 1, "city_state_zip")
 
 
 # v0.4.5: dates of birth after an English birth label (general property of English forms, records and
@@ -3266,7 +3439,29 @@ _US_TYPES_FULL_RE = re.compile(_US_STREET_TYPES)
 @lru_cache(maxsize=4)
 def _us_addr_matches(text: str) -> tuple:
     """The matches of ``_US_ADDR_RE`` on ``text``, found once for the two English detectors that use them (D9)."""
-    return tuple(_US_ADDR_RE.finditer(text))
+    runs = _digit_run_starts(text)
+    if runs is None:
+        return tuple(_US_ADDR_RE.finditer(text))
+    if not runs:
+        return ()
+    # Every match of _US_ADDR_RE opens at a digit run or at [NSEW] immediately before a digit run (grid numbers).
+    starts: list[int] = []
+    starts_append = starts.append
+    for p in runs:
+        if p > 0 and text[p - 1] in "NSEW":
+            starts_append(p - 1)
+        starts_append(p)
+    out = []
+    last = -1
+    rx_match = _US_ADDR_RE.match
+    for p in starts:
+        if p < last:
+            continue
+        m = rx_match(text, p)
+        if m is not None:
+            out.append(m)
+            last = m.end()
+    return tuple(out)
 
 
 def _en_street_part(text: str, ps: int, pe: int, in_address: bool = False) -> Optional["re.Match[str]"]:
@@ -3694,13 +3889,19 @@ def _find_address_en_parts(text: str) -> Iterator[Candidate]:
                                                              m.end("type")):
             continue
         s = _en_parts_back(text, m.start(), head=True)
-        e = _en_street_tail(text, m.end())
+        us_end = _us_tail(text, m.end())
+        e = us_end
+        if e == m.end():
+            t = _EN_TOWN_AFTER_RE.match(text, m.end())
+            if t and _en_locality_part(t.group("town")) \
+                    and not any(w in _EN_LAW_TERM_WORDS for w in _en_folded_words(t.group("town"))):
+                e = t.end()
         if not _us_fraction_ok(text, m, e) or _us_route_street(text, m):
             continue  # round 2 repair (S4; B3: a numbered route)
         if s is None and _en_weak_street(text, m.start(), m.group("name"), m.group("type"), m.end(), e):
             continue  # "2 Holiday Cottages", "4 July Parade" (D2, D4)
         e = _en_town_chain(text, e, m.end())  # v0.4.5 round 2: "..., Portobello, Edinburgh registered in ..."
-        if s is not None or e > _us_tail(text, m.end()):  # "Flat 7, 19 Kilnworth Road", "Kestrel House, 40 ..."
+        if s is not None or e > us_end:  # "Flat 7, 19 Kilnworth Road", "Kestrel House, 40 ..."
             yield Candidate(m.start() if s is None else s, e, "ADDRESS", True, pr, "address_en_head")
     # repair of round 2 (leaks S5, general S6): a British Forces Post Office number is an address by itself (Royal
     # Mail PAF: "BFPO 801"; the number stands for the unit and its place)

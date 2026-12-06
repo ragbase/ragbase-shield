@@ -131,11 +131,11 @@ _LABEL_RE = re.compile(
     r"|(?P<login>log[\-]?in|logon|user" + _S + r"?name|user" + _S + r"id)"
     r")(?![\w])"
 )
-_STEMS = ("compan", "registered", "llp", "crn", "cro", "vat", "value", "state", "title", "land", "regist", "reg", "vrm",
-          "vrn", "plate", "vin", "vehicle", "chassis", "sort", "nsc", "national", "acc", "passport", "driv", "dl", "pps",
-          "personal", "ein", "employer", "tax", "utr", "unique", "bar", "ardc", "sbn", "bbo", "attorney", "sra",
+_STEMS = ("compan", "registered", "value", "state", "title", "land", "regist", "reg", "plate", "vehicle", "chassis",
+          "sort", "national", "acc", "passport", "driv", "personal", "employer", "tax", "unique", "bar", "attorney",
           "notary", "commission", "log", "user", "co. no", "co. reg", "car reg", "van reg", "solicitors regulation")
-_CASED_STEMS = ("TIN",)  # "tin" lower-cased is inside too many words ("setting", "continue")
+_CASED_STEMS = ("TIN", "LLP", "CRN", "CRO", "VAT", "VRM", "VRN", "VIN", "NSC", "DL", "PPS", "EIN", "UTR", "ARDC",
+                "SBN", "BBO", "SRA")
 
 # Round 2 (0.4.5): land and filing records, registers and licences, accounts, vehicles. A pattern of its own: its
 # detector stays out of the canary (``canary = False``), so a French dossier's guard_output is the 0.4.4 one.
@@ -226,12 +226,14 @@ _LABEL_R2_RE = re.compile(
     r"|(?P<co>companies" + _S + r"house)"
     r")(?:(?<=#)|(?<=-)|(?![\w]))"  # "Lic. #0B12345": a "#" may touch its value; "MC-882103"
 )
-_STEMS_R2 = ("doc", "instr", "inst", "recording", "reception", "rec.", "recorde", "entry", "filing", "file", "apn",
-             "a.p.n", "pin", "pid", "sbl", "assessor", "parcel", "tax map", "property", "folio", "ucc", "financing",
-             "fixture", "charit", "registered", "oscr", "rcn", "chy", "dot", "mc", "mx", "ff", "fmcsa", "lic",
-             "permit", "gas safe", "firm", "frn", "certificate", "ec ", "acas", "early", "herd", "flock", "holding",
-             "cph", "sbi", "county parish", "single business", "holder", "routing", "aba", "rtn", "transit", "tag",
-             "cdl", "d/l", "commercial", "operator", "learner", "roll", "eori", "npi", "dea", "compan")
+_STEMS_R2 = ("doc", "instr", "inst", "recording", "reception", "rec.", "recorde", "entry", "filing", "file",
+             "assessor", "parcel", "tax map", "property", "folio", "financing", "fixture", "charit", "registered",
+             "lic", "permit", "gas safe", "firm", "certificate", "early", "herd", "flock", "holding",
+             "county parish", "single business", "holder", "routing", "transit", "tag", "commercial", "operator",
+             "learner", "roll", "compan")
+_CASED_STEMS_R2 = ("APN", "A.P.N", "PIN", "GPIN", "PID", "SBL", "UCC", "OSCR", "RCN", "CHY", "DOT", "MC", "MX", "FF",
+                   "FMCSA", "FRN", "EC ", "Acas", "ACAS", "CPH", "SBI", "ABA", "RTN", "CDL", "D/L", "EORI", "NPI",
+                   "DEA")
 
 # Gap words between a label and its value. "registered in England and Wales under company number" needs the
 # company words; other labels take the short markers only. "are" / "were": plural labels ("company numbers are").
@@ -553,11 +555,23 @@ _CARD_EXP_RE = re.compile(
 _CARD_CTX_RE = re.compile(r"(?<![\w])" + _CARD_START + r"(?![\w])")  # a card word before an expiry date
 
 
+_LAST_LABEL_HITS: list = [None]  # (text, list of _LABEL_RE matches) shared by r1 and r2
+
+
+def _r1_labels(text: str) -> list:
+    last = _LAST_LABEL_HITS[0]
+    if last is not None and last[0] is text:
+        return last[1]
+    labs = list(det._scan_at_stems(_LABEL_RE, text, _STEMS, _CASED_STEMS))
+    _LAST_LABEL_HITS[0] = (text, labs)
+    return labs
+
+
 def find_en_labelled_ids(text: str) -> Iterator[Candidate]:
     """Identifiers named by an English label (see the module docstring)."""
     if _french_text(text):
         return
-    yield from _labelled(text, det._scan_at_stems(_LABEL_RE, text, _STEMS, _CASED_STEMS))
+    yield from _labelled(text, _r1_labels(text))
     yield from _card_fragments(text)
 
 
@@ -568,8 +582,8 @@ def find_en_labelled_ids_r2(text: str) -> Iterator[Candidate]:
     round 1 detector, which is in the canary, stays as it was."""
     if _french_text(text) or _ANY_DIGIT_RE.search(text) is None:
         return
-    yield from _labelled(text, det._scan_at_stems(_LABEL_R2_RE, text, _STEMS_R2), r2=True)
-    labs = list(det._scan_at_stems(_LABEL_RE, text, _STEMS, _CASED_STEMS))
+    yield from _labelled(text, det._scan_at_stems(_LABEL_R2_RE, text, _STEMS_R2, _CASED_STEMS_R2), r2=True)
+    labs = _r1_labels(text)
     if labs:
         old = {(c.start, c.end) for c in _labelled(text, labs)}
         for c in _labelled(text, labs, r2=True):
@@ -709,14 +723,19 @@ def find_en_shaped_ids(text: str) -> Iterator[Candidate]:
     month and day, a New York notary registration number with "notary" in the 200 characters before it."""
     if _french_text(text):
         return
-    for m in _VIN_RE.finditer(text):
-        v = m.group()
-        if sum(c.isdigit() for c in v) >= 4 and sum(c.isalpha() for c in v) >= 3 and vin_check_ok(v):
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "vin")
-    for m in _UK_DL_RE.finditer(text):
-        if uk_licence_date_ok(m.group("d")):
-            yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "uk_licence")
-    if "notary" in text.lower():
+    dinfo = det.digit_run_info(text)
+    if dinfo is not None and dinfo.max_ad_tok < 11:
+        return
+    if dinfo is None or dinfo.max_ad_tok >= 17:
+        for m in _VIN_RE.finditer(text):
+            v = m.group()
+            if sum(c.isdigit() for c in v) >= 4 and sum(c.isalpha() for c in v) >= 3 and vin_check_ok(v):
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "vin")
+    if dinfo is None or dinfo.max_ad_tok >= 16:
+        for m in _UK_DL_RE.finditer(text):
+            if uk_licence_date_ok(m.group("d")):
+                yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "uk_licence")
+    if "notary" in det.low_text(text):
         for m in _NY_NOTARY_RE.finditer(text):
             if "notary" in text[max(0, m.start() - 200):m.start()].lower():
                 yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "notary_ny")

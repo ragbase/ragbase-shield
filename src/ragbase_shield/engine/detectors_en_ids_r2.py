@@ -289,7 +289,7 @@ def find_en_issuer_numbers(text: str) -> Iterator[Candidate]:
 @_not_french
 def find_en_handles_domains(text: str) -> Iterator[Candidate]:
     """Rules 9 and 10: a user name after a platform name, a domain after "domain" or equal to an e-mail domain."""
-    low = text.lower()
+    low = det.low_text(text)
     for m in det._scan_at_stems(_HANDLE_AFTER_RE, text, _PLATFORMS):
         h = m.group("h")
         # repair of round 2 (leaks S6): the mark may be followed by a space ("Skype: <handle>", "Skype (<handle>)")
@@ -308,7 +308,7 @@ def find_en_handles_domains(text: str) -> Iterator[Candidate]:
     if "user" in low or "login" in low or "screen name" in low:
         # repair of round 2 (leaks S6): a user name some words after its label ("Her user name on the portal is
         # <value>"): the value has the shape of a login (a digit, "_" or "." inside), never a plain word
-        for m in _USERNAME_LATER_RE.finditer(text):
+        for m in det._scan_at_stems(_USERNAME_LATER_RE, text, ("user", "login", "screen")):
             h = m.group("h")
             if any(c.isdigit() or c in "._" for c in h) and any(c.isalpha() for c in h):
                 yield Candidate(m.start("h"), m.end("h"), "USERNAME", True, _PRI, "en_handle")
@@ -484,26 +484,25 @@ def repeat_ids(text: str, cands: list) -> list:
 _NUM_MARK = r"(?:[  ]?(?i:numbers?|nos?\.?|num\.?|#|id|ref(?:erence)?\.?))?"
 _CUE_SEP = r"[  ]{0,2}(?:[:#=\-–][  ]{0,2}|[  ](?:is|was|of)[  ]|[  ])"
 _CUE_IDS = (
-    ("ID_CODE", r"(?i:student)[  ]?(?i:numbers?|nos?\.?|id)", r"(?=[A-Z0-9\-]*\d{4})[A-Z0-9][A-Z0-9\-]{3,12}[A-Z0-9]"),
-    ("ID_CODE", r"(?i:prison(?:er)?)" + _NUM_MARK, r"[A-Z]\d{4}[A-Z]{2}"),
-    ("ID_CODE", r"(?:A-Number|A-number|(?i:alien(?:[  ]registration)?[  ](?:number|no\.?)))",
+    ("ID_CODE", ("tudent", "TUDENT"), r"(?i:student)[  ]?(?i:numbers?|nos?\.?|id)", r"(?=[A-Z0-9\-]*\d{4})[A-Z0-9][A-Z0-9\-]{3,12}[A-Z0-9]"),
+    ("ID_CODE", ("rison", "RISON"), r"(?i:prison(?:er)?)" + _NUM_MARK, r"[A-Z]\d{4}[A-Z]{2}"),
+    ("ID_CODE", ("A-Number", "A-number", "lien", "LIEN"), r"(?:A-Number|A-number|(?i:alien(?:[  ]registration)?[  ](?:number|no\.?)))",
      r"A?[\-  ]?\d{3}[\-  ]?\d{3}[\-  ]?\d{1,3}"),
-    ("ID_CODE", r"(?i:(?:USCIS[  ])?receipt[  ](?:number|no\.?))", r"[A-Z]{3}\d{10}"),
-    ("ACCOUNT_NUMBER", r"(?i:council[  ]tax[  ](?:account|reference|ref\.?))" + _NUM_MARK, r"\d{8,12}"),
-    ("ID_CODE", r"(?i:hospital|NHS|CHI|patient)[  ](?i:numbers?|nos?\.?)",
+    ("ID_CODE", ("eceipt", "ECEIPT"), r"(?i:(?:USCIS[  ])?receipt[  ](?:number|no\.?))", r"[A-Z]{3}\d{10}"),
+    ("ACCOUNT_NUMBER", ("ouncil", "OUNCIL"), r"(?i:council[  ]tax[  ](?:account|reference|ref\.?))" + _NUM_MARK, r"\d{8,12}"),
+    ("ID_CODE", ("ospital", "OSPITAL", "NHS", "nhs", "CHI", "chi", "atient", "ATIENT"), r"(?i:hospital|NHS|CHI|patient)[  ](?i:numbers?|nos?\.?)",
      r"[A-Z]?\d{6,10}|\d{3}[  ]\d{3}[  ]\d{4}"),
-    ("ID_CODE", r"(?:(?i:medicare)" + _NUM_MARK + r"|MBI)",
+    ("ID_CODE", ("edicare", "EDICARE", "MBI"), r"(?:(?i:medicare)" + _NUM_MARK + r"|MBI)",
      r"[1-9][A-Z][A-Z0-9]\d-?[A-Z][A-Z0-9]\d-?[A-Z]{2}\d{2}"),
-    ("ID_CODE", r"LEI(?:[  ](?i:code|number|no\.?))?", r"[A-Z0-9]{18}\d{2}"),
-    ("ID_CODE", r"(?:D-U-N-S|DUNS|D&B)" + _NUM_MARK, r"\d{2}-\d{3}-\d{4}|\d{9}"),
-    ("ID_CODE", r"UTRN", r"\d{9}M[A-Z]"),
-    ("ID_CODE", r"(?i:registered[  ](?:under[  ])?(?:number|no\.?)|society[  ](?:number|no\.?))", r"IP\d{5}R"),
+    ("ID_CODE", ("LEI",), r"LEI(?:[  ](?i:code|number|no\.?))?", r"[A-Z0-9]{18}\d{2}"),
+    ("ID_CODE", ("U-N-S", "DUNS", "D&B"), r"(?:D-U-N-S|DUNS|D&B)" + _NUM_MARK, r"\d{2}-\d{3}-\d{4}|\d{9}"),
+    ("ID_CODE", ("UTRN",), r"UTRN", r"\d{9}M[A-Z]"),
+    ("ID_CODE", ("egistered", "EGISTERED", "ociety", "OCIETY"), r"(?i:registered[  ](?:under[  ])?(?:number|no\.?)|society[  ](?:number|no\.?))", r"IP\d{5}R"),
 )
 _CUE_ID_RES = tuple(
-    (kind, re.compile(r"(?<![\w\-])" + cue + _CUE_SEP + r"(?P<v>" + val + r")(?![\w]|[\-/]\w)"))
-    for kind, cue, val in _CUE_IDS)
-_CUE_ID_GATE = ("tudent", "rison", "umber", "lien", "eceipt", "ouncil", "ospital", "NHS", "CHI", "atient", "edicare",
-                "MBI", "LEI", "U-N-S", "DUNS", "D&B", "UTRN", "egistered", "ociety")
+    (kind, gates, re.compile(r"(?<![\w\-])" + cue + _CUE_SEP + r"(?P<v>" + val + r")(?![\w]|[\-/]\w)"))
+    for kind, gates, cue, val in _CUE_IDS)
+_CUE_ID_GATE = tuple({g for _, gates, _, _ in _CUE_IDS for g in gates})
 _SSN_LAST_RE = re.compile(
     r"(?<![\w])(?:(?i:SSN|social[  ]security(?:[  ]number)?)[  ](?i:ending|ends)(?:[  ](?i:in|with))?"
     r"|(?i:last[  ](?:four|4)(?:[  ]digits)?[  ]of[  ](?:(?:his|her|their|the|my)[  ])?(?:SSN|social[  ]security"
@@ -521,8 +520,8 @@ _SORT_PAIR_RE = re.compile(r"(?<![\w\-/])(?P<v>\d{2}-\d{2}-\d{2}[  ]?/?[  ]?\d{8
 @_not_french
 def find_en_cue_ids(text: str) -> Iterator[Candidate]:
     """Rule 13: identifiers after a cue of a public numbering scheme, each with the shape its issuer gives it."""
-    if any(w in text for w in _CUE_ID_GATE):
-        for kind, rx in _CUE_ID_RES:
+    for kind, gates, rx in _CUE_ID_RES:
+        if any(w in text for w in gates):
             for m in rx.finditer(text):
                 yield Candidate(m.start("v"), m.end("v"), kind, True, _PRI, "en_label_id")
     if "SSN" in text or "ecurity" in text:

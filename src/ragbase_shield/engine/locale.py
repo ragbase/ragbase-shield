@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
@@ -127,16 +128,26 @@ def _language_scores(text: str) -> tuple[int, float, float]:
     last = _LAST_SCORES[0]
     if last is not None and last[0] is text:
         return last[1]
+    if text.isascii():
+        counts = Counter(_LETTER_RE.findall(text.lower()))
+        letters = sum(len(w) * c for w, c in counts.items())
+        en = float(sum(counts[w] * wt for w, wt in _EN_WORDS.items() if w in counts))
+        fr = float(sum(counts[w] * wt for w, wt in _FR_WORDS.items() if w in counts))
+        got = (letters, en, fr)
+        _LAST_SCORES[0] = (text, got)
+        return got
     letters = 0
     en = fr = 0.0
+    en_get = _EN_WORDS.get
+    fr_get = _FR_WORDS.get
     for m in _LETTER_RE.finditer(text):
         w = m.group()
         letters += len(w)
-        key = fold_word(w)
-        en += _EN_WORDS.get(key, 0)
-        fr += _FR_WORDS.get(key, 0)
+        key = w.lower() if w.isascii() else fold_word(w)
+        en += en_get(key, 0)
+        fr += fr_get(key, 0)
     if letters >= _MIN_LETTERS:
-        fr += 0.5 * sum(1 for ch in text if ch in _FR_ACCENTED)
+        fr += 0.5 * sum(text.count(ch) for ch in _FR_ACCENTED)
     got = (letters, en, fr)
     _LAST_SCORES[0] = (text, got)
     return got
@@ -536,6 +547,19 @@ _LOWER_CASE_FORMS = frozenset({"plc"})
 def legal_form(word: str, b: Bundle) -> Optional[str]:
     """``"strong"``, ``"weak"`` or ``None`` for a legal form token ("Inc.", "LLC", "Ltd", "Co.", "S.A.").
     A short weak form (2 letters: "SA", "AG", "LP", "PC", "CO") must be written in capitals or with dots."""
+    if "." not in word and word.isascii() and word.isalpha():
+        key = word.lower()
+        strength = b.legal_forms.get(key)
+        if strength is None:
+            if key in b.legal_forms_caps and word.isupper():
+                strength = "weak"
+            else:
+                return None
+        if not word[0].isupper() and not (b.lang == "en" and key in _LOWER_CASE_FORMS):
+            return None
+        if strength == "weak" and len(key) <= 2 and not word.isupper():
+            return None
+        return strength
     key, dotted = _form_key(word)
     if not key:
         return None
@@ -630,6 +654,7 @@ def dictionary_word(tok: str, lang: str = "fr") -> bool:
 # ---------------------------------------------------------------------------
 
 _TOK_RE = re.compile(r"[^\W\d_](?:[^\W_]|['’\-](?=[^\W\d_]))*\.?|\d+(?:[:.]\d+)*|&")
+_TOK_ASCII_RE = re.compile(r"[A-Za-z](?:[A-Za-z0-9]|['\-](?=[A-Za-z]))*\.?|[0-9]+(?:[:.][0-9]+)*|&")
 _POSS_RE = re.compile(r"['’][sS]$")
 _POSS_ENDS = frozenset({"'s", "'S", "’s", "’S"})
 _DOT_ABBREV = frozenset({"mr", "mrs", "ms", "mx", "dr", "prof", "jr", "sr", "st", "inc", "corp", "co", "ltd",
@@ -799,7 +824,7 @@ _STATE_AFTER_RE = re.compile(r"[ \t ]*(?:\d{5}(?:-\d{4})?(?!\d)|/[ \t]*[A-Z]{2}(
 _CODE_GLUE_RE = re.compile(r"-[A-Za-z0-9]*\d")
 
 
-@dataclass
+@dataclass(slots=True)
 class _Tok:
     text: str
     start: int
@@ -823,55 +848,85 @@ class _Tok:
 
 def _tokenize(text: str) -> list[_Tok]:
     out: list[_Tok] = []
-    for m in _TOK_RE.finditer(text):
-        raw, s, e = m.group(), m.start(), m.end()
-        if raw == "&":
-            out.append(_Tok(raw, s, e, "&", False, False, amp=True, raw_end=e))
-            continue
-        if raw[0].isdigit():
-            out.append(_Tok(raw, s, e, raw, False, False, digit=True, raw_end=e))
-            continue
-        poss = False
-        raw_end = e
-        # speed (0.4.5 repair of round 2): the same test as _POSS_RE.search(raw), with no pattern call
-        if raw[-2:] in _POSS_ENDS and len(raw) > 3 and not (e < len(text) and text[e].isalnum()):
-            raw, e, poss = raw[:-2], e - 2, True
-        dot = raw.endswith(".")
-        base = raw[:-1] if dot else raw
-        low = fold_word(base)
-        letters = [c for c in base if c.isalpha()]
-        cap = base[:1].isupper()
-        upper = len(letters) >= 2 and all(c.isupper() for c in letters)
-        t = _Tok(raw, s, e, low, cap, upper, poss=poss, raw_end=raw_end)
-        if dot:
-            if len(letters) == 1 and cap:
-                t.initial, t.dot = True, True
-            elif low in _DOT_ABBREV or (len(letters) <= 4 and upper and "." in base):
-                t.dot = True
+    out_append = out.append
+    n_text = len(text)
+    is_ascii = text.isascii()
+    poss_ends = _POSS_ENDS
+    dot_abbrev = _DOT_ABBREV
+    tok_cls = _Tok
+    col_search = _COLUMN_RE.search
+    prev_raw_end = -1
+    tok_re = _TOK_ASCII_RE if is_ascii else _TOK_RE
+    for m in tok_re.finditer(text):
+        s, e = m.span()
+        raw = text[s:e]
+        if is_ascii and raw.isalpha():
+            if raw.islower():
+                t = tok_cls(raw, s, e, raw, False, False, False, False, False, False, False, False,
+                            False, False, False, e < n_text and text[e] == ":", e)
             else:
-                t.sent_end, t.text, t.end = True, base, e - 1
-        if t.end < len(text) and text[t.end] == ":":
-            t.colon_after = True
-        out.append(t)
-    # Merge initials written without spaces: "J.P." -> one initial token.
-    merged: list[_Tok] = []
-    for t in out:
-        if merged and merged[-1].initial and t.initial and text[merged[-1].end:t.start] in ("", "-"):
-            prev = merged[-1]
-            merged[-1] = _Tok(text[prev.start:t.end], prev.start, t.end, prev.low + t.low, True, False,
-                              initial=True, dot=True, raw_end=t.raw_end)
-            continue
-        merged.append(t)
-    for t in merged:
-        if t.sent_end:
-            t.raw_end = t.end
-    for k in range(1, len(merged)):
-        gap = text[merged[k - 1].raw_end:merged[k].start]
-        merged[k].comma = "," in gap
-        merged[k].newline = "\n" in gap or "\r" in gap
-        # speed: a column gap is a tab or three spaces or more, so a shorter gap with no tab is none
-        merged[k].column = ("\t" in gap or len(gap) >= 3) and bool(_COLUMN_RE.search(gap))
-    return merged
+                t = tok_cls(raw, s, e, raw.lower(), raw[0].isupper(), len(raw) >= 2 and raw.isupper(),
+                            False, False, False, False, False, False, False, False, False,
+                            e < n_text and text[e] == ":", e)
+        elif raw == "&":
+            t = tok_cls(raw, s, e, "&", False, False, False, False, False, False, True, False,
+                        False, False, False, False, e)
+        elif raw[0].isdigit():
+            t = tok_cls(raw, s, e, raw, False, False, False, False, False, True, False, False,
+                        False, False, False, False, e)
+        else:
+            poss = False
+            raw_end = e
+            # speed (0.4.5 repair of round 2): the same test as _POSS_RE.search(raw), with no pattern call
+            if raw[-2:] in poss_ends and len(raw) > 3 and not (e < n_text and text[e].isalnum()):
+                raw, e, poss = raw[:-2], e - 2, True
+            dot = raw.endswith(".")
+            base = raw[:-1] if dot else raw
+            if (is_ascii or base.isascii()) and base.isalpha():
+                low = base.lower()
+                cap = base[0].isupper()
+                n_letters = len(base)
+                upper = n_letters >= 2 and base.isupper()
+                has_inner_dot = False
+            else:
+                low = fold_word(base)
+                letters = [c for c in base if c.isalpha()]
+                cap = base[:1].isupper()
+                n_letters = len(letters)
+                upper = n_letters >= 2 and all(c.isupper() for c in letters)
+                has_inner_dot = "." in base
+            initial = False
+            tok_dot = False
+            sent_end = False
+            if dot:
+                if n_letters == 1 and cap:
+                    initial = tok_dot = True
+                elif low in dot_abbrev or (n_letters <= 4 and upper and has_inner_dot):
+                    tok_dot = True
+                else:
+                    sent_end = True
+                    raw = base
+                    e -= 1
+                    raw_end = e
+            if initial and out and out[-1].initial and text[out[-1].end:s] in ("", "-"):
+                prev = out[-1]
+                out[-1] = tok_cls(text[prev.start:e], prev.start, e, prev.low + low, True, False,
+                                  initial=True, dot=True, comma=prev.comma, newline=prev.newline,
+                                  column=prev.column, raw_end=raw_end)
+                prev_raw_end = raw_end
+                continue
+            t = tok_cls(raw, s, e, low, cap, upper, initial=initial, dot=tok_dot, sent_end=sent_end,
+                        poss=poss, colon_after=(e < n_text and text[e] == ":"), raw_end=raw_end)
+        if prev_raw_end >= 0:
+            if not (s == prev_raw_end + 1 and text[prev_raw_end] == " "):
+                gap = text[prev_raw_end:s]
+                t.comma = "," in gap
+                t.newline = "\n" in gap or "\r" in gap
+                # speed: a column gap is a tab or three spaces or more, so a shorter gap with no tab is none
+                t.column = ("\t" in gap or len(gap) >= 3) and bool(col_search(gap))
+        out_append(t)
+        prev_raw_end = t.raw_end
+    return out
 
 
 # v0.4 (T2): a nickname between single quotes or brackets inside a name ("Ottilie 'Otti' Wrexley", "Cornelius
@@ -940,6 +995,12 @@ def _spelled_index(lang: str) -> dict[str, tuple[tuple[str, ...], ...]]:
     return {k: tuple(v) for k, v in idx.items()}
 
 
+@lru_cache(maxsize=None)
+def _form_keys_for(lang: str) -> frozenset[str]:
+    b = bundle(lang)
+    return frozenset(k.rstrip(".") for k in b.legal_forms) | b.legal_forms_caps
+
+
 # 0.4.5 (close-out of round 2, N3): insolvency office-holders (Insolvency (England and Wales) Rules 2016, Insolvency
 # Act 1986, US Bankruptcy Code) and other offices that act for a company or an estate, never a word of its name.
 _OFFICE_HOLDERS = frozenset({
@@ -978,6 +1039,8 @@ class _Rules:
         self.text = text
         self.b = b
         self.out: list[tuple[int, int, str, int, str]] = []
+        self._form_keys: frozenset[str] = _form_keys_for(b.lang)
+        self._spelled: dict[str, tuple[tuple[str, ...], ...]] = _spelled_index(b.lang)
 
     # --- token predicates -------------------------------------------------------------------------------
 
@@ -1042,7 +1105,9 @@ class _Rules:
     def form(self, t: _Tok) -> Optional[str]:
         if t.digit or t.amp or t.initial:
             return None
-        return self._memo(t, "lf", lambda: legal_form(t.text, self.b) or "")  or None
+        if not t.dot and "." not in t.text and t.low not in self._form_keys:
+            return None
+        return self._memo(t, "lf", lambda: legal_form(t.text, self.b) or "") or None
 
     def dotted_form(self, run: list[_Tok], i: int) -> Optional[str]:
         """v0.4.5: a legal form written as letters with dots ("L.L.C.", "P.A.", "N.A.") is read as one initials
@@ -1103,9 +1168,13 @@ class _Rules:
 
     def spelled_form_at(self, run: list[_Tok], i: int) -> int:
         """Length in tokens of a spelled-out legal form starting at ``run[i]``, else 0."""
-        for phrase in _spelled_index(self.b.lang).get(run[i].low, ()):
+        phrases = self._spelled.get(run[i].low)
+        if not phrases:
+            return 0
+        n_run = len(run)
+        for phrase in phrases:
             n = len(phrase)
-            if i + n <= len(run) and all(run[i + k].low == phrase[k] for k in range(1, n)):
+            if i + n <= n_run and all(run[i + k].low == phrase[k] for k in range(1, n)):
                 return n
         return 0
 
@@ -1770,26 +1839,31 @@ class _Rules:
     def rule_legal_forms(self, run: list[_Tok]) -> None:
         n = len(run)
         i = 0
+        form_keys = self._form_keys
+        spelled = self._spelled
+        is_en = self.b.lang == "en"
         while i < n:
             t = run[i]
-            if self.connector_form(run, i):
+            if (t.amp or (t.low == "and" and not t.cap)) and self.connector_form(run, i):
                 s = self.firm_back(run, i)
                 if s is not None and self.org_meaningful(run, s, i, strong=True):
                     self.add(run[s], run[i + 1], "ORG", 6, "legal_form")
                     i += 2
                     continue
-            strength = self.form(t)
+            strength = (self.form(t)
+                        if not (t.digit or t.amp or t.initial) and (t.dot or t.low in form_keys or "." in t.text)
+                        else None)
             dotted = False
-            if not strength and self.b.lang == "en" and t.low == "chartered" and t.comma and t.cap and not t.upper \
+            if not strength and is_en and t.low == "chartered" and t.comma and t.cap and not t.upper \
                     and (i + 1 >= n or not run[i + 1].cap or run[i + 1].comma or run[i + 1].newline):
                 strength = "strong"  # 0.4.5 (N9): "<Name>, Chartered", the US professional corporation form
-            if not strength:
+            if not strength and is_en and t.initial and len(t.low) >= 2:
                 strength = self.dotted_form(run, i)
                 dotted = strength is not None
             width = 1
             if strength and i > 0 and self.form_misread(run, i):
                 strength = None  # v0.4 (T5, FM4): a code, a state code or a list of codes, not a legal form
-            if not strength:
+            if not strength and t.low in spelled:
                 width = self.spelled_form_at(run, i)
                 strength = "strong" if width else None
             if not strength or i == 0:
@@ -3065,11 +3139,25 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
     bare: set[str] = set()
     eponyms: Optional[list] = None
     skip_to = -1
-    # speed (repair of round 2, B1): only the word starts with the first character of a candidate are read
-    firsts = "".join(sorted({k[0] for k in index if re.match(r"[\w&]", k)}))
-    starts = _word_start_re(firsts) if 0 < len(firsts) <= 40 else _WORD_START_RE
-    for wm in (starts.finditer(text) if firsts else ()):
-        s = wm.start()
+    # speed (0.4.6): when the number of 3-character prefixes is bounded, locate them directly with C str.find
+    # instead of visiting every capitalised word in Python; exact same positions in sorted order.
+    if 0 < len(index) <= 128:
+        cand_starts: set[int] = set()
+        t_find = text.find
+        for k3 in index:
+            if not re.match(r"[\w&]", k3):
+                continue
+            p = t_find(k3)
+            while p >= 0:
+                if p == 0 or not _WORDCH_RE.match(text, p - 1):
+                    cand_starts.add(p)
+                p = t_find(k3, p + 1)
+        pos_iter = sorted(cand_starts)
+    else:
+        firsts = "".join(sorted({k[0] for k in index if re.match(r"[\w&]", k)}))
+        starts = _word_start_re(firsts) if 0 < len(firsts) <= 40 else _WORD_START_RE
+        pos_iter = (wm.start() for wm in (starts.finditer(text) if firsts else ()))
+    for s in pos_iter:
         if s < skip_to:
             continue
         key = text[s:s + 3]
@@ -3147,17 +3235,42 @@ def _refs_spans(text: str, b: Bundle) -> list[tuple[int, int]]:
     return legal_ref_spans_en(text, _JURISDICTIONS, b.first_names, fold_word)
 
 
+_ACT_GATES = ("Act", "Regulation", "Code", "Rules", "Directive", "Ordinance", "Statute", "Amendment")
+_SEC_GATES = ("Section", "Sec.", "§", "Article", "Art.", "Rule", "Title", "Chapter", "Part", "Paragraph",
+              "Schedule", "Clause", "Regulation")
+
+
+def _core_law_spans(scan: str, include_seats: bool = False) -> list[tuple[int, int]]:
+    """Run the core protected-interval patterns only when their required literal word appears in ``scan``."""
+    spans: list[tuple[int, int]] = []
+    if "Court" in scan or "Tribunal" in scan:
+        spans.extend((m.start(), m.end()) for m in _COURT_RE.finditer(scan))
+    if " of " in scan or " for " in scan or " on " in scan:
+        spans.extend((m.start(), m.end()) for m in _BODY_RE.finditer(scan))
+    if "Borough" in scan or "Council" in scan:
+        spans.extend((m.start(), m.end()) for m in _COUNTY_RE.finditer(scan))
+    if any(w in scan for w in _ACT_GATES):
+        spans.extend((_act_law_start(m), m.end()) for m in _ACT_RE.finditer(scan))
+    if any(w in scan for w in _SEC_GATES):
+        spans.extend((m.start(), m.end()) for m in _SECTION_REF_RE.finditer(scan))
+    if "HM" in scan or "Majesty" in scan:
+        spans.extend((m.start(), m.end()) for m in _HM_BODY_RE.finditer(scan))
+    if include_seats:
+        if "itting" in scan or "ITTING" in scan:
+            spans.extend((m.start(), m.end()) for m in _COURT_SEAT_RE.finditer(scan))
+        if "istrict" in scan or "ISTRICT" in scan or "OF" in scan:
+            spans.extend((m.start(), m.end()) for m in _DISTRICT_RE.finditer(scan))
+    return spans
+
+
 def law_name_intervals_en(text: str) -> IntervalSet:
     """0.4.5 round 2 (refs): the English spans that name the law itself: courts, public bodies, counties, districts,
     statutes, sections and rules. Never a cited-case party (``_citation_spans``) and never a whitelist vendor. The
     last canary of the service leaves a one-word company value alone only inside these spans ("in and for Pinellas
     County" when a client company is "Pinellas Bay Awning LLC"). English texts only."""
     b = bundle("en")
-    spans: list[tuple[int, int]] = []
     scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
-    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE, _COURT_SEAT_RE, _DISTRICT_RE):
-        for m in rx.finditer(scan):
-            spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
+    spans = _core_law_spans(scan, include_seats=True)
     if "Court at " in text or "Courts at " in text:
         spans.extend((m.start(), m.end()) for m in _COURT_AT_RE.finditer(text))  # repair of round 2 (S3)
     spans.extend(_statute_spans(text, b))
@@ -3208,9 +3321,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
             continue
         spans.append(folded.span(ftoks[i][1], ftoks[j - 1][2]))
     scan = blank_long_runs(text)  # B4 (M9): the same text for every ordinary text
-    for rx in (_COURT_RE, _BODY_RE, _COUNTY_RE, _ACT_RE, _SECTION_REF_RE, _HM_BODY_RE):
-        for m in rx.finditer(scan):
-            spans.append((_act_law_start(m) if rx is _ACT_RE else m.start(), m.end()))  # 0.4.5 (N8)
+    spans.extend(_core_law_spans(scan, include_seats=False))
     b = bundle("en")
     spans.extend(_law_form_spans(text, b))  # repair of round 2 (law_french S3, S6, S7)
     spans.extend(_nhs_spans(text, b))  # v0.4.5 (legal)

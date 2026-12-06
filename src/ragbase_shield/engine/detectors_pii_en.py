@@ -57,8 +57,11 @@ def _shared(name: str):
 
 
 _digit_run_starts = _shared("_digit_run_starts")
+_digit_run_info = _shared("_digit_run_info")
 _scan_at_stems = _shared("_scan_at_stems")
 _scan_at_digit_runs = _shared("_scan_at_digit_runs")
+_low_text = _shared("_low_text")
+_all_finds = _shared("_all_finds")
 _US_STATE_NAMES = _shared("_US_STATE_NAMES")
 _en_county = _shared("_en_county")
 _en_street_refused = _shared("_en_street_refused")
@@ -460,37 +463,90 @@ _LABEL_ABBREVIATIONS = frozenset({"ref", "refs", "no", "nos", "nr", "num", "tel"
                                   "docs", "ext", "id", "ids"})
 
 
+_ALPHA_DIGIT_RE = re.compile(r"[A-Z]\d|\d[A-Z]")
+_FIVE_DIGITS_RE = re.compile(r"\d{5}")
+_UPPER_CHAR_RE = re.compile(r"[A-ZÀ-Þ]")
+_TWO_UPPER_RE = re.compile(r"[A-Z]{2}")
+
+
 def find_code_tokens(text: str) -> Iterator[Candidate]:
     """Rule 2: codes of capitals and digits (see the module notes)."""
-    if not any(c.isdigit() for c in text):
+    dinfo = _digit_run_info(text)
+    if dinfo is not None:
+        if not dinfo.starts:
+            return
+    elif not any(c.isdigit() for c in text):
         return
-    for m in _CODE_RE.finditer(text):
-        if len(m.group()) >= 8 and _code_ok(m.group(), text, m.start()):
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
-    for m in _HASH_CODE_RE.finditer(text):
-        v = m.group()
-        if (len(v) in (6, 8) and re.fullmatch(r"[0-9A-F]+", v)) or not _code_ok(v, text, m.start()):
-            continue  # "#FF5733": a colour
-        yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
-    pos = 0
-    while True:
-        m = _CHAIN_CODE_RE.search(text, pos)
-        if m is None:
-            break
-        pos = m.end()
-        lead = _LEAD_LETTERS_RE.match(m.group())
-        if lead and lead.group("sep").strip() == "" and _label_letters(lead.group("w")):
-            # "REF 701015 J9 999": the first word is a word of the sentence or a label, the code starts after it
-            pos = m.start() + lead.end()
+    n_text = len(text)
+    if dinfo is None or dinfo.max_ad_tok >= 6:
+        ad_wins: list[list[int]] = []
+        if dinfo is not None:
+            for p in dinfo.ad_positions:
+                ws = max(0, p - 26)
+                we = min(n_text, p + 26)
+                if ad_wins and ws <= ad_wins[-1][1]:
+                    if we > ad_wins[-1][1]:
+                        ad_wins[-1][1] = we
+                else:
+                    ad_wins.append([ws, we])
+        else:
+            for am in _ALPHA_DIGIT_RE.finditer(text):
+                ws = max(0, am.start() - 26)
+                we = min(n_text, am.end() + 26)
+                if ad_wins and ws <= ad_wins[-1][1]:
+                    if we > ad_wins[-1][1]:
+                        ad_wins[-1][1] = we
+                else:
+                    ad_wins.append([ws, we])
+        if ad_wins:
+            if dinfo is None or dinfo.max_ad_tok >= 8:
+                for ws, we in ad_wins:
+                    for m in _CODE_RE.finditer(text, ws, we):
+                        if len(m.group()) >= 8 and _code_ok(m.group(), text, m.start()):
+                            yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
+            if "#" in text:
+                for ws, we in ad_wins:
+                    for m in _HASH_CODE_RE.finditer(text, ws, we):
+                        v = m.group()
+                        if (len(v) in (6, 8) and re.fullmatch(r"[0-9A-F]+", v)) or not _code_ok(v, text, m.start()):
+                            continue  # "#FF5733": a colour
+                        yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
+    # Every valid _chain_code_ok match holds a pure-digit part of at least 5 digits AND at least 2 uppercase
+    # letters within ~70 chars, so skipping windows without 2 uppercase letters avoids scanning phone-heavy logs.
+    chain_wins: list[list[int]] = []
+    five_iter = dinfo.five_runs if dinfo is not None else ((dm.start(), dm.end()) for dm in _FIVE_DIGITS_RE.finditer(text))
+    for ds, de in five_iter:
+        ws = max(0, ds - 75)
+        we = min(n_text, de + 75)
+        u1 = _UPPER_CHAR_RE.search(text, ws, we)
+        if u1 is None or _UPPER_CHAR_RE.search(text, u1.end(), we) is None:
             continue
-        if _chain_code_ok(m.group(), m.group("sep")):
-            if not _product_before(text, m.start()):
-                yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code_chain")
-        elif lead:
-            pos = m.start() + lead.end()  # the letters are no part of a code: read the groups after them
-    for m in _scan_at_digit_runs(_NINO_GROUPS_RE, text, (3,)):  # two letters and a space before the digits
-        if det.nino_valid(m.group().replace("\u00a0", " ").replace("\u202f", " ")):
-            yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_nino_groups")
+        if chain_wins and ws <= chain_wins[-1][1]:
+            if we > chain_wins[-1][1]:
+                chain_wins[-1][1] = we
+        else:
+            chain_wins.append([ws, we])
+    for ws, we in chain_wins:
+        pos = ws
+        while pos < we:
+            m = _CHAIN_CODE_RE.search(text, pos, we)
+            if m is None:
+                break
+            pos = m.end()
+            lead = _LEAD_LETTERS_RE.match(m.group())
+            if lead and lead.group("sep").strip() == "" and _label_letters(lead.group("w")):
+                # "REF 701015 J9 999": the first word is a word of the sentence or a label, the code starts after it
+                pos = m.start() + lead.end()
+                continue
+            if _chain_code_ok(m.group(), m.group("sep")):
+                if not _product_before(text, m.start()):
+                    yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code_chain")
+            elif lead:
+                pos = m.start() + lead.end()  # the letters are no part of a code: read the groups after them
+    if _TWO_UPPER_RE.search(text):
+        for m in _scan_at_digit_runs(_NINO_GROUPS_RE, text, (3,)):  # two letters and a space before the digits
+            if det.nino_valid(m.group().replace("\u00a0", " ").replace("\u202f", " ")):
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_nino_groups")
 
 
 # ---------------------------------------------------------------------------
@@ -516,13 +572,16 @@ _CUE_RE = re.compile(
     r"[   \-](?:at|on))"
     r"|(?P<zip>zip(?:[   \-‑]?code)?(?:[   ]+(?:area|district|zone))?|postal[   \-‑]code|postal[   ](?:region|area|district|zone)|post[   \-‑]?code|pin[   \-‑]?code|eircode)"
     r")(?![\w])")
-# the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one)
-_CUE_STEMS = ("passport", "driv", "licen", "dl", "national", "citizen", "voter", "resident", "government", "state",
-              "personal", "student", "employee", "staff", "member", "patient", "military", "id", "aadha", "pan",
-              "nric", "cnic", "nic", "dni", "nie", "curp", "rfc", "tax", "tin", "tfn", "ein", "utr", "nif", "gstin",
-              "itin", "social", "ssn", "sin", "nin", "medicare", "health", "credit", "debit", "bank", "payment",
-              "visa", "master", "amex", "card", "ending", "ends", "phone", "tel", "mobile", "cell", "fax", "whats",
-              "hotline", "helpline", "contact", "call", "reach", "zip", "postal", "post", "pin", "eircode")
+# the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one);
+# case-sensitive (?-i:...) acronyms stay in _CUE_CASED_STEMS so lowercase words like "said"/"paid"/"tin" never fire.
+_CUE_STEMS = ("passport", "driv", "licen", "national", "citizen", "voter", "resident", "government", "state",
+              "personal", "student", "employee", "staff", "member", "patient", "military", "id card", "id-card",
+              "id\u00a0card", "id\u202fcard", "identity", "identification", "aadha", "tax", "social", "medicare",
+              "health", "credit", "debit", "bank", "payment", "visa", "master", "amex", "card", "ending", "ends",
+              "phone", "tel", "mobile", "cell", "fax", "whats", "hotline", "helpline", "contact", "call", "reach",
+              "zip", "post", "pin", "eircode")
+_CUE_CASED_STEMS = ("DL", "ID", "PAN", "NRIC", "CNIC", "NIC", "DNI", "NIE", "CURP", "RFC", "TIN", "TFN", "EIN",
+                    "UTR", "NIF", "GSTIN", "ITIN", "SSN", "SIN", "NIN")
 _GAP_RE = re.compile(
     r"(?i)(?:[ \t  ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?|num|is|was|of|reads?|reading|ending|in|with|on|"
     r"file|as|at|provided|given|below|card|details?|records?|reference|ref|area|region)\b\.?)){0,4}[ \t  ]*")
@@ -589,15 +648,20 @@ _CUE_AFTER_RE = re.compile(
     + r"(?:security|insurance)" + _SP + r"(?:number|no)|licen[cs]e" + _SP + r"(?:number|no))\b)")
 
 
+_CUE_AFTER_SUBS = ("licen", "passport", "card", "national", "tax", "social", "insurance")
+
+
 def find_cued_values(text: str) -> Iterator[Candidate]:
     """Rule 3: the value after a label word (see the module notes)."""
     if not any(c.isdigit() for c in text) and not _DOC_LETTERS_CUE_RE.search(text):
         return  # with no digit only a code of capital letters after a document word can be found
-    for m in _CUE_AFTER_RE.finditer(text):
-        v = m.group("v")
-        if v.isdigit() or _code_ok(v, text, m.start()):
-            yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
-    for m in _scan_at_stems(_CUE_RE, text, _CUE_STEMS):
+    low_text = _low_text(text)
+    if any(s in low_text for s in _CUE_AFTER_SUBS):
+        for m in _CUE_AFTER_RE.finditer(text):
+            v = m.group("v")
+            if v.isdigit() or _code_ok(v, text, m.start()):
+                yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
+    for m in _scan_at_stems(_CUE_RE, text, _CUE_STEMS, _CUE_CASED_STEMS):
         g = (_ZIP_GAP_RE if m.group("zip") else _GAP_RE).match(text, m.end())
         p = g.end() if g else m.end()
         if p - m.end() > 30:
@@ -714,11 +778,17 @@ def _street_before_state(text: str, start: int) -> bool:
 def find_postcodes(text: str) -> Iterator[Candidate]:
     """Rule 4: full UK and Canadian post codes alone, the Australian post code after its state (see the module
     notes)."""
-    if not any(c.isdigit() for c in text):
+    dinfo = _digit_run_info(text)
+    if dinfo is not None:
+        if not dinfo.starts:
+            return
+    elif not any(c.isdigit() for c in text):
         return
-    for rx, name in ((_UK_POSTCODE_RE, "pii_postcode_uk"), (_CA_POSTCODE_RE, "pii_postcode_ca")):
-        for m in rx.finditer(text):
-            yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, name)
+    if (dinfo.max_ad_tok >= 2 if dinfo is not None else _ALPHA_DIGIT_RE.search(text)) or "GIR" in text:
+        for m in _scan_at_digit_runs(_UK_POSTCODE_RE, text, (1, 2, 3, 4)):
+            yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, "pii_postcode_uk")
+        for m in _scan_at_digit_runs(_CA_POSTCODE_RE, text, (1,)):
+            yield Candidate(m.start(), m.end(), "ADDRESS", True, _PRI, "pii_postcode_ca")
     if any(st in text for st in _AU_STATE_MARKS):  # speed: most texts hold no state of Australia
         seen_au: set[int] = set()
         for m in _AU_TOWN_PC_RE.finditer(text):
@@ -731,19 +801,24 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
             if _EN_YEAR_RE.fullmatch(m.group("pc")) and not _street_before_state(text, m.start()):
                 continue
             yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_postcode_au")
-    for rx, name in ((_TOWN_DASH_PIN_RE, "pii_town_pin"), (_TOWN_BRACKET_PC_RE, "pii_town_bracket_pc")):
-        for m in rx.finditer(text):
+    if "-" in text or "–" in text or "—" in text:
+        for m in _TOWN_DASH_PIN_RE.finditer(text):
+            if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
+                continue
+            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_pin")
+    if "(" in text:
+        for m in _TOWN_BRACKET_PC_RE.finditer(text):
             if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
                 continue
             if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-Z]\d[A-Z]", m.group("pc")) \
                     and m.group("town").lower() not in _town_places():
                 continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; a UK district needs a known town
-            if rx is _TOWN_BRACKET_PC_RE and m.group("pc").isdigit() and _person_word(text, m):
+            if m.group("pc").isdigit() and _person_word(text, m):
                 # "<Surname> (482211)": the number of a person (staff, member, file), not a post code. It is
                 # masked as an identifier; the kind ADDRESS needs a town
                 yield Candidate(m.start("pc"), m.end("pc"), "ID_CODE", True, _PRI, "pii_name_bracket_number")
                 continue
-            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, name)
+            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_bracket_pc")
 
 
 # ---------------------------------------------------------------------------
@@ -940,7 +1015,8 @@ def _tail(text: str, e: int) -> int:
     return z.end() if z else e
 
 
-def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, route: bool = True) -> bool:
+def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, route: bool = True,
+               tail_end: int = -1) -> bool:
     """The street ``text[ss:se]`` (house number at ``start`` when ``num``) passes the English street guards of the
     shared detectors: no court or citation ("12 High Court", "[2019] UKSC 41 The Supreme Court", "Schedule 2 Crown
     Court"), no weak street word without a town or a cue ("7 Percent Rise", "4 July Parade"), no year without a town
@@ -949,7 +1025,8 @@ def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, rout
     tm = _TYPE_AT_END_RE.search(street)
     type_ = tm.group().split()[0] if tm else ""
     name = street[:tm.start()].strip() if tm else street
-    tail_end = _tail(text, end)
+    if tail_end < 0:
+        tail_end = _tail(text, end)
     if _en_street_refused(text, start, name, type_, ss + (tm.start() + len(type_) if tm else len(street))):
         return False
     if _en_weak_street(text, start, name, type_.rstrip("."), end, tail_end):
@@ -964,20 +1041,27 @@ def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, rout
 
 _CAP_WORD_RE = re.compile(r"[A-Z][a-zéèêëàâôûüçîï]{1,11}")
 _STREET_TYPE_SET = frozenset(_STREET_TYPES)
+_STRONG_TYPE_SET = frozenset({
+    "Road", "Rd", "Street", "Lane", "Ln", "Avenue", "Ave", "Drive", "Boulevard", "Blvd", "Highway", "Hwy",
+    "Expressway", "Freeway", "Parkway", "Marg", "Crescent", "Terrace", "Trail", "Bypass", "Turnpike",
+})
 _TYPE_FIRST_SET = frozenset({"Rue", "Chemin", "Rang", "Allée", "Impasse", "Côte", "Montée", "Ruelle", "Sentier",
                              "Calle", "Avenida", "Strada", "Viale", "Corso", "Via"})
 
 
-def _anchors(text: str) -> tuple[list[int], list[int]]:
-    """The positions of the street words and of the street words written first (one C scan of capitalised words)."""
-    types, firsts = [], []
+def _anchors(text: str) -> tuple[list[int], list[int], list[int]]:
+    """The positions of the street words, strong street words and street words written first."""
+    types, strong_types, firsts = [], [], []
     for m in _CAP_WORD_RE.finditer(text):
         w = m.group()
         if w in _STREET_TYPE_SET:
-            types.append(m.start())
+            pos = m.start()
+            types.append(pos)
+            if w in _STRONG_TYPE_SET:
+                strong_types.append(pos)
         elif w in _TYPE_FIRST_SET:
             firsts.append(m.start())
-    return types, firsts
+    return types, strong_types, firsts
 
 
 def _near(rx: "re.Pattern[str]", text: str, anchors: list[int], before: int, after: int):
@@ -996,84 +1080,111 @@ def _near(rx: "re.Pattern[str]", text: str, anchors: list[int], before: int, aft
             yield m
 
 
+_HAS_DIGIT_RE = re.compile(r"\d")
+_PO_BOX_PROBES = ("Box", "BOX", "Bag", "BAG", "POB")
+_RURAL_ROAD_PROBES = ("Range", "Township", "Concession", "County", "Rural", "Side", "Service", "Sideroad", "RR")
+_RURAL_ROAD_GATE_RE = re.compile(r"(?:Road|Rd|Route|Rte|Concession|Sideroad|RR)[ \u00a0\u202f]+#?\d")
+_NUM_ROAD_GATE_RE = re.compile(r"(?:Road|Rd|Highway|Hwy|Route|Rte|Line)[ \u00a0\u202f]+#?\d")
+_FIELD_SHORT_STEMS = ("street", "building")
+
+
 def find_address_lines(text: str) -> Iterator[Candidate]:
     """Rule 5: street lines with their town and post code (see the module notes)."""
     pr = _PRI
-    types, firsts = _anchors(text)
+    types, strong_types, firsts = _anchors(text)
     if any(c.isdigit() for c in text):
-        for m in _NUM_FIRST_RE.finditer(text):
-            if not _street_ok(text, m.start(), m.start("street"), m.end("street"), m.group("num"), m.end()):
-                continue
-            yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street")
-        for m in _near(_STREET_FIRST_RE, text, types, 90, 40):
-            if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end("street")):
-                continue
-            end = _tail(text, m.end())
-            link = text[m.end("street"):m.start("num")]
-            if any(c.isalpha() for c in link):
-                # "Kettlewick Street No. 58": two codes, the word "No." stays readable
-                yield Candidate(m.start("street"), m.end("street"), "ADDRESS", True, pr, "pii_street_num")
-                yield Candidate(m.start("num"), end, "ADDRESS", True, pr, "pii_street_num")
-            else:
-                yield Candidate(m.start(), end, "ADDRESS", True, pr, "pii_street_num")
-        if "Box" in text or "BOX" in text or "Bag" in text or "BAG" in text or "POB" in text:
-            for m in _PO_BOX_RE.finditer(text):
+        if types:
+            for m in _near(_NUM_FIRST_RE, text, types, 120, 50):
+                tail_end = _tail(text, m.end())
+                if not _street_ok(text, m.start(), m.start("street"), m.end("street"), m.group("num"), m.end(),
+                                  tail_end=tail_end):
+                    continue
+                yield Candidate(m.start(), tail_end, "ADDRESS", True, pr, "pii_street")
+            types_after_digit = [p for p in types if _HAS_DIGIT_RE.search(text, p, p + 48)]
+            if types_after_digit:
+                for m in _near(_STREET_FIRST_RE, text, types_after_digit, 90, 40):
+                    if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end("street")):
+                        continue
+                    end = _tail(text, m.end())
+                    link = text[m.end("street"):m.start("num")]
+                    if any(c.isalpha() for c in link):
+                        # "Kettlewick Street No. 58": two codes, the word "No." stays readable
+                        yield Candidate(m.start("street"), m.end("street"), "ADDRESS", True, pr, "pii_street_num")
+                        yield Candidate(m.start("num"), end, "ADDRESS", True, pr, "pii_street_num")
+                    else:
+                        yield Candidate(m.start(), end, "ADDRESS", True, pr, "pii_street_num")
+        po_anchors = sorted({i for w in _PO_BOX_PROBES if w in text for i in _all_finds(text, w)})
+        if po_anchors:
+            for m in _near(_PO_BOX_RE, text, po_anchors, 20, 30):
                 yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_po_box")
-        for m in _RURAL_ROAD_RE.finditer(text):
-            e = _tail(text, m.end())
-            if e > m.end() or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
-                yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_rural_road")
-        for m in _NUMBERED_ROAD_RE.finditer(text):
-            e = _tail(text, m.end())
-            if e > m.end():
-                yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_numbered_road")
-        for m in _near(_STREET_NUM_AFTER_RE, text, types, 100, 40):
-            if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False):
-                continue
-            yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_num_after")
+        if any(w in text for w in _RURAL_ROAD_PROBES):
+            rural_anchors = [gm.start() for gm in _RURAL_ROAD_GATE_RE.finditer(text)]
+            if rural_anchors:
+                for m in _near(_RURAL_ROAD_RE, text, rural_anchors, 24, 30):
+                    e = _tail(text, m.end())
+                    if e > m.end() or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
+                        yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_rural_road")
+        if types or "Route" in text or "Rte" in text:
+            num_road_anchors = [gm.start() for gm in _NUM_ROAD_GATE_RE.finditer(text)]
+            if num_road_anchors:
+                for m in _near(_NUMBERED_ROAD_RE, text, num_road_anchors, 24, 30):
+                    e = _tail(text, m.end())
+                    if e > m.end():
+                        yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_numbered_road")
+        if types and types_after_digit:
+            for m in _near(_STREET_NUM_AFTER_RE, text, types_after_digit, 100, 40):
+                tail_end = _tail(text, m.end())
+                if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False,
+                                  tail_end=tail_end):
+                    continue
+                yield Candidate(m.start(), tail_end, "ADDRESS", True, pr, "pii_street_num_after")
         for m in _scan_at_stems(_BUILDING_NUM_RE, text, _BUILDING_STEMS):
             e = _tail(text, m.end())
             if not m.group("mark").strip() and e == m.end() \
                     and not _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
                 continue  # "Unit 14 is let on a lease", "Infusion Suite 6C": a unit word alone is no address
             yield Candidate(m.start("num"), e, "ADDRESS", True, pr, "pii_building_num")
-    for m in _near(_PLACE_WORD_STREET_RE, text, types, 100, 30):
-        words = re.findall(r"[A-Za-zÀ-ɏ'’\-]+", m.group("street"))[:-1]
-        if not any(not _dictionary_word(w.lower().strip("'’-")) and w.lower() not in _english_words() for w in words):
-            continue  # "on Main Street", "at the Market Road": a street of English words could be anywhere
-        yield Candidate(m.start("street"), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_place")
+    if strong_types:
+        for m in _near(_PLACE_WORD_STREET_RE, text, strong_types, 100, 30):
+            words = re.findall(r"[A-Za-zÀ-ɏ'’\-]+", m.group("street"))[:-1]
+            if not any(not _dictionary_word(w.lower().strip("'’-")) and w.lower() not in _english_words() for w in words):
+                continue  # "on Main Street", "at the Market Road": a street of English words could be anywhere
+            yield Candidate(m.start("street"), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_place")
     for m in _near(_TYPE_FIRST_RE, text, firsts, 12, 120):
         if m.group("pre") or m.group("num") or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
             yield Candidate(m.start(), _tail(text, m.end()), "ADDRESS", True, pr, "pii_street_type_first")
-    for m in _scan_at_stems(_FIELD_RE, text, _FIELD_STEMS):
-        if _NOT_POSTAL_BEFORE_RE.search(text, max(0, m.start() - 10), m.start()):
-            continue  # "e-mail address:", "IP address:": not a postal address
-        p = m.end()
-        end = len(text)
-        for f in _FIELD_END_RE.finditer(text, p):
-            if text[f.start():f.start() + 1] == "." and _ABBREV_DOT_RE.search(text, max(p, f.start() - 4),
-                                                                              f.start()):
-                continue  # "12 St. John's Road": the dot of an abbreviation
-            end = f.start()
-            break
-        cut = _FIELD_LABEL_INSIDE_RE.search(text, p, end)
-        if cut:
-            end = cut.start()  # "Address: 12 Quillfern Road, Dunbrook - ZIP 99999": the label word stays readable
-        value = text[p:end].rstrip(" ,   –—-")
-        if not value or len(value) > 90 or not value[:1].isalnum():
-            continue
-        label = m.group("label").lower()
-        if label.startswith("building"):
-            n = re.match(r"\d{1,6}[A-Za-z]?(?![\w])", value)
-            if n:
-                yield Candidate(p, p + n.end(), "ADDRESS", True, pr, "pii_field_building")
-            continue
-        if label.startswith("street") and not label.endswith("address"):
-            if re.fullmatch(r"(?:" + _CAP + _SP + r"*){1,6}", value) and value[:1].isupper():
-                yield Candidate(p, p + len(value), "ADDRESS", True, pr, "pii_field_street")
-            continue
-        if any(c.isdigit() for c in value) and value[:1].isalnum():
-            yield Candidate(p, p + len(value), "ADDRESS", True, pr, "pii_field_address")
+    low = _low_text(text)
+    if (":" in text or "-" in text or "–" in text) and ("address" in low or "street" in low or "building" in low):
+        field_stems = _FIELD_STEMS if "address" in low else _FIELD_SHORT_STEMS
+        for m in _scan_at_stems(_FIELD_RE, text, field_stems):
+            if _NOT_POSTAL_BEFORE_RE.search(text, max(0, m.start() - 10), m.start()):
+                continue  # "e-mail address:", "IP address:": not a postal address
+            p = m.end()
+            end = len(text)
+            for f in _FIELD_END_RE.finditer(text, p):
+                if text[f.start():f.start() + 1] == "." and _ABBREV_DOT_RE.search(text, max(p, f.start() - 4),
+                                                                                  f.start()):
+                    continue  # "12 St. John's Road": the dot of an abbreviation
+                end = f.start()
+                break
+            cut = _FIELD_LABEL_INSIDE_RE.search(text, p, end)
+            if cut:
+                end = cut.start()  # "Address: 12 Quillfern Road, Dunbrook - ZIP 99999": the label word stays readable
+            value = text[p:end].rstrip(" ,   –—-")
+            if not value or len(value) > 90 or not value[:1].isalnum():
+                continue
+            label = m.group("label").lower()
+            if label.startswith("building"):
+                n = re.match(r"\d{1,6}[A-Za-z]?(?![\w])", value)
+                if n:
+                    yield Candidate(p, p + n.end(), "ADDRESS", True, pr, "pii_field_building")
+                continue
+            if label.startswith("street") and not label.endswith("address"):
+                if re.fullmatch(r"(?:" + _CAP + _SP + r"*){1,6}", value) and value[:1].isupper():
+                    yield Candidate(p, p + len(value), "ADDRESS", True, pr, "pii_field_street")
+                continue
+            if any(c.isdigit() for c in value) and value[:1].isalnum():
+                yield Candidate(p, p + len(value), "ADDRESS", True, pr, "pii_field_address")
 
 
 # ---------------------------------------------------------------------------

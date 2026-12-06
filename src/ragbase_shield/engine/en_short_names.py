@@ -401,24 +401,16 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
     initials = 0
     upper: Optional[bool] = None  # the run is written in capitals (read at its first word)
 
-    def word_at(q: int):
-        """The word at ``q`` and how it is written (None when no word of the run's writing starts there)."""
-        if upper is not True:
-            m = _WORD_RE.match(text, q)
-            if m:
-                return m, False
-        if caps and upper is not False:
-            m = _CAPS_WORD_RE.match(text, q)
-            if m:
-                return m, True
-        return None
-
-    def ok(m, in_caps: bool) -> bool:
-        return _caps_name_like(m.group()) if in_caps else name_like(m.group())
-
     while n < max_words:
-        w = word_at(p)
-        if not w:
+        m = None
+        in_caps = False
+        if upper is not True:
+            m = _WORD_RE.match(text, p)
+        if m is None and caps and upper is not False:
+            m = _CAPS_WORD_RE.match(text, p)
+            if m is not None:
+                in_caps = True
+        if m is None:
             # no word here: an initial ("K. Thistlewood", "Kaverion J. Thistlewood", "Kaverion J Thistlewood")
             im = None
             if initials < 3:
@@ -429,17 +421,25 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
             if g is None and text[im.end() - 1] != ".":
                 break
             q = g.end() if g else im.end()
-            nxt = word_at(q)
-            if _INITIAL_DOT_RE.match(text, q) or (nxt and (ok(*nxt) or (loose and n and not nxt[1]
-                                                                    and _surname_slot(nxt[0].group())))):
+            nxt_m = _WORD_RE.match(text, q) if upper is not True else None
+            nxt_caps = False
+            if nxt_m is None and caps and upper is not False:
+                nxt_m = _CAPS_WORD_RE.match(text, q)
+                if nxt_m is not None:
+                    nxt_caps = True
+            if _INITIAL_DOT_RE.match(text, q) or (
+                nxt_m is not None and (
+                    (_caps_name_like(nxt_m.group()) if nxt_caps else name_like(nxt_m.group()))
+                    or (loose and n and not nxt_caps and _surname_slot(nxt_m.group()))
+                )
+            ):
                 initials += 1
                 p = q
                 continue
             if n and text[im.end() - 1] == "." and _INITIAL_END_RE.match(text, im.end()):
                 e = im.end()  # "Thistlewood, Kaverion J." at the end of a field: the initial closes the name
             break
-        m, in_caps = w
-        if not ok(m, in_caps):
+        if not (_caps_name_like(m.group()) if in_caps else name_like(m.group())):
             if loose and n and not in_caps and _surname_slot(m.group()):
                 n += 1
                 e = m.end()
@@ -538,16 +538,32 @@ _WORD_BEFORE_COLON_RE = re.compile(r"([A-Za-z]+)[   ]*(?:\([^)\n]{1,20}\)[  
 def _field_matches(text: str):
     """The matches of ``_FIELD_RE``, tried only at the 60 characters before each colon that follows a label word
     (speed)."""
+    if ":" not in text and "=" not in text:
+        return
     last = -1
+    n_text = len(text)
     for c in _COLON_RE.finditer(text):
-        w = _WORD_BEFORE_COLON_RE.search(text, max(0, c.start() - 32), c.start())
-        if w is None or w.group(1).lower() not in _LABEL_LAST:
+        cs = c.start()
+        if cs == 0:
             continue
-        lo = max(last, c.start() - 60, 0)
-        m = _FIELD_RE.search(text, lo, min(len(text), c.end() + 40))
-        while m is not None and m.end() <= c.start():
-            m = _FIELD_RE.search(text, m.end(), min(len(text), c.end() + 40))
-        if m is not None and m.start() <= c.start() < m.end():
+        prev = text[cs - 1]
+        if prev.isdigit():
+            continue  # timestamps like "10:32" cannot end a label word
+        if prev.isascii() and prev.isalpha():
+            k = cs - 1
+            while k > 0 and text[k - 1].isascii() and text[k - 1].isalpha():
+                k -= 1
+            if text[k:cs].lower() not in _LABEL_LAST:
+                continue
+        else:
+            w = _WORD_BEFORE_COLON_RE.search(text, max(0, cs - 32), cs)
+            if w is None or w.group(1).lower() not in _LABEL_LAST:
+                continue
+        lo = max(last, cs - 60, 0)
+        m = _FIELD_RE.search(text, lo, min(n_text, c.end() + 40))
+        while m is not None and m.end() <= cs:
+            m = _FIELD_RE.search(text, m.end(), min(n_text, c.end() + 40))
+        if m is not None and m.start() <= cs < m.end():
             last = m.end()
             yield m
 
@@ -570,13 +586,35 @@ _BY_RE = re.compile(
 _BY_AT_RE = re.compile(r"(?i)(?<=[   ])by[   ]+(?=[A-Z(mo])")
 
 
+_BY_LAST_WORDS = frozenset("""
+led authored written signed prepared chaired submitted overseen curated drafted presented hosted organised organized
+moderated facilitated coordinated conducted reviewed approved edited compiled issued endorsed narrated illustrated
+photographed interviewed taught delivered verified certified witnessed attested supervised managed founded created
+designed developed translated recorded reported requested initiated proposed nominated recommended referred introduced
+invited contacted accompanied assisted represented sent shared posted uploaded filed completed filled headed run
+guided mentored coached trained treated examined seen off countersigned coauthored cosigned co-authored co-signed
+spearheaded championed inspired commissioned sponsored funded backed handwritten hand-written penned composed
+performed sung played directed produced starring
+""".split())
+
+
 def _by_matches(text: str):
-    """The matches of ``_BY_RE``, tried only where " by " stands before a capital (speed: one C scan)."""
+    """The matches of ``_BY_RE``, tried only where " by " stands after a known authorship verb before a capital."""
+    n_text = len(text)
     for b in _BY_AT_RE.finditer(text):
-        m = _BY_RE.search(text, max(0, b.start() - 40), b.end() + 30)
-        while m is not None and m.end() <= b.start():
-            m = _BY_RE.search(text, m.end(), b.end() + 30)
-        if m is not None and m.start() <= b.start() < m.end():
+        bs = b.start()
+        j = bs
+        while j > 0 and text[j - 1] in " \u00a0\u202f":
+            j -= 1
+        k = j
+        while k > 0 and (text[k - 1].isalpha() or text[k - 1] == "-"):
+            k -= 1
+        if text[k:j].lower() not in _BY_LAST_WORDS:
+            continue
+        m = _BY_RE.search(text, max(0, bs - 40), min(n_text, b.end() + 30))
+        while m is not None and m.end() <= bs:
+            m = _BY_RE.search(text, m.end(), min(n_text, b.end() + 30))
+        if m is not None and m.start() <= bs < m.end():
             yield m
 
 
@@ -584,6 +622,11 @@ def _by_matches(text: str):
 # pattern is tried only at the words that hold one, ``detectors._scan_at_stems``)
 _SIGNOFF_STEMS = ("regards", "wishes", "sincerely", "yours", "respectfully", "cordially", "cheers", "thank", "best",
                   "warm", "love", "take", "with", "gratefully", "all", "until", "signed", "many", "kind")
+_SIGNOFF_STEMS_ASCII = ("regards", "wishes", "sincerely", "yours", "respectfully", "cordially", "cheers", "thank",
+                        "best", "warm regards", "warm wishes", "warmest", "warm and", "warmly", "love", "take care",
+                        "with kind", "with warm", "with best", "with gratitude", "gratefully", "all the best",
+                        "until next", "signed", "many regards", "many wishes", "many thanks", "kind regards",
+                        "kind wishes", "kindest")
 _GREET_STEMS = ("Dear", "Hello", "Hi", "Hey", "Greetings", "Good", "Welcome", "Congrat", "Thank", "Many")
 
 
@@ -660,8 +703,8 @@ _SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[   ]+(?=[A-Z])")
 # a speaker after the date or the time stamp of a chat export ("11/02/2026 Kaverion Thistlewood (10:32 AM): ...",
 # "2nd March 2026 Kaverion Thistlewood: '...'", "2026-03-02T10:32:00 Kaverion: '...'")
 _SPEAKER_STAMP_RE = re.compile(
-    r"(?:\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[T \xa0\u202f]\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?Z?)?|"
-    r"\d{1,2}(?:st|nd|rd|th)?[ \xa0\u202f][A-Z][a-z]{2,8}[ \xa0\u202f]\d{4}|\d{1,2}:\d{2}(?::\d{2})?(?:[ \xa0\u202f]?[AaPp][Mm])?)"
+    r"\d{1,2}(?:(?:\d{0,2}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[T \xa0\u202f]\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?Z?)?)|"
+    r"(?:st|nd|rd|th)?[ \xa0\u202f][A-Z][a-z]{2,8}[ \xa0\u202f]\d{4}|:\d{2}(?::\d{2})?(?:[ \xa0\u202f]?[AaPp][Mm])?)"
     r"[ \xa0\u202f,\-–]+(?=[A-Z])")
 _SPEECH_AFTER_RE = re.compile(
     r"(?P<br>[   ]*\([^)\n]{1,30}\))?(?P<at>[   ]*@[   ]*\d{1,2}:\d{2}(?::\d{2})?(?:[   ]?[AaPp][Mm])?)?[   ]*(?:(?P<colon>:)[   ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[   ])(?P<verb>wrote|writes|said|says|"
@@ -681,18 +724,27 @@ _CONTACT_BRACKET_RE = re.compile(
     r"ext|employee|staff|badge|passport|licen[cs]e)\b")
 
 
+_SELF_STEMS_ASCII = ("my ", "name's", "name’s", "i am", "i'm", "i’m", "this is", "call me", "signed", "undersigned")
+_SELF_STEMS_LOOSE = ("my", "name", "i ", "i\u00a0", "i\u202f", "i'm", "i’m", "this", "call", "signed", "undersigned")
+_CONTACT_SUBS = ("mail", "phone", "tel", "mobile", "cell", "age", "dob", "d.o.b", "born", "id", "ssn", "contact",
+                 "ext", "employee", "staff", "badge", "passport", "licen")
+
+
 def _spans(text: str) -> Iterator[tuple[int, int, str]]:
+    low_text = _det().low_text(text)
     # 1. greetings
     for m in _scan_at_stems(_GREET_RE, text, (), _GREET_STEMS):
         r = _run(text, m.end(), 3, loose=True, caps=True)
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
-    for m in _DEAR_ANY_RE.finditer(text):
-        r = _run(text, m.end(), 3, loose=True)
-        if r and _ends_clean(text, r[1]):
-            yield r[0], r[1], "short_greeting"
+    if "dear" in low_text:
+        for m in _DEAR_ANY_RE.finditer(text):
+            r = _run(text, m.end(), 3, loose=True)
+            if r and _ends_clean(text, r[1]):
+                yield r[0], r[1], "short_greeting"
     # 2. sign-offs: the name alone on the next line (or before ", role"), or at the end of the same line
-    for m in _scan_at_stems(_SIGNOFF_RE, text, _SIGNOFF_STEMS):
+    signoff_stems = _SIGNOFF_STEMS if ("\u00a0" in text or "\u202f" in text) else _SIGNOFF_STEMS_ASCII
+    for m in _scan_at_stems(_SIGNOFF_RE, text, signoff_stems):
         p = m.end()
         r = _run(text, p, 5, loose=True, caps=True)
         if not r:
@@ -751,11 +803,42 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 yield s, e, "short_by"
     # 5. speakers and writers
     dialogue = None  # read once (:func:`_dialogue`)
-    for rx in (_SPEAKER_RE, _SPEAKER_MID_RE, _SPEAKER_STAMP_RE):
-        for m in rx.finditer(text):
-            if not _SPEECH_NEAR_RE.match(text, m.end()):
+    has_colon = ":" in text
+    n_text = len(text)
+    if has_colon:
+        spk_res = (_SPEAKER_RE, _SPEAKER_MID_RE, _SPEAKER_STAMP_RE) if any(c.isdigit() for c in text) else (_SPEAKER_RE, _SPEAKER_MID_RE)
+    else:
+        spk_res = (_SPEAKER_RE,)
+    for rx in spk_res:
+        colon_only = rx is not _SPEAKER_RE
+        if rx is _SPEAKER_STAMP_RE:
+            if text.count(":") <= 80:
+                # Few colons: search only merged windows before each ":" (same-line colon is required below)
+                c_wins: list[list[int]] = []
+                ci = text.find(":")
+                while ci >= 0:
+                    ws = max(0, ci - 110)
+                    if c_wins and ws <= c_wins[-1][1]:
+                        if ci > c_wins[-1][1]:
+                            c_wins[-1][1] = ci
+                    else:
+                        c_wins.append([ws, ci])
+                    ci = text.find(":", ci + 1)
+                it = (m for ws, we in c_wins for m in rx.finditer(text, ws, we))
+            else:
+                it = _det().scan_at_digit_runs(rx, text)
+        else:
+            it = rx.finditer(text)
+        for m in it:
+            pos = m.end()
+            if colon_only:
+                nl = text.find("\n", pos, min(n_text, pos + 70))
+                lim = nl if nl >= 0 else min(n_text, pos + 70)
+                if text.find(":", pos, lim) < 0:
+                    continue  # _SPEAKER_MID_RE and _SPEAKER_STAMP_RE only yield when a colon follows on the same line
+            elif not _SPEECH_NEAR_RE.match(text, pos):
                 continue  # speed: no colon and no verb of speech in the next words
-            r = _run(text, m.end(), 3, title=True)
+            r = _run(text, pos, 3, title=True)
             if not r or _ORG_AFTER_RE.match(text, r[1]) is not None:
                 continue
             sp = _SPEECH_AFTER_RE.match(text, r[1])
@@ -786,22 +869,44 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 continue  # "Northvale said": one unknown word before a verb may be a company ("X wrote:" is a writer)
             yield r[0], r[1], "short_speaker"
     # 6. self-introductions
-    for rx in (_SELF_RE, _I_COMMA_RE):
-        for m in (rx.finditer(text) if rx is _SELF_RE or "I," in text else ()):
-            r = _run(text, m.end(), 3, caps=rx is _I_COMMA_RE)
+    self_stems = (_SELF_STEMS_LOOSE if ("\u00a0" in text or "\u202f" in text or "  " in text) else _SELF_STEMS_ASCII)
+    for m in _scan_at_stems(_SELF_RE, text, self_stems):
+        r = _run(text, m.end(), 3, caps=False)
+        if not r:
+            continue
+        s, e, n = r
+        if not _ends_clean(text, e) and n < 2:
+            continue
+        if m.group("weak") and n < 2 and s == m.end() \
+                and fold_word(text[s:e]).lower() not in _b().all_first_names:
+            continue  # "This is Kestrel.": one unknown word with no title needs a first name of the lexicon
+        yield s, e, "short_self"
+    if "I," in text:
+        for m in _I_COMMA_RE.finditer(text):
+            r = _run(text, m.end(), 3, caps=True)
             if not r:
                 continue
             s, e, n = r
-            if rx is _I_COMMA_RE and not text.startswith(",", e):
+            if not text.startswith(",", e):
                 continue
-            if rx is _SELF_RE and not _ends_clean(text, e) and n < 2:
-                continue
-            if rx is _SELF_RE and m.group("weak") and n < 2 and s == m.end() \
-                    and fold_word(text[s:e]).lower() not in _b().all_first_names:
-                continue  # "This is Kestrel.": one unknown word with no title needs a first name of the lexicon
             yield s, e, "short_self"
     # 7. e-mail local parts, and a full name before a contact bracket
-    locals_ = [m.group(1).lower() for m in _EMAIL_RE.finditer(text)] if "@" in text else []
+    locals_: list[str] = []
+    if "@" in text:
+        at_wins: list[list[int]] = []
+        at = text.find("@")
+        while at >= 0:
+            ws = max(0, at - 66)
+            we = min(n_text, at + 130)
+            if at_wins and ws <= at_wins[-1][1]:
+                if we > at_wins[-1][1]:
+                    at_wins[-1][1] = we
+            else:
+                at_wins.append([ws, we])
+            at = text.find("@", at + 1)
+        for ws, we in at_wins:
+            for m in _EMAIL_RE.finditer(text, ws, we):
+                locals_.append(m.group(1).lower())
     if locals_:
         locals_ = [loc for loc in locals_ if not _shared_local(loc)]
         # pieces of a local part of two pieces or more ("zarvenka.q", "z.quillfeather"); a one-piece local part
@@ -826,13 +931,18 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     if name_like(given) and (not _plain(given) or given.lower() in _b().all_first_names):
                         place_surnames.add(tail)
         hits: list[list[int]] = []
-        if pieces or ends:
+        want = pieces | ends
+        if want:
+            ascii_only = text.isascii()
+            all_first = _b().all_first_names
             for m in _WORD_RE.finditer(text):
                 w = m.group()
-                low = fold_word(w).lower()
-                if len(low) < 3 or (low not in pieces and low not in ends):
+                if len(w) < 3:
                     continue
-                if low not in place_surnames and (not name_like(w) or (_plain(w) and low not in _b().all_first_names)):
+                low = w.lower() if ascii_only else fold_word(w).lower()
+                if low not in want:
+                    continue
+                if low not in place_surnames and (not name_like(w) or (_plain(w) and low not in all_first)):
                     continue  # "Field" of "field.ops@...": an English word, not a name
                 if hits and _GAP_RE.fullmatch(text, hits[-1][1], m.start()):
                     hits[-1][1] = m.end()  # "Zarvenka Quillfeather": one name, one code
@@ -840,25 +950,26 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     hits.append([m.start(), m.end()])
         for hs, he in hits:
             yield hs, he, "short_email_name"
-    for m in _CONTACT_BRACKET_RE.finditer(text):
-        e = m.start()
-        # walk back over two or three name words that end right before the bracket
-        k = e
-        words = []
-        while len(words) < 3:
-            j = k
-            while j > 0 and text[j - 1] in "   ":
-                j -= 1
-            wm = re.search(_WORD + r"\Z", text[max(0, j - 40):j])
-            if not wm:
-                break
-            ws = j - len(wm.group())
-            if not name_like(wm.group()):
-                break
-            words.append((ws, j))
-            k = ws
-        if len(words) >= 2:
-            yield words[-1][0], words[0][1], "short_contact_name"
+    if ("(" in text or "," in text) and any(s in low_text for s in _CONTACT_SUBS):
+        for m in _CONTACT_BRACKET_RE.finditer(text):
+            e = m.start()
+            # walk back over two or three name words that end right before the bracket
+            k = e
+            words = []
+            while len(words) < 3:
+                j = k
+                while j > 0 and text[j - 1] in "   ":
+                    j -= 1
+                wm = re.search(_WORD + r"\Z", text[max(0, j - 40):j])
+                if not wm:
+                    break
+                ws = j - len(wm.group())
+                if not name_like(wm.group()):
+                    break
+                words.append((ws, j))
+                k = ws
+            if len(words) >= 2:
+                yield words[-1][0], words[0][1], "short_contact_name"
 
 
 _RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[   ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))

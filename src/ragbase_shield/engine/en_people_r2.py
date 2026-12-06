@@ -618,8 +618,18 @@ def _person_value(words: list[str], b, *, one_word_ok: bool, after_rank: bool = 
                for w in caps[:-1])
 
 
+_FORM_LABEL_SUBS = (
+    "name", "known as", "spouse", "husband", "wife", "partner", "child", "son", "daughter",
+    "kin", "emergency", "signatory", "notary",
+)
+_STAFF_GATE_RE = re.compile(r"[A-Z]{2}|[A-Z](?:Ma?c|O['’])[A-Z]")
+
+
 def label_names(text: str) -> list[tuple[int, int]]:
     """PERSON spans of the value of a person form label."""
+    low = text.lower()
+    if not any(w in low for w in _FORM_LABEL_SUBS):
+        return []
     b = _bundle()
     out: list[tuple[int, int]] = []
     for m in _FORM_LABEL_RE.finditer(text):
@@ -845,6 +855,10 @@ def _line_end(text: str, k: int) -> int:
     return len(text) if le < 0 else le
 
 
+_SLOT_FIRST_CHARS = frozenset("abcdefhijlmnoprstuvwABCDEFHIJLMNOPRSTUVW \t>*-\u20220123456789")
+_HOURS_GATE_RE = re.compile(r"\d[ \t]*(?:h|hrs?|hours?)\b")
+
+
 def _slot_matches(text: str) -> list:
     """The matches of ``_SLOT_RE.finditer(text)``, found faster (repair of round 2, B1): the pattern can only
     start at the start of a line or right after ". ", "; " or "/ ", so it is tried there only."""
@@ -858,21 +872,28 @@ def _slot_matches(text: str) -> list:
     out = []
     last = -1
     n = len(text)
+    slot_match = _SLOT_RE.match
+    first_ok = _SLOT_FIRST_CHARS
     for p in sorted(starts):
-        if p < last or p > n:
+        if p < last or p >= n:
             continue
-        m = _SLOT_RE.match(text, p)
+        if text[p] not in first_ok:
+            continue
+        m = slot_match(text, p)
         if m is not None:
             out.append(m)
             last = m.end() if m.end() > p else p + 1
     return out
 
 
-def _staff_groups(text: str) -> list[tuple[str, int, str, bool]]:
+def _staff_groups(text: str, low: Optional[str] = None) -> list[tuple[str, int, str, bool]]:
     """(group, start, source, strong) of every initials group found in a staff place of this text. ``source`` is
     "person" (a slot that only holds people), "mixed" (a slot that may hold a body), "ledger", "action", "signed",
     "hours" or "ref"; ``strong`` is True for a role in brackets ("XX (partner)") or a ledger timekeeper column."""
     out: list[tuple[str, int, str, bool]] = []
+    if low is None:
+        from . import detectors as det
+        low = det.low_text(text)
     for m in _slot_matches(text):
         src = "person" if m.group("person") else "mixed"
         k = m.end()
@@ -897,20 +918,22 @@ def _staff_groups(text: str) -> list[tuple[str, int, str, bool]]:
                 pos = le2 + 1
         for g, s, role in items:
             out.append((g, s, src, bool(role and _ROLE_IN_BRACKETS_RE.search(role))))
-    for h in _ACTION_HEAD_RE.finditer(text):
-        end = h.end()
-        for _ in range(15):
-            if end >= len(text):
-                break
-            start = end + 1 if text[end] == "\n" else end
-            line_end = _line_end(text, start)
-            m = _ACTION_ITEM_RE.match(text, start, line_end)
-            if m is not None:
-                out.append((m.group(1), m.start(1), "action", False))
-                if m.group(2):
-                    out.append((m.group(2), m.start(2), "action", False))
-            end = line_end
-    heads = [m.start() for m in _LEDGER_HEAD_RE.finditer(text)]
+    if any(w in low for w in ("action", "next", "to do", "to-do", "todo", "follow", "task")):
+        for h in _ACTION_HEAD_RE.finditer(text):
+            end = h.end()
+            for _ in range(15):
+                if end >= len(text):
+                    break
+                start = end + 1 if text[end] == "\n" else end
+                line_end = _line_end(text, start)
+                m = _ACTION_ITEM_RE.match(text, start, line_end)
+                if m is not None:
+                    out.append((m.group(1), m.start(1), "action", False))
+                    if m.group(2):
+                        out.append((m.group(2), m.start(2), "action", False))
+                end = line_end
+    heads = ([m.start() for m in _LEDGER_HEAD_RE.finditer(text)]
+             if any(w in low for w in ("date", "time", "wip", "work", "billing", "fee", "professional")) else [])
     if heads:
         for m in _LEDGER_RE.finditer(text):
             i = bisect.bisect_right(heads, m.start()) - 1
@@ -920,21 +943,38 @@ def _staff_groups(text: str) -> list[tuple[str, int, str, bool]]:
             if _ROW_FIGURE_RE.search(text, m.end(), le):
                 out.append((m.group(1), m.start(1), "ledger", True))
     last_start = text.rstrip().rfind("\n") + 1  # the last non-empty line
-    for m in _SIGNED_RE.finditer(text):
+    has_hours = "h" in text and _HOURS_GATE_RE.search(text) is not None
+    signed_from = 0 if ("(" in text and has_hours) else last_start
+    for m in _SIGNED_RE.finditer(text, signed_from):
         k = m.end()
         while k < len(text) and text[k] in " \t":
             k += 1
         if m.start() >= last_start or _HOURS_IN_RE.match(text, k):
             out.append((m.group(1), m.start(1), "signed", False))
-    for rx in (_BRACKETS_RE, _TIME_LINE_RE):
-        for zone in rx.finditer(text):
-            for m in _HOURS_GROUP_RE.finditer(text, zone.start(), zone.end()):
-                out.append((m.group(1), m.start(1), "hours", False))
-    for m in _LETTER_REF_RE.finditer(text):
-        third = bool(m.group("third"))
-        out.append((m.group(1), m.start(1), "ref_spread" if third else "ref", False))
-        if not third:
-            out.append((m.group(2), m.start(2), "ref", False))
+    if has_hours:
+        for rx, ok in ((_BRACKETS_RE, "(" in text),
+                       (_TIME_LINE_RE, ":" in text and ("time" in low or "hours" in low or "units" in low))):
+            if not ok:
+                continue
+            for zone in rx.finditer(text):
+                if "h" not in text[zone.start():zone.end()]:
+                    continue
+                for m in _HOURS_GROUP_RE.finditer(text, zone.start(), zone.end()):
+                    out.append((m.group(1), m.start(1), "hours", False))
+    if "/" in text:
+        pos = 0
+        n_t = len(text)
+        while pos < n_t:
+            nl = text.find("\n", pos)
+            end = n_t if nl < 0 else nl
+            if end - pos <= 80 and "/" in text[pos:end]:
+                m = _LETTER_REF_RE.match(text, pos, end)
+                if m is not None:
+                    third = bool(m.group("third"))
+                    out.append((m.group(1), m.start(1), "ref_spread" if third else "ref", False))
+                    if not third:
+                        out.append((m.group(2), m.start(2), "ref", False))
+            pos = end + 1
     return out
 
 
@@ -955,20 +995,23 @@ def staff_initials(text: str, abbrev: Callable[[str], bool],
     (before a verb, or joined to another staff group), never after a determiner. ``no_spread(g)``: the initials of
     two different known people stay in their slots. Also the initials display name of an e-mail header and a one to
     three letter sign-off before a quoted message. Each span comes with True when it stands in a staff place."""
+    from . import detectors as det
+    low_t = det.low_text(text)
     out: dict[tuple[int, int], tuple[str, bool]] = {}
     counted: set[str] = set()
     spread_only: set[str] = set()
-    for g, s, src, strong in _staff_groups(text):
-        if not (known(g) or strong):
-            if _not_staff(g):
+    if _STAFF_GATE_RE.search(text):
+        for g, s, src, strong in _staff_groups(text, low=low_t):
+            if not (known(g) or strong):
+                if _not_staff(g):
+                    continue
+                if abbrev(g) and src not in ("person", "ledger"):
+                    continue
+            counted.add(g)
+            if src == "ref_spread":
+                spread_only.add(g)
                 continue
-            if abbrev(g) and src not in ("person", "ledger"):
-                continue
-        counted.add(g)
-        if src == "ref_spread":
-            spread_only.add(g)
-            continue
-        out[(s, s + len(g))] = (g, True)
+            out[(s, s + len(g))] = (g, True)
     caps = [g for g in counted if g.isupper() and g.lower() not in _NEVER_SPREAD and not no_spread(g)
             and (known(g) or not _not_staff(g))]
     if caps:
@@ -1001,27 +1044,39 @@ def staff_initials(text: str, abbrev: Callable[[str], bool],
             if g in spread_only and _LETTER_REF_RE.match(text, ls) and ls <= s < le:
                 continue  # the reference itself stays whole
             out[(s, e)] = (g, False)
-    for m in _HEADER_INI_RE.finditer(text):
-        ini, local = m.group(1), m.group(2)
-        if local.lower().startswith(ini.lower()) and not (_not_staff(ini) and not known(ini)):
-            out[(m.start(1), m.end(1))] = (ini, True)
-    for m in _SIGNOFF_RE.finditer(text):
-        s, e = m.start(1), m.end(1)
-        g = m.group(1)
-        letters = re.sub(r"[.\-]", "", g)
-        if len(letters) > 1 and not known(letters) and (_not_staff(letters) or abbrev(letters)):
-            continue  # "OK", "BR", "NB", "PS", "FYI" before a quoted message: a word, not a person
-        prev_nl = text.rfind("\n", 0, max(0, m.start() - 1))
-        prev_line = text[prev_nl + 1:max(0, m.start() - 1)]
-        if not prev_line.strip() or not _NEXT_MESSAGE_RE.match(text, m.end()):
-            continue
-        out[(s, e)] = (g, True)
+    if "<" in text and "@" in text:
+        for m in _HEADER_INI_RE.finditer(text):
+            ini, local = m.group(1), m.group(2)
+            if local.lower().startswith(ini.lower()) and not (_not_staff(ini) and not known(ini)):
+                out[(m.start(1), m.end(1))] = (ini, True)
+    if any(s in text for s in ("---", "___", ">")) or any(s in low_t for s in ("from", "wrote", "sent")):
+        pos = 0
+        n_t = len(text)
+        while pos < n_t:
+            nl = text.find("\n", pos)
+            end = n_t if nl < 0 else nl
+            if 1 <= end - pos <= 16:
+                m = _SIGNOFF_RE.match(text, pos, end)
+                if m is not None:
+                    s, e = m.start(1), m.end(1)
+                    g = m.group(1)
+                    letters = re.sub(r"[.\-]", "", g)
+                    if not (len(letters) > 1 and not known(letters) and (_not_staff(letters) or abbrev(letters))):
+                        prev_nl = text.rfind("\n", 0, max(0, m.start() - 1))
+                        prev_line = text[prev_nl + 1:max(0, m.start() - 1)]
+                        if prev_line.strip() and _NEXT_MESSAGE_RE.match(text, m.end()):
+                            out[(s, e)] = (g, True)
+            pos = end + 1
     return [(s, e, g, slot) for (s, e), (g, slot) in sorted(out.items())]
 
 
 # ---------------------------------------------------------------------------
 # 6. Short and informal names
 # ---------------------------------------------------------------------------
+
+_GIVEN_CAP_RE = re.compile(r"(?<![\w'’@./\-])([A-Z][a-z'’\-]{2,})(?![\w@\-]|['’][^\Ws]|\.\w)")
+_GIVEN_NEXT_CAP_RE = re.compile(r"[ \t]+([A-Z][\w'’\-]*)")
+
 
 def given_alone_mentions(text: str, givens: dict[str, object],
                          zones: list[tuple[int, int]] = ()) -> list[tuple[int, int, object]]:
@@ -1031,6 +1086,18 @@ def given_alone_mentions(text: str, givens: dict[str, object],
     (another person or a company)."""
     if not givens:
         return []
+    if not zones and text.isascii() and all(g.isascii() and g[0].isupper() and g[1:].islower()
+                                            and all(c.isalpha() or c in "'’-" for c in g) for g in givens):
+        out = []
+        for m in _GIVEN_CAP_RE.finditer(text):
+            w = m.group(1)
+            owner = givens.get(w)
+            if owner is None:
+                continue
+            if _GIVEN_NEXT_CAP_RE.match(text, m.end()):
+                continue
+            out.append((m.start(), m.end(), owner))
+        return out
     by_low = {g.lower(): g for g in givens}
     alt = "|".join(re.escape(g) for g in sorted(by_low, key=len, reverse=True))
     rx = re.compile(r"(?i)(?<![\w'’@./\-])(" + alt + r")(?![\w@\-]|['’][^\Ws]|\.\w)")
@@ -1045,7 +1112,7 @@ def given_alone_mentions(text: str, givens: dict[str, object],
             k = bisect.bisect_right(starts, m.start()) - 1
             if k < 0 or not (zones[k][0] <= m.start() and m.end() <= zones[k][1]):
                 continue
-        nxt = re.match(r"[ \t]+([A-Z][\w'’\-]*)", text[m.end():m.end() + 40])
+        nxt = _GIVEN_NEXT_CAP_RE.match(text, m.end())
         if nxt:
             continue
         out.append((m.start(), m.end(), givens[g]))
@@ -1057,6 +1124,14 @@ def given_alone_mentions(text: str, givens: dict[str, object],
 ADDRESS_VERB_BEFORE_RE = re.compile(
     r"(?i)(?:^|[^\w])(?:tell|told|ask|asked|call|called|ring|rang|phone|phoned|text|texted|email|emailed|e-mail|"
     r"thank|thanks|remind|reminded|ping|pinged|message|messaged|meet|met|cc|cc'd|copy|copied)[ \t]+$")
+_ADDRESS_VERB_AT_RE = re.compile(
+    r"(?i)(?<![\w])(?:tell|told|ask|asked|call|called|ring|rang|phone|phoned|text|texted|email|emailed|e-mail|"
+    r"thank|thanks|remind|reminded|ping|pinged|message|messaged|meet|met|cc|cc'd|copy|copied)[ \t]+")
+_ADDRESS_VERB_STEMS = ("tell", "told", "ask", "call", "ring", "rang", "phone", "text", "email", "e-mail",
+                       "thank", "remind", "ping", "message", "meet", "met", "cc", "cop")
+_ADDR_NAME_AT_RE = re.compile(r"([a-z][a-z'’\-]{2,})(?![\w@\-]|['’]\w|\.\w)")
+
+
 def addressed_first_names(text: str, persons: list) -> list[tuple[int, int, object]]:
     """The first name of a known person (``en_people.Person``) written in lower case right after a verb of address
     ("please tell hazel", "ask hazel"): English writes a common word there only as a name, so this holds outside a
@@ -1069,9 +1144,20 @@ def addressed_first_names(text: str, persons: list) -> list[tuple[int, int, obje
             owners.setdefault(p.firsts[0], []).append(p)
     if not owners:
         return []
+    out = []
+    if all(f.isascii() and f.islower() and all(c.isalpha() or c in "'’-" for c in f) for f in owners):
+        from . import detectors as det
+        for vm in det.scan_at_stems(_ADDRESS_VERB_AT_RE, text, _ADDRESS_VERB_STEMS):
+            nm = _ADDR_NAME_AT_RE.match(text, vm.end())
+            if nm is None:
+                continue
+            tok = nm.group(1)
+            lst = owners.get(tok)
+            if lst is not None:
+                out.append((nm.start(1), nm.end(1), lst[0] if len({q.key for q in lst}) == 1 else None))
+        return out
     alt = "|".join(re.escape(f) for f in sorted(owners, key=len, reverse=True))
     rx = re.compile(r"(?<![\w'’@./\-])(" + alt + r")(?![\w@\-]|['’]\w|\.\w)")
-    out = []
     for m in rx.finditer(text):
         if not ADDRESS_VERB_BEFORE_RE.search(text, max(0, m.start() - 20), m.start()):
             continue

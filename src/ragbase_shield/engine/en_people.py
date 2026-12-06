@@ -330,6 +330,7 @@ def _prose_word_in(text: str, wl: str, lower_seen: dict) -> bool:
 
 
 _WORD_BEFORE_RE = re.compile(r"([^\W\d_][\w'’\-]*)[ \t]+$")
+_SIMPLE_SUR_RE = re.compile(r"[\w'’\-]+")
 _COLUMN_GAP_RE = re.compile(r"\t|[ ]{2}")  # r2: the gap between two table cells, never inside a name
 _WORD_BEFORE_WINDOW = 120  # a longer "word" is no given name
 _NOT_BEFORE_WORD_RE = re.compile(r"[\w'’\-.@/]")
@@ -351,18 +352,19 @@ def names_before_surname(text: str, persons: list[Person], *, blocked: Callable[
                     forms[f] = kind
     if not forms:
         return []
-    alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
-    # Speed (merge review B4): find the surnames first, then read the one word before each, instead of trying the
-    # surname alternation after every word of the text. Same matches as the pattern
-    # (?<![\w'’\-.@/])([^\W\d_][\w'’\-]*)[ \t]+(<surname>)(?![\w'’\-@]) read from left to right without overlap.
-    # speed (repair of round 2, B1): the first letters of the surnames as one character set in front of the
-    # alternation, so a word that starts with another letter costs one test
     firsts = "".join(sorted({f[0] for f in forms}))
-    rx = re.compile(r"(?<=[ \t])(?=[" + re.escape(firsts) + r"])(" + alt + r")(?![\w'’\-@])")
+    if all(_SIMPLE_SUR_RE.fullmatch(f) for f in forms):
+        # 0.4.6 speed: every surname is a single word token, so scan tokens once and check membership in O(1)
+        tok_rx = re.compile(r"(?<=[ \t])([" + re.escape(firsts) + r"][\w'’\-]*)(?!@)")
+        matches = (m for m in tok_rx.finditer(text) if m.group(1) in forms)
+    else:
+        alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+        rx = re.compile(r"(?<=[ \t])(?=[" + re.escape(firsts) + r"])(" + alt + r")(?![\w'’\-@])")
+        matches = rx.finditer(text)
     out: list[tuple[int, int]] = []
     lower_seen: dict = {}  # folded word -> bool, or the prose words of the text (see _verb_at_sentence_start)
     last = 0
-    for m in rx.finditer(text):
+    for m in matches:
         w0 = max(last, m.start() - _WORD_BEFORE_WINDOW)
         wm = _WORD_BEFORE_RE.search(text, w0, m.start())
         if wm is None or (wm.start() > 0 and _NOT_BEFORE_WORD_RE.match(text, wm.start() - 1)):
@@ -773,13 +775,32 @@ def lowercase_mentions(text: str, persons: list[Person], *,
     if not pick:
         return []
     zones = _casual_zones(text)
+    has_header = "<" in text and "@" in text
+    if not zones and not has_header:
+        return []
     starts = [z[0] for z in zones]
-    alt = "|".join(re.escape(t) for t in sorted(pick, key=len, reverse=True))
-    rx = re.compile(r"(?<![\w'’@./\-])(" + alt + r")(?![\w@\-]|['’][^\Ws]|\.\w)")
+    if all(t.isascii() and t.islower() and t.isalpha() for t in pick):
+        # 0.4.6 speed: scan lowercase ASCII word tokens inside casual zones (or whole text if email headers exist)
+        tok_rx = re.compile(r"(?<![\w'’@./\-])([a-z]{3,})(?![\w@\-]|['’][^\Ws]|\.\w)")
+        if has_header:
+            hit_iter = (m for m in tok_rx.finditer(text) if m.group(1) in pick)
+        else:
+            merged_z: list[list[int]] = []
+            for zs, ze in zones:
+                if merged_z and zs <= merged_z[-1][1]:
+                    if ze > merged_z[-1][1]:
+                        merged_z[-1][1] = ze
+                else:
+                    merged_z.append([zs, ze])
+            hit_iter = (m for zs, ze in merged_z for m in tok_rx.finditer(text, zs, ze) if m.group(1) in pick)
+    else:
+        alt = "|".join(re.escape(t) for t in sorted(pick, key=len, reverse=True))
+        rx = re.compile(r"(?<![\w'’@./\-])(" + alt + r")(?![\w@\-]|['’][^\Ws]|\.\w)")
+        hit_iter = rx.finditer(text)
     out: list[tuple[int, int, Optional[Person]]] = []
-    for m in rx.finditer(text):
+    for m in hit_iter:
         s, e, tok = m.start(), m.end(), m.group()
-        header = _header_display_name(text, s, e)
+        header = has_header and _header_display_name(text, s, e)
         if not header and not _in_zones(zones, starts, s, e):
             continue
         if not header and (is_common(tok) or _english_word(tok, b)) and not (
