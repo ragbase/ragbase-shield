@@ -4,9 +4,9 @@ All notable changes to RAGbase Shield are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.4.5] - 2026-12-01
+## [0.4.6] - 2026-12-07
 
-English law-firm files. French output is the same as in 0.4.4.
+English legal, court and general files. French output is the same as in 0.4.4 (0 of 357 files differ).
 
 - English identifiers after a label are masked whole: company numbers (Companies House, Irish CRO), tax and
   insurance numbers, bar and licence numbers, card numbers with their expiry, employee numbers. New codes in English
@@ -22,6 +22,9 @@ English law-firm files. French output is the same as in 0.4.4.
   file records and time entries, a known first name in lower case in an informal message. More first names from the
   UK, Ireland and the US are known.
 - A process can open more than 340 dossiers: unused vault connections are closed and opened again when needed.
+- Stronger English legal text guard: defined terms, contract role labels, statutory references, courts and EU national public authorities stay readable.
+- Higher recall on English court judgments, short messages and EU/CJEU legal texts (including court pseudonyms, cited case parties and pre-tokenised texts).
+- Fast mode speed tuned to stay within +10% of 0.4.4 across all benchmark probes.
 - Précis reads English text with an English model set: urchade/gliner_multi_pii-v1 and gliner-pii-base-ft2, our
   fine-tune of knowledgator/gliner-pii-base-v1.0. `ragbase-shield ner download` fetches the fine-tune from
   https://github.com/ragbase/ragbase-shield-models (a release that never changes) and checks the size and SHA-256 of

@@ -31,7 +31,7 @@ body:
     attributes:
       label: Shield version
       description: The Shield version, as far as you know it. With the command line, the output of "ragbase-shield --version".
-      placeholder: "0.4.5"
+      placeholder: "0.4.6"
   - type: textarea
     id: question
     attributes:
