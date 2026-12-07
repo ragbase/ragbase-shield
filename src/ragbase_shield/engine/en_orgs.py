@@ -434,7 +434,16 @@ CONTRACT_TERMS = frozenset({
     "escrow holder", "transferred assets", "acquired assets", "sale shares", "completion", "completion date",
     "consideration", "deposit", "earn-out", "earnout", "buyer", "seller", "purchaser", "vendor", "borrower",
     "lender", "landlord", "tenant", "licensor", "licensee", "assignor", "assignee", "trustor", "beneficiary",
-    "trustee", "grantor", "grantee", "mortgagor", "mortgagee", "member", "members", "manager", "managers",
+    "beneficiaries", "trustee", "trustees", "grantor", "grantors", "grantee", "grantees", "mortgagor", "mortgagee",
+    "member", "members", "manager", "managers",
+    # 0.4.6 (F2/F3): ERISA/QDRO, probate, trust, lease, and fiduciary contract role terms
+    "alternate payee", "alternate payees", "plan participant", "plan participants", "participant", "participants",
+    "plan administrator", "plan administrators", "testator", "testators", "testatrix", "decedent", "decedents",
+    "settlor", "settlors", "executor", "executors", "executrix", "guardian", "guardians", "conservator",
+    "conservators", "personal representative", "personal representatives", "fiduciary", "fiduciaries",
+    "remainderman", "remaindermen", "devisee", "devisees", "legatee", "legatees", "heir", "heirs",
+    "lessor", "lessee", "sublessor", "sublessee", "franchisor", "franchisee", "indemnitor", "indemnitee",
+    "pledgor", "pledgee", "bailor", "bailee", "attorney-in-fact",
 })
 # Definition patterns: '(the "X")', '("X")', '(each a "X")', '(together, the "X")', '(collectively, the "X")',
 # '(hereinafter "X")', '(hereinafter referred to as the "X")', 'the "X"', '"X" means', '"X" shall mean'.
@@ -524,6 +533,10 @@ class _WordKinds:
         stem = w[:-1] if w.endswith("s") and len(w) > 4 else w
         if w in self.lower_words() or stem in self.lower_words():
             return True  # the text also writes the word in lower case: an ordinary word
+        from . import en_cross_guard  # local: en_cross_guard imports locale
+
+        if en_cross_guard.dictionary_word(w):
+            return True  # 0.4.6 (F2): an ordinary English dictionary word (not a first name, surname word, or nickname)
         return len(w) >= 6 and w.endswith(_PLAIN_ENDINGS)
 
 

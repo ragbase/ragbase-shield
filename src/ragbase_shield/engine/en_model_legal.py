@@ -64,7 +64,13 @@ _ROLE_NOUNS = (
     r"prosecution|prosecutors?|procurators?[ ]fiscal|defen[cs]e|"
     # insolvency office-holders, as the Insolvency (England and Wales) Rules 2016 name them in applications
     r"liquidators?|provisional[ ]liquidators?|administrators?|administrative[ ]receivers?|receivers?|"
-    r"official[ ]receiver|office-holders?|trustees?[ ]in[ ]bankruptcy|nominees?|supervisors?"
+    r"official[ ]receiver|office-holders?|trustees?[ ]in[ ]bankruptcy|nominees?|supervisors?|"
+    # 0.4.6 (F2/F3): ERISA/QDRO, probate, trust, lease, and commercial contract role labels
+    r"alternate[ ]payees?|plan[ ]participants?|plan[ ]administrators?|beneficiar(?:y|ies)|testators?|testatrix|"
+    r"decedents?|settlors?|grantors?|grantees?|trustors?|trustees?|executors?|executrix|guardians?|"
+    r"conservators?|personal[ ]representatives?|landlords?|tenants?|lessors?|lessees?|guarantors?|"
+    r"borrowers?|lenders?|mortgagors?|mortgagees?|licensors?|licensees?|assignors?|assignees?|buyers?|sellers?|"
+    r"purchasers?|vendors?"
 )
 _ORDINAL = (r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:st|nd|rd|th)|"
             r"joint|additional|proposed|named|original|part[ ]20|co-|co[ ])")
@@ -432,6 +438,7 @@ hallinto-oikeus tingsrätt hovrätt förvaltningsrätt kammarrätt højesteret l
 symvoulio dikastirio judecătoria vrhovni ustavni nejvyšší najvyšší správní
 verzekeringsbank belastingdienst ministero ministerio ministère ministerstwo bundesamt bundesagentur
 ufficio urząd hivatal
+tribiwnlys llys llysoedd cúirt cuirt chúirt chuirt binse ard-chúirt ard-chuirt
 """.split())
 _MS_WEAK_WORDS = frozenset("""
 tribunal corte conseil cour hof raad soud súd sud suda tiesa kohus oikeus korkein domstol supremo supremă curtea
@@ -553,11 +560,64 @@ def cut_division_lead(text: str, s: int, e: int) -> tuple[int, int]:
     return s, e
 
 
+_COURTESY_BEFORE_RE = re.compile(
+    r"(?i)(?<![\w])(?:mr|mrs|ms|mx|miss|dr|prof|professor|sir|dame|lord|lady|judge|justice|hon|rev|capt|col|gen|sgt|lt)\.?[ \u00a0]+\Z"
+)
+_PLAIN_ALPHA_RE = re.compile(r"[A-Za-z][A-Za-z'’\-]*")
+_COURT_BUILDING_START_RE = re.compile(
+    r"^(?:(?:The[ \u00a0]+)?Rolls[ \u00a0]+Buildings?|"
+    r"(?:The[ \u00a0]+)?Royal[ \u00a0]+Courts[ \u00a0]+of[ \u00a0]+Justice|"
+    r"(?:The[ \u00a0]+)?Old[ \u00a0]+Bailey|"
+    r"(?:The[ \u00a0]+)?Central[ \u00a0]+Criminal[ \u00a0]+Court|"
+    r"Parliament[ \u00a0]+House|"
+    r"(?:The[ \u00a0]+)?Four[ \u00a0]+Courts|"
+    r"(?:The[ \u00a0]+)?Criminal[ \u00a0]+Courts[ \u00a0]+of[ \u00a0]+Justice|"
+    r"Middlesex[ \u00a0]+Guildhall)(?![\w])"
+)
+
+
+def _plain_english_person(text: str, s: int, e: int) -> bool:
+    """0.4.6 (F2/F3): True when a model PERSON find (with no courtesy title before it) consists solely of ordinary
+    English dictionary/legal/heading words with ZERO first names, common surname words, or frequent surnames
+    ("Alternate Payee", "LEDGER - ARREARS", "Residual Estate", "Plan Participant")."""
+    surface = text[s:e].strip(" \t\u00a0\"'“”‘’()[].,;:")
+    if not surface or len(surface) > 80:
+        return False
+    if _COURTESY_BEFORE_RE.search(text, max(0, s - 20), s):
+        return False
+    ws = _PLAIN_ALPHA_RE.findall(surface)
+    if not ws:
+        return False
+    # Never drop if any token looks like an uppercase initial ("A. Smith")
+    if any(len(w) == 1 and w.isupper() for w in ws):
+        return False
+    from . import en_cross_guard as cg  # local: en_cross_guard imports locale
+    from . import locale as lc
+
+    b = lc.bundle("en")
+    for w in ws:
+        low = w.lower().replace("’", "'")
+        if low in b.all_first_names or low in b.common_words or low in b.surname_role:
+            return False
+        if not (cg.dictionary_word(low) or low in b.vocab or low in b.legal_terms or low in b.roles
+                or low in b.org_generic or low in b.org_suffixes or low in b.stopwords):
+            # Allow hyphenated ordinary words ("Non-Executive", "Co-Trustee")
+            parts = [p for p in low.split("-") if p]
+            if len(parts) < 2 or not all(
+                    (cg.dictionary_word(p) or p in b.vocab or p in b.legal_terms or p in b.roles
+                     or p in b.stopwords) and p not in b.all_first_names and p not in b.common_words
+                    and p not in b.surname_role for p in parts):
+                return False
+    return True
+
+
 def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[int, int]]) -> bool:
     """True when a model name find (PERSON or ORG) of English text is law, not a name: a role label, a find over
     a court name with its chamber or a rule citation (``spans`` = ``legal_spans(text)``), a name made only of
-    court words, a formation of a court, or the acronym of a court defined in brackets. Finds of other kinds are
-    never dropped here."""
+    court words, a formation of a court, or the acronym of a court defined in brackets. Also drops model ADDRESS
+    finds opening with an official named court building (E15)."""
+    if kind == "ADDRESS":
+        return _COURT_BUILDING_START_RE.match(text[s:e].lstrip(" \t\u00a0\"'“”‘’(")) is not None
     if kind not in _NAME_KINDS:
         return False
     if _overlaps_legal(text, s, e, spans):
@@ -565,6 +625,8 @@ def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[
     surface = text[s:e]
     if role_label(surface) or court_formation(surface) or court_acronym(text, s, e) \
             or (kind == "ORG" and public_or_court_body(surface)) or document_or_division(surface):
+        return True
+    if kind == "PERSON" and _plain_english_person(text, s, e):
         return True
     # "the Respondents": the model span may leave "the" outside; the label alone is checked above
     return court_words_only(surface) or public_body_words(surface)

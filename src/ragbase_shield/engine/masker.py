@@ -618,6 +618,12 @@ _LINE_START_RE = re.compile(r"(?:^|[.!?…:;]|\n)[\s«»\"“”()\-–—•*]*
 _DETERMINER_BEFORE_RE = re.compile(
     r"(?i)(?:(?:^|[^\w'’])(?:le|la|les|un|une|des|du|au|aux|ce|cet|cette|ces|mon|ma|mes|ton|ta|tes|son|sa|ses|notre"
     r"|nos|votre|vos|leur|leurs)\s+|(?:^|[^\w])l['’])$")
+# 0.4.6 (F6): English determiners/modifiers before a common noun that is also a first name ("the Will", "his Will",
+# "this Grant", "last Will"): English never puts a determiner before a person's bare first name.
+_EN_DETERMINER_BEFORE_RE = re.compile(
+    r"(?i)(?:^|[^\w'’])(?:the|a|an|this|that|these|those|his|her|its|my|our|your|their|any|each|every|such|said|"
+    r"last|final|original|new|old|prior|previous|current|existing|valid|joint|mutual|holographic)[ \t\u00a0]+$")
+_EN_ACRO_PREFIX_RE = re.compile(r"^[ \t]*[A-Z]{2,5}[,:\-\s]+$")
 _PARTY_WORDS = r"(?:c/|c\.|C/|C\.|contre|Contre|CONTRE|v\.|vs\.?|VS\.?)"
 _PARTY_AFTER_RE = re.compile(r"[ \t\u00a0]+" + _PARTY_WORDS + r"[ \t\u00a0]")
 _PARTY_BEFORE_RE = re.compile(r"(?:^|[ \t\u00a0(])" + _PARTY_WORDS + r"[ \t\u00a0]+$")
@@ -1064,6 +1070,12 @@ class Masker:
             if _CAP_WORD_BEFORE_RE.search(before):
                 return False
             if need == "first":
+                if self._lang == "en" and _EN_DETERMINER_BEFORE_RE.search(before):
+                    wlow = fold_word(text[s:e])
+                    eb = lc.bundle("en")
+                    if (self._common_word(wlow) or wlow in eb.vocab or wlow in eb.legal_terms
+                            or wlow in eb.stopwords or cg.dictionary_word(wlow)):
+                        return False
                 return elided or not _PLACE_BEFORE_RE.search(before)
             if need == "nick":
                 return not _PLACE_ONLY_BEFORE_RE.search(before)
@@ -1115,6 +1127,8 @@ class Masker:
             return False
         if low in b.months_days:
             return True
+        if _EN_DETERMINER_BEFORE_RE.search(before):
+            return True  # 0.4.6 (F6): "the Will", "his Will", "this Will"
         if not _LINE_START_RE.search(before):
             return False
         m = re.match(r"[ \t]+([A-Za-z]+)", text[e:e + 20])
@@ -1866,8 +1880,15 @@ class Masker:
             if not held:
                 continue
             first = min(held, key=lambda c: (c.start, -c.end))
-            added = [(a, b) for a, b in ((m.start, min(c.start for c in held)), (max(c.end for c in held), m.end))
+            # 0.4.6 (A2): do not absorb a bare 2-5 letter ALL-CAPS acronym prefix ("FMH, ") before a non-caps address
+            new_start = m.start
+            if new_start < first.start and not text[first.start:first.end].isupper() \
+                    and _EN_ACRO_PREFIX_RE.fullmatch(text[new_start:first.start]):
+                new_start = first.start
+            added = [(a, b) for a, b in ((new_start, min(c.start for c in held)), (max(c.end for c in held), m.end))
                      if a < b]
+            if not added:
+                continue
             if codes is None:
                 codes = [(s, e) for s, e, _code in code_like_spans(text)]
                 public = eml.si_spans(text) + eml.eu_act_spans(text)
@@ -1875,7 +1896,7 @@ class Masker:
             if any(eml._overlaps(codes, a, b) or eml._overlaps(public, a, b)
                    or eml._overlaps_legal(text, a, b, legal) for a, b in added):
                 continue  # the detector address stays as the detector read it
-            first.start, first.end = m.start, m.end
+            first.start, first.end = new_start, m.end
 
     @staticmethod
     def _en_uncovered_pairs(pairs: list[_Cand], ner_cands: list[_Cand]) -> list[_Cand]:
@@ -2162,8 +2183,16 @@ class Masker:
             sources.extend((tok, None, p) for tok in _handle_tokens(Entity(p.kind, p.value, p.norm, "")))
         orgs = [(e, None) for e in ents if e.kind == "ORG"] + [(None, p) for p in pendings.values() if p.kind == "ORG"]
         dict_cands.extend(self._handles(text, sources, orgs=orgs))
+        cited_surnames: Optional[frozenset[tuple[int, int]]] = None
         for d in dict_cands:
             if code_like.overlaps(d.start, d.end):
+                d.dropped = True
+            elif lang == "en" and d.kind == "PERSON" and protected.overlaps(d.start, d.end) and (
+                    (cited_surnames if cited_surnames is not None
+                     else (cited_surnames := lc.cited_surname_spans_en(text)))
+                    and (d.start, d.end) in cited_surnames):
+                # 0.4.6 (E8/E9): a surname cited in a reported case stays readable even when the dossier holds
+                # a registered one-word surname with the same value
                 d.dropped = True
             elif protected.overlaps(d.start, d.end) and (d.entity is None or normalize(text[d.start:d.end]) != normalize(d.full_text)) \
                     and not (d.entity is not None and d.kind == "BIRTHDATE") \
@@ -2527,6 +2556,11 @@ class Masker:
             s, e = folded.span(fs, fe)
             if not text[s:s + 1].isupper() or not tok.isalpha() or tok in lex.join_tokens or nm._lexicon_word(tok):
                 continue
+            if self._lang == "en":
+                eb = lc.bundle("en")
+                if (cg.dictionary_word(tok) or tok in eb.vocab or tok in eb.legal_terms
+                        or tok in eb.roles or tok in eb.org_generic or tok in eb.org_suffixes):
+                    continue  # 0.4.6 (E4): never fuzzy-mask an ordinary English word as a known name
             if _inside_compound(text, s, e):
                 continue
             ent = _fuzzy_owner(tok, lex)

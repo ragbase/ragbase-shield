@@ -124,7 +124,9 @@ def _outside_english_law(text: str, hits: list, primary: Optional["Dossier"],
     for h, words, kind in cand:
         i = bisect.bisect_right(iv._starts, h.start) - 1
         in_law = i >= 0 and iv._ends[i] >= h.end
-        if in_law and (kind == "ORG" or (words == 1 and text[h.start:h.end].lower() in jur)):
+        surface = text[h.start:h.end]
+        if in_law and (kind == "ORG" or (words == 1 and (
+                surface.lower() in jur or (2 <= len(surface) <= 6 and surface.isalpha() and surface.isupper())))):
             skip.add(id(h))
         elif words == 1 and (h.start, h.end) in surnames:
             skip.add(id(h))
@@ -1517,23 +1519,71 @@ class Service:
         # round 3 merge: one word or more, each written in lower case and an ordinary English word
         return prose() and cg.lower_common_phrase(text[sp.start:sp.end])
 
+    # 0.4.6 (F5): verbs/connectors that follow a person's surname at sentence start ("Small stated that..."),
+    # distinguishing a person mention from a sentence-start common phrase ("Small estate administration").
+    _PERSON_NEXT_VERBS = frozenset("""
+        is was are were be been has had have did does do can could may might must shall should will would
+        said says stated states signed signs paid pays agreed agrees claimed claims filed files submitted
+        wrote writes told tells asked asks noted notes confirmed confirms testified admits admitted denied
+        denies argued argues alleged alleges contended attends attended appeared appears acted acts worked
+        works lived lives died dies left leaves went goes came comes gave gives took takes made makes sent
+        sends received receives obtained obtains applied applies appealed appeals objected replied responded
+        executed transferred assigned purchased sold leased borrowed lent owed owes owns owned holds held
+        and or also then never always only still even already hereby subsequently later previously initially
+        further v vs
+    """.split())
+    _SENT_START_RE = re.compile(r"(?:^|[.!?…:;]|\n)[ \t\u00a0\"“”'‘’()\-–—•*]*$")
+    _TITLE_PRE_RE = re.compile(r"(?i)(?<![\w])(?:mr|mrs|ms|mx|miss|dr|sir|dame|lord|lady|judge|justice)\.?[ \u00a0]+$")
+    _NEXT_WORD_RE = re.compile(r"[ \t\u00a0]+([A-Za-z]{2,30})(?![\w])")
+
     def _own_lower_word(self, d: Dossier, text: str, sp: Span, prose) -> bool:
         """A canary hit of the text's own dossier ``d`` that is a whole one-word value of ``d`` written as a
         lower-case ordinary English word in English prose (see :meth:`_lower_common_word`). Round 3 merge: also a
         value of several words, or a part of a value, written so, when only the model read those words as a name
         (``_model_only_hit``: "widowed mother's allowance"); the values of the rules and of the user keep the 0.4.5
         rule ("firth mercantile" of "Firth Mercantile Limited", "halcyon" of "Halcyon Pharmacy Group" are still
-        replaced)."""
+        replaced). 0.4.6 (F5): for a multi-word PERSON (e.g. "Emmett Small"), a one-word ordinary English word
+        written in lower case ("small estate"), or at sentence start / in ALL CAPS before a matching-case ordinary
+        English noun ("Small estate", "SMALL ESTATE AFFIDAVIT"), stays clear in formal English prose."""
         word = sp.value.strip()
-        if not word or not self._lower_common_word(text, sp, prose):
+        if not word:
             return False
-        if not any(c.isspace() for c in word) and self._whole_value(d, sp):
-            # 0.4.5 round 2 (B3): one word of letters only. Review fix M08: the form with a hyphen or a possessive
-            # of a one-word value ("green-wood", "baker's") is not left by this path, whoever read the value
-            from .engine import en_cross_guard as cg
+        surface = text[sp.start:sp.end]
+        if self._lower_common_word(text, sp, prose):
+            if not any(c.isspace() for c in word):
+                from .engine import en_cross_guard as cg
 
-            return cg.lower_common_word(text[sp.start:sp.end])
-        return self._model_only_hit(d, sp)  # round 3 merge: several words, or a part, of a value of the model only
+                if self._whole_value(d, sp):
+                    # 0.4.5 round 2 (B3): one word of letters only. Review fix M08: the form with a hyphen or a
+                    # possessive of a one-word value ("green-wood", "baker's") is not left by this path.
+                    return cg.lower_common_word(surface)
+                if sp.kind == "PERSON" and cg.lower_common_word(surface):
+                    return True  # 0.4.6 (F5): lower-case ordinary word part of a multi-word person in formal prose
+            return self._model_only_hit(d, sp)  # round 3 merge: several words, or a part, of a value of the model only
+        # 0.4.6 (F5): sentence-start Title Case ("Small estate") or ALL CAPS ("SMALL ESTATE") common word of a
+        # multi-word PERSON before a matching-case ordinary English noun in formal English prose.
+        if sp.kind == "PERSON" and prose is not None and surface.isalpha() and not any(c.isspace() for c in word) \
+                and not (sp.start > 0 and text[sp.start - 1] == "@") and not self._whole_value(d, sp) and prose():
+            from .engine import en_cross_guard as cg
+            from .engine import locale as lc
+
+            low = surface.lower()
+            b = lc.bundle("en")
+            if cg.dictionary_word(low) and (low in b.common_words or low in b.vocab or low in b.stopwords) \
+                    and not self._TITLE_PRE_RE.search(text[max(0, sp.start - 16):sp.start]):
+                nm = self._NEXT_WORD_RE.match(text, sp.end)
+                if nm is not None:
+                    nxt = nm.group(1)
+                    nlow = nxt.lower()
+                    if surface.isupper() and nxt.isupper() and cg.dictionary_word(nlow) \
+                            and nlow not in b.all_first_names and nlow not in b.surname_role \
+                            and nlow not in self._PERSON_NEXT_VERBS:
+                        return True
+                    if surface[0].isupper() and surface[1:].islower() and nxt.islower() \
+                            and self._SENT_START_RE.search(text[max(0, sp.start - 8):sp.start]) \
+                            and cg.dictionary_word(nlow) and nlow not in self._PERSON_NEXT_VERBS:
+                        return True
+        return False
 
     def _whole_value(self, d: Dossier, sp: Span) -> bool:
         """The hit is a whole registered value of ``d`` (the engine key of the value)."""

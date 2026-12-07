@@ -1975,12 +1975,30 @@ class _Rules:
             heads = [run[j] for j in range(s, i) if run[j].cap]
             if self.b.lang == "en":
                 s = self.ordinal_lead(run, s)  # 0.4.5 (N9): "Second Harbor Bank"
+            # 0.4.6 (E2/E3/E6/E7): in an ALL-CAPS English heading ("AGRICULTURAL HOLDING"), an ordinary English word
+            # of 4+ letters is NOT an acronym (only short/coined caps like "IBM" or "HSBC" count as h.upper).
+            def _is_acro(h: _Tok) -> bool:
+                if not h.upper:
+                    return False
+                if self.b.lang == "en" and t.upper and len(h.low) >= 4 \
+                        and h.low not in self.b.common_words and h.low not in self.b.places \
+                        and h.low not in self.b.all_first_names \
+                        and (self.plain_word(h) or h.low in self.b.vocab or h.low in self.b.legal_terms
+                             or h.low in self.b.org_generic):
+                    return False
+                return True
+
             if not any(self.distinctive(h) or h.low in self.b.common_words or h.low in self.b.places
-                       or h.low in self.b.all_first_names or h.upper for h in heads):
+                       or h.low in self.b.all_first_names or _is_acro(h) for h in heads):
                 continue
-            if all(h.low in self.b.vocab and h.low not in self.b.common_words and h.low not in self.b.places
-                   and h.low not in self.b.all_first_names and not h.upper for h in heads):
+            if all((h.low in self.b.vocab or (self.b.lang == "en" and t.upper and self.plain_word(h)))
+                   and h.low not in self.b.common_words and h.low not in self.b.places
+                   and h.low not in self.b.all_first_names and not _is_acro(h) for h in heads):
                 continue
+            if self.b.lang == "en" and t.low == "holding" and not any(
+                    (self.distinctive(h) and not self.plain_word(h)) or h.low in self.b.common_words
+                    or h.low in self.b.all_first_names or _is_acro(h) for h in heads):
+                continue  # 0.4.6 (E6/E7): "Agricultural Holding", "Land Holding" (singular) needs a real name word
             if self.b.lang == "en" and t.low in _MEMBER_BODY_HEADS \
                     and not any(self.distinctive(h) and not self.plain_word(h) for h in heads):
                 continue  # 0.4.5 (N8): "the Royal Society", "the Residents Association": no own name, no company
@@ -2758,10 +2776,12 @@ _PARTY_TOK = (r"(?:[A-ZÀ-ÖØ-Þ][\w'’\-]*\.?|(?:[A-Z]\.){2,}|&|of|the|and|fo
               r"|(?<=Berwick[ \u00a0])|(?<=Burton[ \u00a0])|(?<=Barton[ \u00a0])|(?<=Barrow[ \u00a0])"
               r"|(?<=Upton[ \u00a0])|(?<=Wath[ \u00a0])|(?<=Sutton[ \u00a0]))upon"
               r"(?=[ \u00a0](?:Tyne|Thames|Hull|Avon|Tweed|Trent|Humber|Severn|Dearne|Soar|Derwent)(?![\w]))"
-              r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte"
+              r"|cpt|teo|dac|clg|uc|ulc|p\.?(?=[  ][A-Z])|parte|S\.r\.l\.|S\.p\.A\."
               r"|\(on[  ]the[  ]application[  ]of[  ][A-Z][A-Za-z&'’.\- ]{0,60}\)"
               r"|\([A-Z][A-Za-z&'’.\- ]{0,30}\)|\(No\.?[  ]\d{1,2}\)|@[A-Za-z][\w'’\-]*|[a-z]{1,2}[A-Z][\w'’\-]*)")
-_FORM_TOK = r"(?:Inc\.?|Ltd\.?|L\.?L\.?C\.?|LLP|L\.?P\.?|Co\.|Corp\.?|plc|PLC|N\.A\.|S\.A\.|AG|GmbH)"
+_FORM_TOK = (r"(?:Inc\.?|Ltd\.?|L\.?L\.?C\.?|L\.?L\.?P\.?|P\.?L\.?L\.?C\.?|L\.?P\.?|Co\.|Corp\.?|plc|PLC|"
+             r"N\.A\.|B\.A\.|B\.V\.|N\.V\.|P\.A\.|P\.C\.|P\.S\.|S\.C\.|F\.S\.B\.|D\.A\.C\.|C\.L\.G\.|"
+             r"S\.A\.S\.|S\.A\.R\.L\.|S\.A\.|S\.r\.l\.|S\.p\.A\.|S\.L\.|AG|GmbH)")
 _PARTY_X_RE = re.compile(r"(?:" + _PARTY_TOK + r"(?:,[  ](?=" + _FORM_TOK + r"(?:[\s,]|$))|[  ])){0,9}" + _PARTY_TOK
                          + r"$")
 # repair of round 2 (law_french S1): ", ex p <applicant>" goes on with the case name (OSCOLA 2.1.1, the older
@@ -2817,6 +2837,11 @@ _CITE_AFTER_RE = re.compile(
     r"(?:(?:,[  ]|[  ]and[  ]|[  ]to[  ])[CTF][\-‑–]\d{1,4}/\d{2}(?:[  ]P{1,2}U?)?){0,4}\)"
     r"|,[  ]Nos?\.[  ][\w:.\-–/]{1,30}(?:,[  ](?:19|20)\d{2}[  ](?:WL|LEXIS)[  ]\d{1,8})?"
     r"[  ]\([^()\n]{0,40}(?:19|20)\d{2}\)"
+    # 0.4.6 (C1): newspaper law reports (OSCOLA 2.1.5 / 2.2.4): ", The Times, 12 March 1998", "Times Law Report"
+    r"|,?[ \u00a0]\(?(?:(?:The[ \u00a0])?(?:Times|Independent|Guardian|Financial[ \u00a0]Times|Daily[ \u00a0]Telegraph)"
+    r"|Times[ \u00a0]Law[ \u00a0]Reports?),?[ \u00a0]\d{1,2}[ \u00a0](?:January|February|March|April|May|June|July|August|"
+    r"September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sep\.?|Sept\.?|Oct\.?|"
+    r"Nov\.?|Dec\.?)[ \u00a0](?:18|19|20)\d{2}\)?"
 )
 # Words that open a citation sentence and are not part of a party name ("See", "In", "Following").
 _CITE_SIGNALS = frozenset({"see", "in", "cf", "but", "also", "following", "under", "applying", "per", "after",
@@ -2849,7 +2874,12 @@ _SHORT_CITE_AFTER_RE = re.compile(r",[ \u00a0](?:supra\b|\d{1,4}[ \u00a0]" + _RE
 
 
 _CAMEL_RE = re.compile(r"[a-z]{1,2}[A-Z]")
-_PROC_RE = re.compile(r"(?<![\w])(?:In[  ]re|IN[  ]RE|In[  ]the[  ][Mm]atter[  ]of|Matter[  ]of|Ex[  ]parte|Re)[  ](?=[A-Z@])")
+_PROC_RE = re.compile(
+    r"(?<![\w])(?:(?:In[  ]re|IN[  ]RE|In[  ]the[  ][Mm]atter[  ]of|Matter[  ]of|Ex[  ]parte|Re)"
+    r"(?:[  ]+(?:the[  ]+)?(?:Marriage|Estate|Guardianship|Conservatorship|Will|Trust|Adoption|Custody|"
+    r"Application|Petition)[  ]+of)?"
+    r"|(?:the[  ]+)?(?:Estate|Marriage|Guardianship|Conservatorship|Will|Trust)[  ]+of)[  ](?=[A-Z@])"
+)
 
 
 @lru_cache(maxsize=256)
@@ -2888,7 +2918,12 @@ _PERSON_TITLES = frozenset({"mr", "mrs", "ms", "mx", "miss", "dr"})
 # The plain strings one of these patterns starts with (see ``normalize.finditer_at``); "Mrs" starts with "Mr".
 _PERSON_TITLE_FIRSTS = ("Mr", "Ms", "Mx", "Miss", "Dr")
 _TITLE_FIRSTS = ("Mr", "Ms", "Mx", "Miss", "Dr", "Sir", "Dame", "Lord", "Lady")
-_PROC_FIRSTS = ("In ", "In\u00a0", "IN ", "IN\u00a0", "Matter", "Ex ", "Ex\u00a0", "Re ", "Re\u00a0")
+_PROC_FIRSTS = ("In ", "In\u00a0", "IN ", "IN\u00a0", "Matter", "Ex ", "Ex\u00a0", "Re ", "Re\u00a0",
+                "Estate ", "Estate\u00a0", "Marriage ", "Marriage\u00a0", "Guardianship ", "Guardianship\u00a0",
+                "Conservatorship ", "Conservatorship\u00a0", "Will ", "Will\u00a0", "Trust ", "Trust\u00a0",
+                "the Estate", "the Marriage", "the Guardianship", "the Conservatorship", "the Will", "the Trust")
+_PROC_GATES = ("re ", "Re ", "RE ", "re\u00a0", "Re\u00a0", "RE\u00a0", "parte", "atter of",
+               "Estate of", "Marriage of", "Guardianship of", "Conservatorship of", "Will of", "Trust of")
 _JUDICIAL_AFTER_TITLE = frozenset({"Justice", "Recorder", "Registrar", "Judge", "Deputy", "President", "Commissioner",
                                    "Speaker", "Chancellor", "Master"})
 _X_TOK_RE = re.compile(r"\([^()\n]{0,40}\)|[\w.'\u2019\-&@]+")
@@ -3013,10 +3048,11 @@ def _word_span(text: str, s: int, e: int) -> tuple[int, int]:
 
 def cited_surname_spans_en(text: str) -> frozenset[tuple[int, int]]:
     """0.4.5 round 2 (refs): the spans of the parties of reported case citations that are a surname alone
-    ("Tremlow" in "Tremlow v Ashgate [1994] 2 WLR 77"). The Bluebook (rule 10.2.1(g)) and OSCOLA (2.1.1) cite a
-    person by the surname only, and the masker keeps these parties readable (LABELS.md: a citation is always a
-    legal reference), so the last canary keeps them too. English texts only."""
-    if " v" not in text and " V" not in text:
+    ("Tremlow" in "Tremlow v Ashgate [1994] 2 WLR 77", or "In re Marriage of Tremlow, 200 Cal. App. 4th 12 (2011)").
+    The Bluebook (rule 10.2.1(g)) and OSCOLA (2.1.1) cite a person by the surname only, and the masker keeps these
+    parties readable (LABELS.md: a citation is always a legal reference), so the last canary keeps them too.
+    English texts only."""
+    if " v" not in text and " V" not in text and not any(g in text for g in _PROC_GATES):
         return frozenset()
     sink: list[tuple[int, int]] = []
     _citation_spans(text, bundle("en"), sink)
@@ -3032,47 +3068,92 @@ def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[t
     out: list[tuple[int, int]] = []
     found: list[tuple[int, int, int, int, int]] = []
     persons: Optional[frozenset[str]] = None
+
+    def _x_start_for(vm_start: int, min_ls: int) -> tuple[Optional[int], int]:
+        ls = max(min_ls, vm_start - 120)
+        nl = text.rfind("\n", ls, vm_start)
+        if nl >= 0:
+            ls = nl + 1
+        xm = _PARTY_X_RE.search(text, ls, vm_start)
+        if xm is None:
+            return None, 0
+        xs = xm.start()
+        for fm in _FORM_THEN_CAP_RE.finditer(text, xs, vm_start):
+            xs = fm.end()
+        xs = _x_after_sentence_end(text, xs, vm_start)
+        x0 = xs
+        for tok in re.finditer(r"[\w.'’\-&]+", text[x0:vm_start]):
+            if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&" \
+                    and not _CAMEL_RE.match(tok.group()):
+                xs = x0 + tok.end()
+                continue
+            break
+        nonlocal persons
+        if persons is None:
+            persons = _title_persons(text)
+        xs = _x_after_person(text, xs, vm_start, persons)
+        xs = _x_after_given_name(text, xs, vm_start, b)
+        while xs < vm_start and not text[xs].isalnum() and not (text[xs] == "@" and _WORDCH_RE.match(text, xs + 1)):
+            xs += 1
+        return xs, x0
+
     for vm in _V_RE.finditer(text):
         # party Y and the citation after it
         y_end, cite = _party_then_cite(text, vm.end())
         if cite is None:
             continue
-        # party X before " v "
-        ls = max(0, vm.start() - 120)  # a bounded window: rfind from 0 would be quadratic on a text with no line end
-        ls = text.rfind("\n", ls, vm.start()) + 1 or ls
-        xm = _PARTY_X_RE.search(text, ls, vm.start())
-        if xm is None:
+        xs, x0 = _x_start_for(vm.start(), 0)
+        if xs is None:
             continue
-        xs = xm.start()
-        # a legal form followed by a capital word that is not a form ends a sentence or a list: party X starts
-        # after it ("... sues Brennick Tools, Inc. Compare Sokolova v. ...")
-        for fm in _FORM_THEN_CAP_RE.finditer(text, xs, vm.start()):
-            xs = fm.end()
-        xs = _x_after_sentence_end(text, xs, vm.start())
-        x0 = xs
-        for tok in re.finditer(r"[\w.'’\-&]+", text[x0:vm.start()]):
-            if _low(tok.group()) in _CITE_SIGNALS or not tok.group()[:1].isupper() and tok.group() != "&" \
-                    and not _CAMEL_RE.match(tok.group()):  # round 2 (refs): "eDelmar Inc." opens a party
-                xs = x0 + tok.end()
-                continue
-            break
-        # round 2 (refs): party X never starts inside a person of the file ("We act for Mr Ansel Torvik and Breck v
-        # Lyle [2014] EWCA Civ 12", "Ms Ines Garroway (Garroway Looms Ltd) v Tull ..."): see _x_after_person
-        if persons is None:
-            persons = _title_persons(text)
-        xs = _x_after_person(text, xs, vm.start(), persons)
-        xs = _x_after_given_name(text, xs, vm.start(), b)
-        while xs < vm.start() and not text[xs].isalnum() and not (text[xs] == "@" and _WORDCH_RE.match(text, xs + 1)):
-            xs += 1  # round 2 (refs): "@Home Lettings Ltd" keeps its "@"
         if xs >= vm.start():
             if xs > x0:  # the whole of X was a person of the file: keep the rest of the citation, X stays maskable
                 found.append((vm.start(), vm.start(), vm.end(), y_end, cite.end()))
             continue
         found.append((xs, vm.start(), vm.end(), y_end, cite.end()))
+    # 0.4.6 (A1): consolidated appeals joined by a semicolon on the same line share the trailing report citation
+    # ("Miller v Miller; McFarlane v McFarlane [2006] UKHL 24", OSCOLA 2.1.5).
+    chained: list[tuple[int, int, int, int, int]] = []
+    for xs, vs, ve, ye, ce in found:
+        if xs == vs:
+            continue
+        cur_xs = xs
+        for _ in range(3):
+            p = cur_xs
+            while p > 0 and text[p - 1] in " \t\u00a0":
+                p -= 1
+            if p <= 0 or text[p - 1] != ";":
+                break
+            semi = p - 1
+            seg_lo = max(0, semi - 140)
+            nl = text.rfind("\n", seg_lo, semi)
+            if nl >= 0:
+                seg_lo = nl + 1
+            sc = text.rfind(";", seg_lo, semi)
+            if sc >= 0:
+                seg_lo = sc + 1
+            vms = list(_V_RE.finditer(text, seg_lo, semi))
+            if not vms:
+                break
+            vm2 = vms[-1]
+            y2_end = vm2.end()
+            for _ in range(12):
+                tm = _PARTY_Y_TOK_RE.match(text, y2_end, semi)
+                if tm is None:
+                    break
+                y2_end = tm.end()
+            if y2_end <= vm2.end() or text[y2_end:semi].strip(" \t\u00a0"):
+                break
+            xs2, _x02 = _x_start_for(vm2.start(), seg_lo)
+            if xs2 is None or xs2 >= vm2.start():
+                break
+            chained.append((xs2, vm2.start(), vm2.end(), y2_end, y2_end))
+            cur_xs = xs2
+    if chained:
+        found.extend(chained)
     # round 2 (refs): a case name with a procedural phrase and one party ("In re Hartwell Casualty Co., 633 S.W.3d
     # 120 (Tex. 2022)", "Ex parte Ollard, 12 So. 3d 4 (Ala. 2009)", "Re Brantmoor Ltd [2005] UKHL 41"; The Bluebook
     # rule 10.2.1(b), OSCOLA 2.1.1). Stored with an empty party X, so the rules below treat it as "X v Y".
-    if "re " in text or "Re " in text or "RE " in text or "parte" in text or "atter of" in text:
+    if any(g in text for g in _PROC_GATES):
         for pm in finditer_at(_PROC_RE, text, _PROC_FIRSTS):
             y_end, cite = _party_then_cite(text, pm.end())
             if cite is not None:

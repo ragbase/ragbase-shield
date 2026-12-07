@@ -679,6 +679,8 @@ _NATIVE_COURT_WORDS = frozenset({
     "sud", "suda", "sudu", "sad", "sąd", "sądu", "sądzie", "soud", "soudu", "súd", "súdu", "súdny", "hof", "raad",
     "cour", "curte", "corte", "rada", "rett", "retten", "byret", "curia", "kúria", "tiesa", "kohus", "qorti",
     "izba", "višje", "beroep", "giudice", "areios", "curtea",
+    # 0.4.6 (E1/E5): Welsh and Irish statutory courts and tribunals
+    "llys", "llysoedd", "tribiwnlys", "cúirt", "cuirt", "chúirt", "chuirt", "binse", "ard-chúirt", "ard-chuirt",
 })
 # - parts: a word that starts with one of them (case endings: "Mahkemesi", "Tribunalul", "sodišče"), ends with one
 #   (compound words: "Riigikohus", "markkinaoikeus", "apgabaltiesa") or, for the long ones, holds one
@@ -687,7 +689,7 @@ _NATIVE_COURT_STARTS = ("sodišč", "oikeus", "soudní", "curtea", "tribunal", "
                         "conseil", "consiglio", "mahkeme", "yargıtay", "danıştay", "sayıştay", "teismas", "teismo",
                         "vrhovni", "ustavni", "naczelny", "okresný", "krajský", "okrožno", "supremo", "relação",
                         "judecători", "dikastirio", "efeteio", "protodikeio", "eirinodikeio", "symvoulio",
-                        "synedrio", "tributaria")
+                        "synedrio", "tributaria", "tribiwnlys", "llysoedd", "ard-chúirt", "ard-chuirt")
 _NATIVE_COURT_ENDS = ("oikeus", "tiesa", "kohus", "gerecht")
 _NATIVE_COURT_INSIDE = ("gericht", "rechtbank", "domstol", "dómstól", "bíróság", "törvényszék", "ítélőtábla",
                         "rätt", "rétt", "héraðsdóm", "gerechtshof", "arbeidshof", "landsret", "handelsret",
@@ -1087,6 +1089,38 @@ def _echr_spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
+# 0.4.6 (E15): official named court buildings of the UK and Ireland (HMCTS, Scottish Courts, Courts Service Ireland).
+_COURT_BUILDING_PROBES = (
+    "Rolls Building", "Royal Courts", "Old Bailey", "Central Criminal", "Parliament House",
+    "Four Courts", "Criminal Courts", "Middlesex Guildhall",
+)
+_COURT_BUILDING_RE = re.compile(
+    r"(?<![\w])(?:(?:The[ \u00a0]+)?Rolls[ \u00a0]+Buildings?|"
+    r"(?:The[ \u00a0]+)?Royal[ \u00a0]+Courts[ \u00a0]+of[ \u00a0]+Justice|"
+    r"(?:The[ \u00a0]+)?Old[ \u00a0]+Bailey|"
+    r"(?:The[ \u00a0]+)?Central[ \u00a0]+Criminal[ \u00a0]+Court|"
+    r"Parliament[ \u00a0]+House|"
+    r"(?:The[ \u00a0]+)?Four[ \u00a0]+Courts|"
+    r"(?:The[ \u00a0]+)?Criminal[ \u00a0]+Courts[ \u00a0]+of[ \u00a0]+Justice|"
+    r"Middlesex[ \u00a0]+Guildhall)(?![\w])"
+)
+# 0.4.6 (E1/E5): standalone Welsh & Irish statutory court/tribunal names outside brackets
+_CELTIC_COURT_PROBES = ("Tribiwnlys", "Llys ", "Llysoedd", "Ard-Chúirt", "Ard-Chuirt", "An Chúirt", "An Binse")
+_CELTIC_COURT_RE = re.compile(
+    r"(?<![\w])(?:(?:An[ \u00a0]+)?(?:Ard-Ch[uú]irt|Ch[uú]irt|Binse)|Tribiwnlys|Llysoedd|Llys)"
+    r"(?:[ \u00a0]+(?:(?:y|yr|i|ar|o|a|ac|na|an|um|faoi)[ \u00a0]+)?[A-ZÁÉÍÓÚÂÊÎÔÛŴŶ][\w'’\-]+){0,6}(?![\w])"
+)
+
+
+def _court_building_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    if any(p in text for p in _COURT_BUILDING_PROBES):
+        out.extend((m.start(), m.end()) for m in _COURT_BUILDING_RE.finditer(text))
+    if any(p in text for p in _CELTIC_COURT_PROBES):
+        out.extend((m.start(), m.end()) for m in _CELTIC_COURT_RE.finditer(text))
+    return out
+
+
 _R_ABBR_GATE_RE = re.compile(r"(?:R\.|S\.)[ \u00a0]?(?:Civ|Crim|App|Evid|Bankr|Jud|Prof|Ct)\.|Civ\.?[ \u00a0]?R\.")
 _COUNTY_KEYS = ("County", "Parish", "COUNTY", "PARISH")
 _COURT_RULE_KEYS = ("Supreme", "Superior", "Local")
@@ -1097,7 +1131,7 @@ def legal_ref_spans_en(text: str, jurisdictions: frozenset, given: frozenset = f
     """The spans of rules 1 to 6 of this module. ``given``: strong given names of the lexicon (folded with
     ``fold``)."""
     out: list[tuple[int, int]] = (_treaty_spans(text) + _court_spans(text) + _eu_ref_spans(text) + _echr_spans(text)
-                                  + _eu_body_spans(text))
+                                  + _eu_body_spans(text) + _court_building_spans(text))
     if "ounty" in text or "OUNTY" in text or "arish" in text or "ARISH" in text:
         c = _Ctx(text, jurisdictions, given, fold)
         for m in _at_keys(text, _COUNTY_KEYS, _COUNTY_KW_RE):

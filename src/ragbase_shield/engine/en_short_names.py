@@ -120,6 +120,7 @@ _PUBLIC_BODY = frozenset("""
     kammarrätten verohallinto hallinto-oikeus skatteministeriet højesteret landsret agenția direcția
     vámhivatal fazenda douanes dogane
     verwaltungssenat schiedskommission landesgericht bezirksgericht gerichtshof kommission
+    tribiwnlys llys llysoedd cúirt cuirt chúirt chuirt binse ard-chúirt ard-chuirt
 """.split())
 # legal Latin of English legal writing (the list of bench/tools/build_en_first_names_broad.py, LEGAL_LATIN)
 _LATIN = frozenset("""
