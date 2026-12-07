@@ -1300,12 +1300,18 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
             if num_road_anchors:
                 for m in _near(_NUMBERED_ROAD_RE, text, num_road_anchors, 48, 36):
                     e = _tail(text, m.end())
+                    txt_m = m.group()
+                    if e == m.end() and re.match(r"^(?:Route|Rte|Road|Rd|Line)\b", txt_m):
+                        continue  # bare "Route 9" with no house number, no prefix, and no city/zip tail ("on Route 9, Box 14")
                     if e > m.end() or (len(text) <= 1500 and _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start())):
                         yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_numbered_road")
         if types and types_after_digit:
             for m in _near(_STREET_NUM_AFTER_RE, text, types_after_digit, 100, 40):
                 if _AMOUNT_AFTER_RE.match(text, m.end()):
                     continue
+                if re.match(r"\d+[ \u00a0\u202f]+(?:County|State|Provincial|US|Interstate|Rural|Range|Township)\b", m.group()) \
+                        and re.search(r"(?i)\b(?:the|all|these|those|our|their|several|many|other)[ \u00a0\u202f]+\Z", text[max(0, m.start() - 16):m.start()]):
+                    continue  # "The 12 County Road 44 projects": count of projects, not a house number
                 tail_end = _tail(text, m.end())
                 if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False,
                                   tail_end=tail_end):

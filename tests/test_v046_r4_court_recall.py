@@ -61,7 +61,7 @@ def test_t3_plural_judges_panel_and_bracketed_maiden_name():
     assert "Nadia" not in out
 
 
-def test_t3_echr_own_application_numbers_and_turkish_company():
+def test_t3_court_own_application_numbers_and_turkish_company():
     text = (
         "In the case of Ashcombe v. Ruritania (application no. 44123/98) the Court sat.\n"
         "The case originated in two applications against Ruritania (nos. 55101-55102/99) lodged with the Court "

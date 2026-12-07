@@ -384,8 +384,15 @@ _LETTER_LABELS = frozenset("""
 # Letters that are also Roman numerals: after a division word a numeral with a dot is a number ("Count V.").
 _ROMAN_LETTERS = frozenset("IVXLCDM")
 _INITIALS_NAME_RE = re.compile(
-    # repair of round 2 (leaks S9) + 0.4.6 (Track 5): accented EU initials ("É. Ní Bhraonáin"), hyphenated
-    # compound initials ("J.-M. Fauchard", "C.-M . Moisescu-Dobre"), and pre-tokenised space before dot ("K . Dorvane").
+    # repair of round 2 (leaks S9): also a compound first name with a hyphen ("J.-M. Fauchard", "P.-A. Morel"),
+    # kept strictly ASCII so _INITIAL_FIRSTS stays an exact stem filter for finditer_at.
+    r"(?<![\w.\-'’])(?P<ini>(?:[A-Z]\.[ \t]?){1,3})"
+    r"(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
+    r"ter|le|la|bin|ibn|al|ab|ap|ferch|verch|Ó|Ní|Nic|Mac|Mag|Uí|Mhic)[ \t]+){0,3})"
+    r"(?P<sur>(?:Ma?c|O['’]|D['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
+_INITIALS_NAME_EU_RE = re.compile(
+    # 0.4.6 (Track 5): accented EU initials ("É. Ní Bhraonáin"), hyphenated compound initials
+    # ("J.-M. Fauchard", "C.-M . Moisescu-Dobre"), and pre-tokenised space before dot ("K . Dorvane").
     r"(?<![\w.\-'’])(?P<ini>(?:[" + _UC + r"](?:\.-[" + _UC + r"])?[ \t]?\.[ \t]?){1,3})"
     r"(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
     r"ter|le|la|bin|ibn|al|ab|ap|ferch|verch|Ó|Ní|Nic|Mac|Mag|Uí|Mhic)[ \t]+){0,3})"
@@ -468,12 +475,17 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
     end of a list of codes."""
     b = _bundle()
     out: list[tuple[int, int]] = []
-    firsts = _INITIAL_FIRSTS
-    if not text.isascii():
-        firsts = firsts + _INITIAL_FIRSTS_EU
-    if " ." in text:
-        firsts = firsts + _INITIAL_FIRSTS_SP
-    for m in finditer_at(_INITIALS_NAME_RE, text, firsts):
+    use_eu = (not text.isascii()) or (" ." in text) or (".-" in text)
+    if use_eu:
+        firsts = _INITIAL_FIRSTS
+        if not text.isascii():
+            firsts = firsts + _INITIAL_FIRSTS_EU
+        if " ." in text:
+            firsts = firsts + _INITIAL_FIRSTS_SP
+        matches = finditer_at(_INITIALS_NAME_EU_RE, text, firsts)
+    else:
+        matches = finditer_at(_INITIALS_NAME_RE, text, _INITIAL_FIRSTS)
+    for m in matches:
         s, e = m.start(), m.end()
         letters = re.sub(r"[ \t]", "", m.group("ini"))
         if len(letters) == 2 and _LINE_START_RE.search(text, max(0, s - 12), s):

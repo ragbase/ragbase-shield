@@ -112,9 +112,10 @@ def test_f1_procedural_marriage_and_estate_citations_emit_surname():
 
 
 def test_f2_f3_erisa_and_probate_roles_and_heading_pairs_dropped_from_model():
-    assert eml.role_label("Alternate Payee")
-    assert eml.role_label("Plan Participant")
-    assert eml.role_label("Personal Representative")
+    assert eml.contract_role_label("Alternate Payee")
+    assert eml.contract_role_label("Plan Participant")
+    assert eml.contract_role_label("Personal Representative")
+    assert eml.drop_model_find("Alternate Payee", 0, 15, "PERSON", [])
     assert eml.drop_model_find("LEDGER - ARREARS", 0, 16, "PERSON", [])
     assert eml.drop_model_find("Residual Beneficiary", 0, 20, "PERSON", [])
     # Real people must never be dropped

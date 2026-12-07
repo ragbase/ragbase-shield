@@ -3161,13 +3161,14 @@ def _eu_judgment_parties_and_headers(text: str, out: list, prot=None) -> None:
     # E. CJEU / General Court counsel & agent lists ("represented by X and Y , lawyers", ", by Z , acting as Agent")
     if "acting as Agent" in text or "represented by" in text or "assisted by" in text:
         existing_persons = {(s, e) for s, e, k, _r in out if k == "PERSON"}
+        existing_orgs = [(s, e) for s, e, k, _r in out if k == "ORG"]
         for m in _EU_AGENT_LIST_RE.finditer(text):
             ls, le = m.start("list"), m.end("list")
             seg = text[ls:le]
             # Split only on "," / " and " / " & " between individual counsel entries
             for cm in _EU_ONE_COUNSEL_RE.finditer(seg):
                 ns, ne = ls + cm.start("name"), ls + cm.end("name")
-                if (ns, ne) in existing_persons:
+                if (ns, ne) in existing_persons or any(ns < oe and os < ne for os, oe in existing_orgs):
                     continue
                 frag = text[ns:ne]
                 if prot is not None and prot(ns, ne):

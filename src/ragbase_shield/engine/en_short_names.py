@@ -750,7 +750,7 @@ _CONTACT_SUBS = ("mail", "phone", "tel", "mobile", "cell", "age", "dob", "d.o.b"
                  "ext", "employee", "staff", "badge", "passport", "licen")
 
 
-def _spans(text: str) -> Iterator[tuple[int, int, str]]:
+def _spans(text: str, *, model: bool = False) -> Iterator[tuple[int, int, str]]:
     low_text = _det().low_text(text)
     n_text = len(text)
     # 1. greetings
@@ -908,8 +908,8 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                         and sp.group("verb") in _HUMAN_SPEECH_VERBS):
                     continue  # "Northvale said": one unknown word before a verb may be a company ("X wrote:" is a writer)
             yield r[0], r[1], "short_speaker"
-    # 5b. 0.4.6 (Track 4): short-text single rare-name human actions, dash sign-offs, and direct vocatives
-    if n_text <= _SHORT_TEXT:
+    # 5b. 0.4.6 (Track 4): short-text single rare-name human actions, dash sign-offs, and direct vocatives (Rapide only)
+    if not model and n_text <= _SHORT_TEXT:
         for s, e, rule in _short_single_person(text):
             yield s, e, rule
     # 6. self-introductions
@@ -1283,7 +1283,7 @@ def short_text_names(text: str, *, model: bool = False) -> list[tuple[int, int, 
     if "\\n" in text:
         text = text.replace("\\n", " \n")
     seen: dict[tuple[int, int], str] = {}
-    for s, e, rule in (*_spans(text), *_pairs(text, model=model)):
+    for s, e, rule in (*_spans(text, model=model), *_pairs(text, model=model)):
         if e > s and (s, e) not in seen:
             seen[(s, e)] = rule
     return [(s, e, r) for (s, e), r in sorted(seen.items())]

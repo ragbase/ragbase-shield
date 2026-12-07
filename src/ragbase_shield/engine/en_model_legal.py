@@ -64,8 +64,11 @@ _ROLE_NOUNS = (
     r"prosecution|prosecutors?|procurators?[ ]fiscal|defen[cs]e|"
     # insolvency office-holders, as the Insolvency (England and Wales) Rules 2016 name them in applications
     r"liquidators?|provisional[ ]liquidators?|administrators?|administrative[ ]receivers?|receivers?|"
-    r"official[ ]receiver|office-holders?|trustees?[ ]in[ ]bankruptcy|nominees?|supervisors?|"
-    # 0.4.6 (F2/F3): ERISA/QDRO, probate, trust, lease, and commercial contract role labels
+    r"official[ ]receiver|office-holders?|trustees?[ ]in[ ]bankruptcy|nominees?|supervisors?"
+)
+# 0.4.6 (F2/F3): ERISA/QDRO, probate, trust, lease, and commercial contract party role labels (checked in
+# drop_model_find, kept separate from procedural role_label()).
+_CONTRACT_ROLE_NOUNS = (
     r"alternate[ ]payees?|plan[ ]participants?|plan[ ]administrators?|beneficiar(?:y|ies)|testators?|testatrix|"
     r"decedents?|settlors?|grantors?|grantees?|trustors?|trustees?|executors?|executrix|guardians?|"
     r"conservators?|personal[ ]representatives?|landlords?|tenants?|lessors?|lessees?|guarantors?|"
@@ -84,6 +87,11 @@ _ROLE_RE = re.compile(
     r"(?i)(?:the[ ]+)?" + _ROLE_ONE + r"(?:['’]s?)?"
     r"(?:(?:[ ]*(?:,|and|&|/)[ ]*|-)(?:the[ ]+)?" + _ROLE_ONE + r"(?:['’]s?)?){0,2}"
 )
+_CONTRACT_ROLE_ONE = r"(?:" + _ORDINAL + r"[ ]?){0,2}(?:" + _CONTRACT_ROLE_NOUNS + r")"
+_CONTRACT_ROLE_RE = re.compile(
+    r"(?i)(?:the[ ]+)?" + _CONTRACT_ROLE_ONE + r"(?:['’]s?)?"
+    r"(?:(?:[ ]*(?:,|and|&|/)[ ]*|-)(?:the[ ]+)?" + _CONTRACT_ROLE_ONE + r"(?:['’]s?)?){0,2}"
+)
 _SPACES_RE = re.compile(r"\s+")
 
 
@@ -94,6 +102,14 @@ def role_label(surface: str) -> bool:
     if not s or len(s) > 80:
         return False
     return _ROLE_RE.fullmatch(s) is not None
+
+
+def contract_role_label(surface: str) -> bool:
+    """0.4.6 (F2/F3): True when ``surface`` is a contract, lease, probate, or ERISA party role label."""
+    s = _SPACES_RE.sub(" ", surface.strip().strip("\"“”'‘’()[],.;:")).strip()
+    if not s or len(s) > 80:
+        return False
+    return _CONTRACT_ROLE_RE.fullmatch(s) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -576,6 +592,12 @@ _COURT_BUILDING_START_RE = re.compile(
 )
 
 
+_GREETING_BEFORE_RE = re.compile(
+    r"(?i)(?:^|\n)[ \t]*(?:dear|hi|hey|hello|thanks|thank[ \t]+you|regards|kind[ \t]+regards|best[ \t]+regards|"
+    r"warm[ \t]+regards|cheers|sincerely|best|yours)[ \t]*[,:]?[ \t]*$"
+)
+
+
 def _plain_english_person(text: str, s: int, e: int) -> bool:
     """0.4.6 (F2/F3): True when a model PERSON find (with no courtesy title before it) consists solely of ordinary
     English dictionary/legal/heading words with ZERO first names, common surname words, or frequent surnames
@@ -583,7 +605,7 @@ def _plain_english_person(text: str, s: int, e: int) -> bool:
     surface = text[s:e].strip(" \t\u00a0\"'“”‘’()[].,;:")
     if not surface or len(surface) > 80:
         return False
-    if _COURTESY_BEFORE_RE.search(text, max(0, s - 20), s):
+    if _COURTESY_BEFORE_RE.search(text, max(0, s - 20), s) or _GREETING_BEFORE_RE.search(text, max(0, s - 28), s):
         return False
     ws = _PLAIN_ALPHA_RE.findall(surface)
     if not ws:
@@ -629,7 +651,7 @@ def drop_model_find(text: str, s: int, e: int, kind: str, spans: Sequence[tuple[
     if _overlaps_legal(text, s, e, spans):
         return True
     surface = text[s:e]
-    if role_label(surface) or court_formation(surface) or court_acronym(text, s, e) \
+    if role_label(surface) or contract_role_label(surface) or court_formation(surface) or court_acronym(text, s, e) \
             or (kind == "ORG" and public_or_court_body(surface)) or document_or_division(surface):
         return True
     if kind == "PERSON" and _plain_english_person(text, s, e):

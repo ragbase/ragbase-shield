@@ -465,11 +465,11 @@ def find_en_application_numbers(text: str) -> Iterator["Candidate"]:
             continue
         seen.add(cue.start())
         opening = opening or bool(_APP_FILED_BEFORE_RE.search(text, max(0, cue.start() - 80), cue.start()))
-        # 0.4.6 (Track 3): ECHR document header ("In the case of X v. Y (application no. 12345/94)") at top of file
+        # 0.4.6 (Track 3): judgment document header ("In the case of X v. Y (application no. 12345/94)") at top of file
         if not opening and cue.start() < 600:
             head_pre = text[max(0, cue.start() - 160):cue.start()]
-            if ("case of " in head_pre or "CASE OF " in head_pre) and not re.search(
-                    r"(?i)\b(?:see|cf\.|compare|citing|in[ \u00a0]+the[ \u00a0]+above-mentioned)\b", head_pre):
+            if re.search(r"(?:^|\n)[ \t]*(?:CASE OF |In the case of )", head_pre) and not re.search(
+                    r"(?i)\b(?:see|cf\.|compare|citing|in[ \u00a0]+the[ \u00a0]+above-mentioned|examined|similar)\b", head_pre):
                 opening = True
         if not opening and _APP_CITE_BEFORE_RE.search(text, max(0, cue.start() - 120), cue.start()):
             continue  # "Smith v. Ruritania (application no. ...)": a citation of the Court's case-law
