@@ -44,7 +44,7 @@ from . import detectors as det
 from .detectors import Candidate
 
 __all__ = ["DETECTORS_PII_EN", "find_digit_chains", "find_code_tokens", "find_cued_values", "find_postcodes",
-           "find_address_lines", "find_continental_lines"]
+           "find_address_lines", "find_continental_lines", "find_split_emails"]
 
 
 
@@ -210,7 +210,7 @@ _CHAIN_RE = re.compile(
     r"(?<![\w%/@,+])"
     r"(?:\+" + _SP + r"?)?"
     r"(?:\(\d{1,5}\)" + _SEP + r"?|\d{1,20})"
-    r"(?:(?:" + _SEP + r"|" + _SEP + r"?\(\d{1,5}\)" + _SEP + r"?)\d{1,8}){0,7}"
+    r"(?:(?:" + _SEP + r"|" + _SEP + r"?\(\d{1,5}\)" + _SEP + r"?)\d{1,10}){0,7}"
     r"(?![\w@]|[.,:/\-]?\d)"
 )
 _GROUP_RE = re.compile(r"\d+")
@@ -247,10 +247,11 @@ def _chain_ok(text: str, m: "re.Match[str]") -> bool:
             return False
     if len(groups) >= 2 and all(len(g) == 4 and _YEAR_RE.fullmatch(g) for g in groups):
         return False  # "1990 2000 2010", "2010 - 2015 - 2020": years
-    if len(groups) == 2 and len(seps) == 1 and seps[0] in (".", ",") and len(groups[1]) <= 2:
-        return False  # "1234567.50": an amount
-    if spaced and re.search(r"\d\.\d{2}(?!\d)", v):
-        return False  # "1500000.00 2800000.00": amounts in a row
+    if len(groups) == 2 and len(seps) == 1 and seps[0] in (".", ",") and (
+            len(groups[1]) <= 2 or (seps[0] == "." and len(groups[0]) <= 2 and not groups[0].startswith("0"))):
+        return False  # "1234567.50", "3.482211093": an amount or a decimal ratio
+    if spaced and not v.startswith(("+", "0")) and len(re.findall(r"\d\.\d{2}(?!\d)", v)) >= 2:
+        return False  # "1500000.00 2800000.00": two decimal amounts in a row (not "+08.72 308 8891" or "00-35.80 54 11")
     if digits <= 11:
         if _amount_at(text, m.start(), m.end()):
             return False
@@ -306,10 +307,13 @@ def find_digit_chains(text: str) -> Iterator[Candidate]:
                 continue
             mm = _CHAIN_RE.match(text, p)
             # a start after ".", ":" or "-" with no label is no start: the next run of digits is tried, as when
-            # the pattern itself refused it ("at 12:30 482211093": the number after the time is read)
+            # the pattern itself refused it ("at 12:30 482211093", "Pages 4-6 482211093": the number after is read)
             if mm is not None and _glued_start_ok(text, mm.start()):
-                cands.append(mm)
-                last = mm.end()
+                if _chain_ok(text, mm):
+                    cands.append(mm)
+                    last = mm.end()
+                elif not re.match(r"\d(?:[\-–]\d)?[ \u00a0\u202f]+\d{9}", mm.group()):
+                    last = mm.end()
     for m in cands:
         s = m.start()
         if not _chain_ok(text, m) or _product_before(text, s):
@@ -358,7 +362,7 @@ _PRODUCT_CUE_RE = re.compile(
     r"projects|job|jobs|po|purchase[ \u00a0\u202f]order|bill[ \u00a0\u202f]of[ \u00a0\u202f]lading|awb|waybill|flight|vessel|"
     r"voyage|sprint|release|epic|story|issue|build|meeting|conference|webinar|dial-in|passcode)\b"
     r"(?:[ \u00a0\u202f]*(?:numbers?|nos?\.?|#|codes?|ids?|refs?\.?|:))*[ \u00a0\u202f:#\-]*"
-    r"(?:[A-Z0-9][A-Z0-9\-./]*(?:,|[ \u00a0\u202f]+and|[ \u00a0\u202f]+or)?[ \u00a0\u202f]+){0,3}\Z")
+    r"(?:(?-i:[A-Z0-9][A-Z0-9\-./]*)(?:,|[ \u00a0\u202f]+and|[ \u00a0\u202f]+or)?[ \u00a0\u202f]+){0,3}\Z")
 _DATE_VALUE_RE = re.compile(r"(?:19|20)\d{2}[\-/.]\d{1,2}[\-/.]\d{1,2}|\d{1,2}[\-/.]\d{1,2}[\-/.](?:19|20)?\d{2}\b")
 _LETTER_YEAR_RE = re.compile(r"[A-Z]{1,4}(?:19|20)\d{2}|(?:19|20)\d{2}[A-Z]{1,2}\d?|Q[1-4](?:19|20)\d{2}")
 # "FY2026", "EX2019", "2023Q2", "Q42025": a year or a quarter with letters
@@ -463,6 +467,46 @@ _LABEL_ABBREVIATIONS = frozenset({"ref", "refs", "no", "nos", "nr", "num", "tel"
                                   "docs", "ext", "id", "ids"})
 
 
+# 0.4.6 (Track 4): structured UK/Canadian/international driver licence codes with mixed or doubled separators
+# ("HANS- 762251 H9 591", "ANCA--171133-A9-927", "DIEU-520034D9269", "GEORG.500089.G9.467").
+_DL_STRUCTURED_RE = re.compile(
+    r"(?<![\w\-./@#])[A-ZÀ-Þ]{4,5}(?:--?|-[ \u00a0\u202f]|[ \u00a0\u202f.]|[ \u00a0\u202f]-[ \u00a0\u202f])"
+    r"\d{6,7}[ \u00a0\u202f.\-]?[A-Z]\d[ \u00a0\u202f.\-]?\d{3}(?![\w@])")
+# 0.4.6 (Track 4): random unpronounceable 9-14 char ALL-CAPS ID strings ("BYDJMWOZHR", "REENVVXOHN", "YJWJFFEKYGKHK")
+# in short mixed-case prose (never on ALL-CAPS heading lines, never dictionary/place/org/acronym words).
+_RANDOM_CAPS_ID_RE = re.compile(r"(?<![A-Za-z0-9\-./@#])[A-Z]{9,14}(?![A-Za-z0-9@])")
+_CONSONANT4_RE = re.compile(r"[BCDFGHJKLMNPQRSTVWXZ]{4}")
+_COMMON_DIGRAPH_RE = re.compile(r"CH|SH|TH|PH|GH|CK|NG|ST|TR|PR|CR|BR|GR|FR|DR|PL|CL|BL|GL|FL|SP|SC|SK|SL|SM|SN|SW|NT|ND|NC|MP|RT|RD|RN|RL|RM|RK|RS|LT|LD|LN|LM|LK|LS|CT|PT|FT|XT|NS|NF|NV|MN|NN|LL|SS|TT|RR|PP|CC|FF|GG|BB|DD")
+_PERSONAL_ID_CUE_RE = re.compile(
+    r"(?i)\b(?:your|their|my|his|her|latest|valid|recent|required|copy[ \u00a0\u202f]+of|proof[ \u00a0\u202f]+of|"
+    r"such[ \u00a0\u202f]+as|reference|update|provide|including|confirm|file)[ \u00a0\u202f]+"
+    r"(?:(?:your|their|my|the|old|new|latest)[ \u00a0\u202f]+)?(?:[A-Z0-9]{6,16}[ \u00a0\u202f]+and[ \u00a0\u202f]+)?\Z")
+_ADJ_CAPS_BEFORE_RE = re.compile(r"[A-Z]{2,}[ \u00a0\u202f]+\Z")
+_ADJ_CAPS_AFTER_RE = re.compile(r"[ \u00a0\u202f]+[A-Z]{2,}(?![a-z])")
+
+
+def _random_caps_id_ok(text: str, s: int, e: int, v: str) -> bool:
+    if not _letter_code_ok(v):
+        return False
+    # Never split an ALL-CAPS company name or heading ("<NAME> TIMBER MERCHANTS LIMITED")
+    if _ADJ_CAPS_BEFORE_RE.search(text, max(0, s - 24), s) or _ADJ_CAPS_AFTER_RE.match(text, e):
+        return False
+    # Never fire on an ALL-CAPS heading line
+    ls = text.rfind("\n", 0, s) + 1
+    le = text.find("\n", e)
+    line = text[ls:len(text) if le < 0 else le]
+    if not any(c.islower() for c in line):
+        return False
+    vowels = sum(c in "AEIOU" for c in v)
+    # Either very low vowel ratio (< 22%) or a 4-consonant cluster with no ordinary English digraphs
+    if vowels / len(v) < 0.22:
+        return True
+    for cm in _CONSONANT4_RE.finditer(v):
+        if _COMMON_DIGRAPH_RE.search(cm.group()) is None:
+            return True
+    return len(v) == 10 and vowels <= 3 and _PERSONAL_ID_CUE_RE.search(text, max(0, s - 56), s) is not None
+
+
 _ALPHA_DIGIT_RE = re.compile(r"[A-Z]\d|\d[A-Z]")
 _FIVE_DIGITS_RE = re.compile(r"\d{5}")
 _UPPER_CHAR_RE = re.compile(r"[A-ZÀ-Þ]")
@@ -474,10 +518,18 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
     dinfo = _digit_run_info(text)
     if dinfo is not None:
         if not dinfo.starts:
+            if len(text) <= 4000 and any(c.islower() for c in text) and _TWO_UPPER_RE.search(text):
+                for m in _RANDOM_CAPS_ID_RE.finditer(text):
+                    if _random_caps_id_ok(text, m.start(), m.end(), m.group()):
+                        yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
             return
     elif not any(c.isdigit() for c in text):
         return
     n_text = len(text)
+    if n_text <= 4000 and any(c.islower() for c in text) and _TWO_UPPER_RE.search(text):
+        for m in _RANDOM_CAPS_ID_RE.finditer(text):
+            if _random_caps_id_ok(text, m.start(), m.end(), m.group()):
+                yield Candidate(m.start(), m.end(), "ID_CODE", True, _PRI, "pii_code")
     if dinfo is None or dinfo.max_ad_tok >= 6:
         ad_wins: list[list[int]] = []
         if dinfo is not None:
@@ -527,6 +579,8 @@ def find_code_tokens(text: str) -> Iterator[Candidate]:
         else:
             chain_wins.append([ws, we])
     for ws, we in chain_wins:
+        for dm in _DL_STRUCTURED_RE.finditer(text, ws, we):
+            yield Candidate(dm.start(), dm.end(), "ID_CODE", True, _PRI, "pii_code_chain")
         pos = ws
         while pos < we:
             m = _CHAIN_CODE_RE.search(text, pos, we)
@@ -570,7 +624,7 @@ _CUE_RE = re.compile(
     r"|(?P<phone>phone|telephone|tel\.?|mobile|cell(?:phone)?|fax|whats[   \-]?app|hotline|helpline|"
     r"contact[   \-](?:number|no\.?)|call(?:ing)?|reach(?:ed)?(?:[   \-](?:me|us|him|her|them))?"
     r"[   \-](?:at|on))"
-    r"|(?P<zip>zip(?:[   \-‑]?code)?(?:[   ]+(?:area|district|zone))?|postal[   \-‑]code|postal[   ](?:region|area|district|zone)|post[   \-‑]?code|pin[   \-‑]?code|eircode)"
+    r"|(?P<zip>zip(?:[   \-‑]?codes?)?(?:[   ]+(?:areas?|districts?|zones?))?|postal[   \-‑]codes?|postal[   ](?:regions?|areas?|districts?|zones?)|post[   \-‑]?codes?|pin[   \-‑]?codes?|eircodes?)"
     r")(?![\w])")
 # the first letters of every label word of ``_CUE_RE`` (speed: the pattern is tried only at the words holding one);
 # case-sensitive (?-i:...) acronyms stay in _CUE_CASED_STEMS so lowercase words like "said"/"paid"/"tin" never fire.
@@ -583,13 +637,13 @@ _CUE_STEMS = ("passport", "driv", "licen", "national", "citizen", "voter", "resi
 _CUE_CASED_STEMS = ("DL", "ID", "PAN", "NRIC", "CNIC", "NIC", "DNI", "NIE", "CURP", "RFC", "TIN", "TFN", "EIN",
                     "UTR", "NIF", "GSTIN", "ITIN", "SSN", "SIN", "NIN")
 _GAP_RE = re.compile(
-    r"(?i)(?:[ \t  ]*(?:[:#=(\-–—]|\b(?:numbers?|nos?|num|is|was|of|reads?|reading|ending|in|with|on|"
-    r"file|as|at|provided|given|below|card|details?|records?|reference|ref|area|region)\b\.?)){0,4}[ \t  ]*")
-# after a post code label also a bracket, a comma and the words of an example or a zone ("Postal code (ZIP): 99999",
-# "the zip code zone 999999", "a postal code, such as 999999")
+    r"(?i)(?:[ \t  ]*(?:\([A-Za-z \u00a0\u202f]*(?-i:[a-z])[A-Za-z \u00a0\u202f]{1,26}\)|_{2,40}|\*{1,2}|[:#=(\-–—]|\b(?:numbers?|nos?|num|is|was|of|reads?|reading|ending|in|with|on|"
+    r"file|as|at|provided|given|below|card|details?|records?|reference|ref|area|region)\b\.?)){0,5}[ \t  ]*")
+# after a post code label also a bracket, form underscore blanks, a comma and the words of an example or a zone
+# ("Postal code (ZIP): 99999", "Postal Code: __________ (e.g., V3T)", "postal codes (212663)")
 _ZIP_GAP_RE = re.compile(
-    r"(?i)(?:[ \t\u00a0\u202f]*(?:[:#=()\-–—,]|\b(?:numbers?|nos?|is|was|of|in|area|zone|district|region|such|as|"
-    r"e\.g|like|reads?)\b\.?)){0,4}[ \t\u00a0\u202f]*")
+    r"(?i)(?:[ \t\u00a0\u202f]*(?:_{2,40}|\*{1,2}|[:#=()\-–—,]|\b(?:numbers?|nos?|is|was|of|in|areas?|zones?|districts?|regions?|such|as|"
+    r"e\.g|like|reads?)\b\.?)){0,6}[ \t\u00a0\u202f]*")
 _ID_VALUE_RE = re.compile(r"\+?[A-Z0-9](?:[A-Z0-9]|[ .\-/  ](?=[A-Z0-9])){2,30}")
 _PHONE_VALUE_RE = re.compile(
     r"\+?[   ]?(?:\(\d{1,5}\)[ .\-  ]?)?\d(?:\d|[ .\-  ](?=\d)|[   ]?\(\d{1,5}\)[   ]?){5,22}"
@@ -649,10 +703,27 @@ _CUE_AFTER_RE = re.compile(
 
 
 _CUE_AFTER_SUBS = ("licen", "passport", "card", "national", "tax", "social", "insurance")
+_PERSONAL_DIGIT_ID_RE = re.compile(
+    r"(?i)(?<![\w])(?:(?:copy|proof)[ \u00a0\u202f]+of[ \u00a0\u202f]+(?:your|their|my|his|her|the)|"
+    r"(?:including|update|reference|provide|confirm|bring|enter|send)[ \u00a0\u202f]+(?:your|their|my|his|her|the)"
+    r"(?:[ \u00a0\u202f]+(?:latest|valid|recent|current|new))?|"
+    r"(?:^|[\n\r])[ \t]*[\-•][ \t]*(?:valid|recent|latest)|"
+    r"and[ \u00a0\u202f]+your|partner[ \u00a0\u202f]+ids?)[ \u00a0\u202f]+(?P<v>\d{8,9})(?![\w.\-,]\d|[\w])")
+_AREA_PC_RE = re.compile(
+    r"(?<![\w])(?:"
+    r"(?i:(?:in|across|within|from)[ \u00a0\u202f]+(?:the[ \u00a0\u202f]+)?)(?P<pc>[A-PR-UWYZ][A-HK-Y]?\d[A-HJKPSTUW\d]?|[A-Z]\d[A-Z]|\d{5,6})"
+    r"(?=[ \u00a0\u202f]+(?i:areas?|districts?|zones?|regions?|borders?|postcodes?)\b)"
+    r")|(?<![\w])(?i:(?:address[ \u00a0\u202f]+(?:at|in)|utility[ \u00a0\u202f]+bill[ \u00a0\u202f]+for|need[ \u00a0\u202f]+your|include[ \u00a0\u202f]+your|"
+    r"enter[ \u00a0\u202f]+code|neighbou?rhoods?[ \u00a0\u202f]+such[ \u00a0\u202f]+as|shipped[ \u00a0\u202f]+to|coordinates[ \u00a0\u202f]+as|"
+    r"plot[ \u00a0\u202f]+allocation[ \u00a0\u202f]+is|industrial[ \u00a0\u202f]+area[ \u00a0\u202f]*[–—\-]|"
+    r"code:[ \u00a0\u202f]*_{3,40})[ \u00a0\u202f]+)(?P<pc_b>[A-PR-UWYZ][A-HK-Y]?\d{1,2}|[A-Z]\d[A-Z]|\d{5,6})(?![\w\-])")
+_BLANK_PC_RE = re.compile(r"_{6,40}[ \u00a0\u202f]{1,4}(?P<pc>[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z]|[A-PR-UWYZ][A-HK-Y]?\d{1,2})(?=[ \t]*[\n\r]|$)")
 
 
 def find_cued_values(text: str) -> Iterator[Candidate]:
     """Rule 3: the value after a label word (see the module notes)."""
+    if "\\n" in text:
+        text = text.replace("\\n", " \n")
     if not any(c.isdigit() for c in text) and not _DOC_LETTERS_CUE_RE.search(text):
         return  # with no digit only a code of capital letters after a document word can be found
     low_text = _low_text(text)
@@ -661,10 +732,27 @@ def find_cued_values(text: str) -> Iterator[Candidate]:
             v = m.group("v")
             if v.isdigit() or _code_ok(v, text, m.start()):
                 yield Candidate(m.start("v"), m.end("v"), "ID_CODE", True, _PRI, "pii_id_cue_after")
+    # 0.4.6 (Track 4): personal 8-9 digit IDs after possessive/document cues ("copy of their 90494341",
+    # "including your 24234994", "Update your 68946881", "reference your 90610405") in short texts.
+    if len(text) <= 4000 and any(c.isdigit() for c in text):
+        for m in _PERSONAL_DIGIT_ID_RE.finditer(text):
+            s, e = m.start("v"), m.end("v")
+            if not _amount_at(text, s, e) and not _DATE_VALUE_RE.match(m.group("v")):
+                yield Candidate(s, e, "ID_CODE", True, _PRI, "pii_id_cue")
+        for m in _AREA_PC_RE.finditer(text):
+            grp = "pc" if m.group("pc") is not None else "pc_b"
+            s, e = m.start(grp), m.end(grp)
+            pc = m.group(grp)
+            if not _amount_at(text, s, e) and not _EN_YEAR_RE.fullmatch(pc):
+                yield Candidate(s, e, "ADDRESS", True, _PRI, "pii_zip")
+        if "______" in text:
+            for m in _BLANK_PC_RE.finditer(text):
+                yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_zip")
     for m in _scan_at_stems(_CUE_RE, text, _CUE_STEMS, _CUE_CASED_STEMS):
         g = (_ZIP_GAP_RE if m.group("zip") else _GAP_RE).match(text, m.end())
         p = g.end() if g else m.end()
-        if p - m.end() > 30:
+        gap_txt = text[m.end():p]
+        if p - m.end() > (60 if "_" in gap_txt else 36):
             continue
         if m.group("zip"):
             z = _ZIP_VALUE_RE.match(text, p)
@@ -725,11 +813,17 @@ _CA_POSTCODE_RE = re.compile(
 
 # an Indian PIN code after a town and a dash ("Quillnagar – 999999"), a post code in brackets after a town
 # ("Dunbrook (K9Z)", "Brackenmoor (ZZ99)", "Dunvaara (99999)")
-_TOWN_DASH_PIN_RE = re.compile(r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24})[ \u00a0\u202f]*[–—\-][ \u00a0\u202f]*"
-                               r"(?P<pc>\d{6}|\d{3}[ \u00a0\u202f]\d{3})(?![\w\-.,]\d|[\w\-])")
+_TOWN_DASH_PIN_RE = re.compile(
+    r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24}(?:[ \u00a0\u202f]+[A-Z][a-z]{2,24})?)[ \u00a0\u202f]*[–—\-][ \u00a0\u202f]*"
+    r"(?P<pc>\d{6}|\d{3}[ \u00a0\u202f]\d{3})(?![\w\-.,]\d|[\w\-])")
 _TOWN_BRACKET_PC_RE = re.compile(
-    r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24})[ \u00a0\u202f]*\([ \u00a0\u202f]*(?P<pc>[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|"
-    r"[A-Z]\d[A-Z](?:[ \u00a0\u202f]?\d[A-Z]\d)?|\d{5}|\d{6})[ \u00a0\u202f]*\)")
+    r"(?<![\w'’\-])(?P<town>(?:(?:Port|Fort|Mount|Saint|Sainte|New|North|South|East|West|Great|Little|Old|Royal|Grand|Upper|Lower|Lake|Cape|Point)[ \u00a0\u202f]+)?[A-Z][a-z]{2,24}(?:(?:-(?:on|upon|under|in|by)-|[ \u00a0\u202f]+(?:East|West|North|South|Town|City|Park|Hill|Springs|Bay|Falls))[A-Z]?[a-z]{0,24})?)"
+    r"[ \u00a0\u202f]*\([ \u00a0\u202f]*(?P<pc>[A-Z]{1,2}\d[A-Z\d]?(?:[ \u00a0\u202f]?\d[A-Z]{2})?|"
+    r"[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z](?:[ \u00a0\u202f]?\d[A-CEGHJ-NPR-TV-Z]\d)?|\d{5}|\d{6})[ \u00a0\u202f]*\)")
+# Canadian city + comma + 3-char FSA ("Calgary, V0N", "Mississauga, N0J")
+_TOWN_COMMA_FSA_RE = re.compile(
+    r"(?<![\w'’\-])(?P<town>[A-Z][a-z]{2,24}(?:[ \u00a0\u202f]+[A-Z][a-z]{2,24})?),[ \u00a0\u202f]*"
+    r"(?P<pc>[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z])(?![\w\-])")
 
 
 # the four digits of an Australian post code after a town and a state or territory ("Dunvale NSW 9999"), or after
@@ -744,7 +838,14 @@ _AU_STATE_PC_RE = re.compile(r"(?<![\w'’\-])(?:NSW|VIC|QLD|TAS)" + _SP + r"(?P
 
 def _town_word_ok(word: str) -> bool:
     low = word.lower()
-    return _city_ok(word) and not _dictionary_word(low) or low in _town_places()
+    if low in _town_places() or low.replace("-", " ") in _town_places():
+        return True
+    parts = word.split()
+    if len(parts) >= 2 and (parts[-1].lower() in _PLACE_FORMING or parts[0].lower() in _PLACE_FORMING):
+        return _city_ok(word, has_zip=True)
+    if "-" in word:
+        return _city_ok(word.replace("-", " "), has_zip=True)
+    return _city_ok(word) and not _dictionary_word(low)
 
 
 _NAME_BEFORE_RE = re.compile(r"(?<![\w'’\-])(?P<w>[A-Z][a-z]{1,24})\.?" + _SP + r"\Z")
@@ -810,15 +911,21 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
         for m in _TOWN_BRACKET_PC_RE.finditer(text):
             if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
                 continue
-            if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-Z]\d[A-Z]", m.group("pc")) \
-                    and m.group("town").lower() not in _town_places():
-                continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; a UK district needs a known town
+            if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z]", m.group("pc")) \
+                    and m.group("town").lower() not in _town_places() \
+                    and (not re.fullmatch(r"[A-PR-UWYZ][A-HK-Y]\d{2}", m.group("pc")) or _person_word(text, m)):
+                continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; Royal Mail 2-letter+2-digit ("NG22") ok after town
             if m.group("pc").isdigit() and _person_word(text, m):
                 # "<Surname> (482211)": the number of a person (staff, member, file), not a post code. It is
                 # masked as an identifier; the kind ADDRESS needs a town
                 yield Candidate(m.start("pc"), m.end("pc"), "ID_CODE", True, _PRI, "pii_name_bracket_number")
                 continue
             yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_bracket_pc")
+    if "," in text and len(text) <= 4000:
+        for m in _TOWN_COMMA_FSA_RE.finditer(text):
+            town = m.group("town")
+            if town.lower() in _town_places() and not _amount_at(text, m.start("pc"), m.end("pc")):
+                yield Candidate(m.start("town"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_fsa")
 
 
 # ---------------------------------------------------------------------------
@@ -834,29 +941,32 @@ _STREET_TYPES = (
     "Heights", "Meadow", "Meadows", "Estate", "Wynd", "Parade", "Promenade", "Quay", "Wharf", "Gate", "Broadway",
     "Causeway", "Esplanade", "Embankment", "Approach", "Drove", "Garth", "Hollow", "Landing", "Orchard", "Passage",
     "Spur", "Turnpike", "Colony", "Bagh", "Peth", "Wadi", "Gali", "Galli", "Salai", "Veedhi", "Vihar", "Enclave",
-    "Extension", "Layout",
+    "Extension", "Layout", "Villas", "Island", "Dell", "Coombe", "Beach", "Ride", "Bungalows", "Cottages",
+    "Mansions", "Arcade", "Reach", "Moor", "Heath", "Common", "Quadrant",
 )
 _TYPES_ALT = "|".join(sorted(_STREET_TYPES, key=len, reverse=True))
 _DIRS = r"(?:North|South|East|West|Northeast|Northwest|Southeast|Southwest|NE|NW|SE|SW|N|S|E|W)"
-_CAP = r"(?:[A-Z][A-Za-zÀ-ɏ'’\-]*|\d{1,3}(?:st|nd|rd|th|ème|e)|[A-Z]\.)"
+_CAP = (r"(?:[A-Z][A-Za-zÀ-ɏ'’\-]*|\d{1,3}(?:st|nd|rd|th|ème|e)|[A-Z]\.|"
+        r"\d{1,3}(?=" + _SP + r"+(?:Highway|Hwy|Avenue|Ave|Street|St|Road|Rd|Line)\b))")
 _STREET = (r"(?:" + _DIRS + _SP + r")?(?:" + _CAP + _SP + r"+){1,4}(?:" + _TYPES_ALT + r")\.?(?:" + _SP + r"+"
            + _DIRS + r"\.?)?(?![\w])")
-_UNIT = (r"(?:,?" + _SP + r"*(?:Apt|Apartment|Unit|Suite|Ste|Flat|Floor|Fl|Room|Rm|Bldg|Building|Block|#)\.?"
-         + _SP + r"*#?[A-Za-z0-9][\w\-]{0,5})")
+_UNIT = (r"(?:,?" + _SP + r"*(?:\(" + _SP + r"*)?(?:Apt|Apartment|Unit|Suite|Ste|Flat|Floor|Fl|Room|Rm|Bldg|Building|Block|#)\.?"
+         + _SP + r"*#?[A-Za-z0-9][\w\-]{0,5}\)?)" )
 _NUM_FIRST_RE = re.compile(
-    r"(?<![\w.,/\-#])(?P<num>\d{1,6}[A-Za-z]?(?:[\-/]\d{1,4}[A-Za-z]?)?)" + _SP + r"+(?P<street>" + _STREET + r"|Broadway(?![\w]))"
-    + _UNIT + r"?")
+    r"(?<![\w.,/\-#])(?P<num>\d{1,6}[A-Za-z]?(?:[\-/]\d{1,4}[A-Za-z]?)?)(?:" + _SP + r"+|\u2011)"
+    r"(?P<street>" + _STREET + r"|Broadway(?![\w]))" + _UNIT + r"?")
 _STREET_FIRST_RE = re.compile(
-    r"(?<![\w\-])(?P<street>" + _STREET + r")" + _SP + r"*,?" + _SP + r"*(?:#" + _SP + r"?|(?:No|Nr|Number|number|no)\.?:?"
+    r"(?<![\w\-])(?P<street>" + _STREET + r")" + _SP + r"*,?" + _SP + r"*(?:#" + _SP + r"?|(?:at" + _SP + r"+)?(?:No|Nr|Number|number|no)\.?:?"
     + _SP + r"*)(?P<num>\d{1,6}[A-Za-z]?)(?![\w])" + _UNIT + r"?")
-# Canadian rural roads ("Range Road 274", "Township Road 45", "Concession 6"): an address word or a town is enough
+# Canadian rural roads ("Range Road 274", "Township Road 45", "Concession 6", "1228 Range Road 274"): an address word or a town is enough
 _RURAL_ROAD_RE = re.compile(
-    r"(?<![\w\-])(?:(?:Range|Township|Concession|County|Rural|Side|Service)" + _SP + r"+(?:Road|Rd|Route|Rte)|Concession|"
-    r"Sideroad|RR)" + _SP + r"+#?\d{1,4}[A-Z]?(?![\w])" + _UNIT + r"?")
-# other numbered roads ("County Road 12", "Highway 7", "Route 9"): only with the town that follows
+    r"(?<![\w\-])(?:\d{1,5}[A-Za-z]?" + _SP + r"+)?(?:(?:Range|Township|Concession|County|Rural|Side|Service)" + _SP + r"+(?:Road|Rd|Route|Rte)|Concession|"
+    r"Sideroad|RR)" + _SP + r"+#?\d{1,4}[A-Z]?(?:" + _SP + r"+" + _DIRS + r"\.?)?(?:" + _SP + r"+\d{1,5}[A-Za-z]?)?(?![\w])" + _UNIT + r"?")
+# other numbered roads ("1228 Highway 532", "59 Road 28 West", "Black Country Route 340", "US Highway 60 East 973")
 _NUMBERED_ROAD_RE = re.compile(
-    r"(?<![\w\-])(?:(?:Provincial|State|Private|Forest|Secondary|Regional|Municipal|US|Interstate)" + _SP
-    + r"+)?(?:Road|Rd|Highway|Hwy|Route|Rte|Line)" + _SP + r"+#?\d{1,4}[A-Z]?(?![\w])" + _UNIT + r"?")
+    r"(?<![\w\-])(?:\d{1,5}[A-Za-z]?" + _SP + r"+)?(?:(?:Provincial|State|Private|Forest|Secondary|Regional|Municipal|US|Interstate)" + _SP
+    + r"+|(?:[A-Z][a-z]{2,20}" + _SP + r"+){1,2}(?=Route\b))?(?:Road|Rd|Highway|Hwy|Route|Rte|Line)" + _SP
+    + r"+#?\d{1,4}[A-Z]?(?:" + _SP + r"+" + _DIRS + r"\.?)?(?:" + _SP + r"+\d{1,5}[A-Za-z]?)?(?![\w])" + _UNIT + r"?")
 # a post office box or a private bag with its number ("PO Box 12", "P.O. Box 12", "GPO Box 12", "Locked Bag 12")
 _PO_BOX_RE = re.compile(
     r"(?<![\w\-])(?:(?:P\.?" + _SP + r"?O\.?|GPO|G\.P\.O\.|Post" + _SP + r"Office)" + _SP + r"?(?:Box|BOX)|"
@@ -864,33 +974,36 @@ _PO_BOX_RE = re.compile(
     + r"?)?[A-Z]?\d{1,6}[A-Z]?(?![\w])")
 _TYPE_AT_END_RE = re.compile(r"(?:" + _TYPES_ALT + r")\.?(?:" + _SP + r"+" + _DIRS + r"\.?)?\Z")
 _BUILDING_STEMS = ("building", "bldg", "house", "plot", "flat", "apt", "apartment", "unit", "suite", "ste", "door",
-                   "block", "villa", "shop", "stall")
+                   "block", "villa", "shop", "stall", "room", "hotel", "locker")
 _FIELD_STEMS = ("residential", "home", "mailing", "postal", "billing", "shipping", "delivery", "street", "current",
                 "permanent", "office", "business", "work", "registered", "correspondence", "address", "building")
 _BUILDING_STRONG = frozenset({"building", "bldg", "house", "flat", "apt", "apartment", "suite", "ste", "villa"})
 # a street with no number after a word of place ("at the Quillfern Road", "on Larkspur Lane near ..."): only the
 # street words that never name a building or a court
 _STRONG_TYPES = (r"(?:Road|Rd|Street|Lane|Ln|Avenue|Ave|Drive|Boulevard|Blvd|Highway|Hwy|Expressway|Freeway|Parkway|"
-                 r"Marg|Crescent|Terrace|Trail|Bypass|Turnpike)")
+                 r"Marg|Crescent|Terrace|Trail|Bypass|Turnpike|Villas)")
 _STREET_STRONG = (r"(?:" + _CAP + _SP + r"+){1,3}" + _STRONG_TYPES + r"\.?(?:" + _SP + r"+" + _DIRS + r"\.?)?(?![\w])")
 _PLACE_WORD_STREET_RE = re.compile(
-    r"(?i:\b(?:at|on|along|off|near|via|onto|opposite|behind|beside|alongside))" + _SP + r"+(?i:the" + _SP
-    + r"+)?(?P<street>" + _STREET_STRONG + r")")
-# the number after the street name ("Quillfern Road 274", European order)
+    r"(?i:\b(?:at|on|along|off|near|via|onto|opposite|behind|beside|alongside|of|over|into|across|"
+    r"(?:moved|relocated|move|go|going|went|drive|driving|return(?:ed)?|head(?:ed|ing)?)"
+    r"(?:" + _SP + r"+[a-z]{3,16})?" + _SP + r"+to))"
+    + _SP + r"+(?i:(?:the|a)" + _SP + r"+(?:(?:historic|old|new|former|nearby)" + _SP + r"+)?)?(?P<street>" + _STREET_STRONG + r")")
+# the number after the street name ("Quillfern Road 274", "Delhi-Vadodara-Mumbai Expressway 766 clean", European order)
 _STREET_NUM_AFTER_RE = re.compile(
-    r"(?<![\w\-.,/#])(?:\d{1,6}[A-Za-z]?" + _SP + r"+)?(?P<street>" + _STREET + r")" + _SP + r"+(?P<num>\d{1,5}[A-Za-z]?)(?:" + _UNIT + r")?(?=" + _SP
-    + r"*(?:[,.;:)\]\n\r|]|$)|" + _SP + r"+(?:in|at|on|near)\b)")
-# a building number after its word ("building number 4417", "near building 12", "Suite 400")
+    r"(?<![\w\-.,/#])(?:\d{1,6}[A-Za-z]?" + _SP + r"+)?(?P<street>" + _STREET + r")" + _SP + r"+(?P<num>\d{1,5}[A-Za-z]?)(?:" + _UNIT + r")?"
+    r"(?![\w\-.,/]\d|[\w%])")
+# a building number after its word ("building number 4417", "building number (1900)", "near building 12", "Suite 400")
 _BUILDING_NUM_RE = re.compile(
-    r"(?i:\b(?P<word>building|bldg|house|plot|flat|apt|apartment|unit|suite|ste|door|block|villa|shop|stall)\b\.?)"
-    + _SP + r"*(?P<mark>(?i:(?:no|nr|num|number)\b\.?" + _SP + r"*)?[:#]?)" + _SP
+    r"(?i:\b(?P<word>building|bldg|house|plot|flat|apt|apartment|unit|suite|ste|door|block|villa|shop|stall|room|hotel|locker)\b\.?)"
+    + _SP + r"*(?P<mark>(?i:(?:no|nr|num|number)\b\.?" + _SP + r"*)?[:#\(]?)" + _SP
     + r"*(?P<num>\d{1,6}[A-Za-z]?)(?![\w/.\-]\d|\w)")
-# French, Spanish, Italian and German streets written in English texts, street word first ("Rue des Quillfern 88")
+# French, Spanish, Italian and German streets written in English texts, street word first ("Rue des Quillfern 88", "Route du 7ème-Rang")
 _TYPE_FIRST_RE = re.compile(
-    r"(?<![\w\-])(?:(?P<pre>\d{1,6}[A-Za-z]?)[   ,]+)?(?P<street>(?:Rue|Chemin|Rang|Allée|Impasse|Côte|Montée|"
+    r"(?<![\w\-])(?:(?P<pre>\d{1,6}[A-Za-z]?)[   ,]+)?(?P<street>(?:(?:Rue|Chemin|Rang|Allée|Impasse|Côte|Montée|"
     r"Ruelle|Sentier|Calle|Avenida|Strada|Viale|Corso|Via)" + _SP + r"+(?:(?:du|de" + _SP + r"la|de" + _SP
-    + r"l['’]|des|de|d['’]|di|del|della|le|la|les|el)" + _SP + r"?)?[A-ZÀ-Þ\d][\w'’\-]*(?:" + _SP
-    + r"(?:[A-ZÀ-Þ][\w'’\-]*|de|du|des|la|le))" + r"{0,3})(?:" + _SP + r"+(?P<num>\d{1,5}[A-Za-z]?))?(?![\w])")
+    + r"l['’]|des|de|d['’]|di|del|della|le|la|les|el)" + _SP + r"?)?|Route" + _SP + r"+(?:du|de" + _SP + r"la|de" + _SP
+    + r"l['’]|des|de|d['’]|le|la|les)" + _SP + r"?)(?:[A-ZÀ-Þ\d][\w'’\-]*|\d{1,3}(?:er|ère|e|ème)(?:-[A-ZÀ-Þ][\w'’\-]*)?)(?:" + _SP
+    + r"(?:[A-ZÀ-Þ][\w'’\-]*|de|du|des|la|le))" + r"{0,5})(?:(?:" + _SP + r"+(?:at" + _SP + r"+number" + _SP + r"+)?)(?P<num>\d{1,5}[A-Za-z]?))?(?![\w])")
 _ADDR_CUE_RE = re.compile(
     r"(?i)\b(?:at|on|near|off|along|address|addressed|located|location|resides?|residing|residence|lives?|living|mail(?:ed)?|"
     r"ship(?:ped)?|deliver(?:ed|y)?|send|sent|venue|office|visit|based|situated|headquarters|hq)\b[^\n.;]{0,18}"
@@ -964,15 +1077,33 @@ def _region_ok(town: str, after: str) -> bool:
     return low in _REGIONS or _en_county(town, after, True) == 1
 
 
-def _city_ok(city: str) -> bool:
-    first = city.split()[0].lower().strip("'’")
-    if first in _STOP_CITY or any(w.lower() in _STOP_CITY for w in city.split()[1:]):
+def _city_ok(city: str, *, has_zip: bool = False) -> bool:
+    parts = city.split()
+    first = parts[0].lower().strip("'’")
+    if first in _STOP_CITY:
         return False
-    if any(w.lower().strip("'’.") in _town_refused_words() for w in city.split()):
-        return False  # "..., Housing Act", "..., Respondent", "..., Purchase Price": legal text, a role, a word
-    if any(w.lower().strip("'’") in _NOT_TOWN_WORDS for w in city.split()):
+    if any(w.lower() in _STOP_CITY and not (has_zip and w.lower() in _PLACE_FORMING) for w in parts[1:]):
+        return False
+    if any(w.lower().strip("'’") in _NOT_TOWN_WORDS for w in parts):
         return False  # "..., Kettlewick County Court": a court or an office, not a town
-    return not any(w.lower() in ("street", "road", "lane", "avenue", "drive") for w in city.split()[1:])
+    if any(w.lower() in ("street", "road", "lane", "avenue", "drive") for w in parts[1:]):
+        return False
+    if has_zip:
+        # With a following postcode ("Maple V4R", "Oil Springs, N6B"), only refuse legal/role/stop/title words.
+        from .locale import bundle
+
+        b = bundle("en")
+        bad = (b.legal_terms | b.roles | b.stopwords | b.months_days | b.titles | b.org_suffixes) - b.places - _PLACE_FORMING
+        return not any(w.lower().strip("'’.") in bad for w in parts)
+    if len(parts) >= 2 and any(w.lower().strip("'’.") in _PLACE_FORMING for w in parts):
+        from .locale import bundle
+
+        b = bundle("en")
+        bad = (b.legal_terms | b.roles | b.stopwords | b.months_days | b.titles | b.org_suffixes) - b.places - _PLACE_FORMING
+        return not any(w.lower().strip("'’.") in bad for w in parts)
+    if any(w.lower().strip("'’.") in _town_refused_words() for w in parts):
+        return False  # "..., Housing Act", "..., Respondent", "..., Purchase Price": legal text, a role, a word
+    return True
 
 
 _NOT_TOWN_WORDS = frozenset({"court", "courts", "tribunal", "registry", "office", "offices", "centre", "center", "hall",
@@ -990,29 +1121,56 @@ _TAIL_AU_RE = re.compile(_SP + r"?," + _SP + r"*(?P<city>" + _CITY + r")(?:" + _
                          + _AU_STATES + r")(?:" + _SP + r"?,)?" + _SP + r"+\d{4}(?![\w\-])")
 
 
+_TAIL_ZIP_CITY_RE = re.compile(
+    _SP + r"?," + _SP + r"*(?:(?:\d{6}|[A-PR-UWYZ][A-HK-Y]?\d[A-HJKPSTUW\d]?" + _SP + r"?\d[ABD-HJLNP-UW-Z]{2})"
+    + _SP + r"+(?P<city>" + _CITY + r"))(?![\w])")
+_TAIL_NL_CITY_PC_RE = re.compile(
+    r"\r?\n[ \t]*(?P<city>" + _CITY + r")(?:(?:" + _SP + r"*,|" + _SP + r"*[–—\-])" + _SP
+    + r"*(?:\d{5}(?:-\d{4})?|\d{6}|[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z](?:" + _SP + r"?\d[A-CEGHJ-NPR-TV-Z]\d)?|"
+    r"[A-PR-UWYZ][A-HK-Y]?\d[A-HJKPSTUW\d]?(?:" + _SP + r"?\d[ABD-HJLNP-UW-Z]{2})?))(?![\w\-])")
+_TAIL_PAREN_UNIT_RE = re.compile(
+    _SP + r"*\([ \u00a0\u202f]*(?:Suite|Ste|Apt|Apartment|Unit|Flat|Room|Rm|Floor|Fl)\.?[ \u00a0\u202f]*#?[A-Za-z0-9][\w\-]{0,5}\)")
+
+
 def _tail(text: str, e: int) -> int:
-    """End of the town, region and post code that follow a street line ``[.., e)`` on the same line."""
+    """End of the town, region and post code that follow a street line ``[.., e)`` on the same line (or next line
+    when City + Postcode stands directly underneath a street line)."""
+    pu = _TAIL_PAREN_UNIT_RE.match(text, e)
+    if pu:
+        e = pu.end()
     au = _TAIL_AU_RE.match(text, e)
     if au and _city_ok(au.group("city")):
         return au.end()
+    zc = _TAIL_ZIP_CITY_RE.match(text, e)
+    if zc and _city_ok(zc.group("city"), has_zip=True):
+        return zc.end()
     m = _TAIL_CITY_RE.match(text, e)
-    if m and _city_ok(m.group("city")):
-        e = m.end()
-        m2 = _TAIL_CITY_RE.match(text, e)  # a second locality: "..., Brackenmoor, Ontario", "..., Leeds, Kent"
-        if m2 and _city_ok(m2.group("city")) and _region_ok(m2.group("city"), text[m2.end():m2.end() + 12]):
-            e = m2.end()
-        r = _TAIL_REGION_RE.match(text, e)
-        if r and (r.group("reg") not in _WORD_STATES or _US_ZIP_NEXT_RE.match(text, r.end())):
-            e2 = r.end()
-            z = _TAIL_ZIP_RE.match(text, e2)
+    if m:
+        city = m.group("city")
+        me = m.end()
+        z_after = _TAIL_ZIP_RE.match(text, me) or _TAIL_PART_ZIP_RE.match(text, me)
+        if _city_ok(city, has_zip=z_after is not None):
+            e = me
+            m2 = _TAIL_CITY_RE.match(text, e)  # a second locality: "..., Brackenmoor, Ontario", "..., Leeds, Kent"
+            if m2 and _city_ok(m2.group("city")) and _region_ok(m2.group("city"), text[m2.end():m2.end() + 12]):
+                e = m2.end()
+            r = _TAIL_REGION_RE.match(text, e)
+            if r and (r.group("reg") not in _WORD_STATES or _US_ZIP_NEXT_RE.match(text, r.end())):
+                e2 = r.end()
+                z = _TAIL_ZIP_RE.match(text, e2)
+                if z:
+                    return z.end()
+            z = _TAIL_ZIP_RE.match(text, e) or _TAIL_PART_ZIP_RE.match(text, e)
             if z:
                 return z.end()
-        z = _TAIL_ZIP_RE.match(text, e) or _TAIL_PART_ZIP_RE.match(text, e)
-        if z:
-            return z.end()
-        return e
-    z = _TAIL_ZIP_RE.match(text, e)
-    return z.end() if z else e
+            return e
+    z = _TAIL_ZIP_RE.match(text, e) or _TAIL_PART_ZIP_RE.match(text, e)
+    if z:
+        return z.end()
+    nlc = _TAIL_NL_CITY_PC_RE.match(text, e)
+    if nlc and _city_ok(nlc.group("city"), has_zip=True):
+        return nlc.end()
+    return e
 
 
 def _street_ok(text: str, start: int, ss: int, se: int, num: str, end: int, route: bool = True,
@@ -1043,10 +1201,10 @@ _CAP_WORD_RE = re.compile(r"[A-Z][a-zéèêëàâôûüçîï]{1,11}")
 _STREET_TYPE_SET = frozenset(_STREET_TYPES)
 _STRONG_TYPE_SET = frozenset({
     "Road", "Rd", "Street", "Lane", "Ln", "Avenue", "Ave", "Drive", "Boulevard", "Blvd", "Highway", "Hwy",
-    "Expressway", "Freeway", "Parkway", "Marg", "Crescent", "Terrace", "Trail", "Bypass", "Turnpike",
+    "Expressway", "Freeway", "Parkway", "Marg", "Crescent", "Terrace", "Trail", "Bypass", "Turnpike", "Villas",
 })
 _TYPE_FIRST_SET = frozenset({"Rue", "Chemin", "Rang", "Allée", "Impasse", "Côte", "Montée", "Ruelle", "Sentier",
-                             "Calle", "Avenida", "Strada", "Viale", "Corso", "Via"})
+                             "Route", "Calle", "Avenida", "Strada", "Viale", "Corso", "Via"})
 
 
 def _anchors(text: str) -> tuple[list[int], list[int], list[int]]:
@@ -1090,6 +1248,8 @@ _FIELD_SHORT_STEMS = ("street", "building")
 
 def find_address_lines(text: str) -> Iterator[Candidate]:
     """Rule 5: street lines with their town and post code (see the module notes)."""
+    if "\\n" in text:
+        text = text.replace("\\n", " \n")
     pr = _PRI
     types, strong_types, firsts = _anchors(text)
     if any(c.isdigit() for c in text):
@@ -1120,27 +1280,33 @@ def find_address_lines(text: str) -> Iterator[Candidate]:
         if any(w in text for w in _RURAL_ROAD_PROBES):
             rural_anchors = [gm.start() for gm in _RURAL_ROAD_GATE_RE.finditer(text)]
             if rural_anchors:
-                for m in _near(_RURAL_ROAD_RE, text, rural_anchors, 24, 30):
+                for m in _near(_RURAL_ROAD_RE, text, rural_anchors, 36, 36):
                     e = _tail(text, m.end())
                     if e > m.end() or _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
                         yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_rural_road")
         if types or "Route" in text or "Rte" in text:
             num_road_anchors = [gm.start() for gm in _NUM_ROAD_GATE_RE.finditer(text)]
             if num_road_anchors:
-                for m in _near(_NUMBERED_ROAD_RE, text, num_road_anchors, 24, 30):
+                for m in _near(_NUMBERED_ROAD_RE, text, num_road_anchors, 48, 36):
                     e = _tail(text, m.end())
-                    if e > m.end():
+                    if e > m.end() or (len(text) <= 1500 and _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start())):
                         yield Candidate(m.start(), e, "ADDRESS", True, pr, "pii_numbered_road")
         if types and types_after_digit:
             for m in _near(_STREET_NUM_AFTER_RE, text, types_after_digit, 100, 40):
+                if _AMOUNT_AFTER_RE.match(text, m.end()):
+                    continue
                 tail_end = _tail(text, m.end())
                 if not _street_ok(text, m.start(), m.start("street"), m.end("street"), "", m.end(), route=False,
                                   tail_end=tail_end):
                     continue
                 yield Candidate(m.start(), tail_end, "ADDRESS", True, pr, "pii_street_num_after")
         for m in _scan_at_stems(_BUILDING_NUM_RE, text, _BUILDING_STEMS):
+            w_low = m.group("word").lower()
+            mark = m.group("mark").strip()
+            if w_low in ("hotel", "locker") and "#" not in mark:
+                continue  # "hotel # 1214", "Locker #8": require explicit "#" for hotel/locker
             e = _tail(text, m.end())
-            if not m.group("mark").strip() and e == m.end() \
+            if not mark and e == m.end() \
                     and not _ADDR_CUE_RE.search(text, max(0, m.start() - 30), m.start()):
                 continue  # "Unit 14 is let on a lease", "Infusion Suite 6C": a unit word alone is no address
             yield Candidate(m.start("num"), e, "ADDRESS", True, pr, "pii_building_num")
@@ -1449,8 +1615,38 @@ def _town_places() -> frozenset:
     return frozenset(bundle("en").places)
 
 
+# ---------------------------------------------------------------------------
+# 7. Space-split e-mail local parts after an e-mail cue (0.4.6 Track 4)
+# ---------------------------------------------------------------------------
+
+_SPLIT_EMAIL_RE = re.compile(
+    r"(?i)(?:(?:e-?mail(?:[ \u00a0\u202f]+(?:us|me|is|address))?[ \u00a0\u202f]*(?:at|is|:)?|"
+    r"(?:send|write|reply|forward|feedback|details|electronically)[ \u00a0\u202f]+(?:to|via)|"
+    r"to|via)[ \u00a0\u202f]+|<)"
+    r"(?P<addr>(?-i:[a-z0-9][a-z0-9._\-]{1,20})[ \u00a0\u202f](?-i:[a-z0-9][a-z0-9._\-]{0,24}@[a-z0-9.\-]+\.[a-z]{2,10}))(?![\w])"
+)
+_SPLIT_EMAIL_BAD_PRE = frozenset({
+    "to", "at", "is", "in", "on", "of", "by", "or", "an", "as", "me", "us", "my", "our", "via", "for", "from", "with",
+    "email", "e-mail", "mail", "send", "write", "reply", "contact", "address", "reach", "forward", "please", "directly",
+    "the", "this", "that", "here", "there", "your", "their", "his", "her", "its", "check", "use", "try", "see",
+})
+
+
+def find_split_emails(text: str) -> Iterator[Candidate]:
+    """0.4.6 (Track 4): an e-mail address whose local part was broken by one space ("email us at bethlyvan ev@example.com")."""
+    if "@" not in text:
+        return
+    pr = det.PRIORITY["EMAIL"]
+    for m in _SPLIT_EMAIL_RE.finditer(text):
+        addr = m.group("addr")
+        pre = addr.split()[0]
+        if pre in _SPLIT_EMAIL_BAD_PRE or (len(pre) >= 3 and _dictionary_word(pre)):
+            continue
+        yield Candidate(m.start("addr"), m.end("addr"), "EMAIL", True, pr, "pii_split_email")
+
+
 DETECTORS_PII_EN = (find_digit_chains, find_code_tokens, find_cued_values, find_postcodes, find_address_lines,
-                    find_continental_lines)
+                    find_continental_lines, find_split_emails)
 for _f in DETECTORS_PII_EN:
     _f.langs = ("en",)  # type: ignore[attr-defined]
     _f.canary = False  # type: ignore[attr-defined]

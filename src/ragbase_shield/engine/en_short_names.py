@@ -42,7 +42,7 @@ _L = "A-Za-zÀ-ɏ"
 # Every repeat is bounded and the capitals before the first lower-case letter are read once: a long run of
 # capitals with no lower-case letter costs a fixed number of steps at each start (it was quadratic).
 _WORD = (r"[A-ZÀ-Þ]{1,12}[a-zß-ɏ][" + _L + r"]{0,48}(?:(?:-|['’](?![sS](?![" + _L + r"])))[" + _L
-         + r"]{1,48}){0,4}(?![" + _L + r"])")
+         + r"]{1,48}){0,4}['’]?(?![" + _L + r"])")
 # a word of a name written in capitals in a cued place of a form or a letter ("NAME: KAVERION THISTLEWOOD")
 _CAPS_WORD_RE = re.compile(r"[A-ZÀ-Þ]{2,30}(?:[-'’][A-ZÀ-Þ]{1,30}){0,3}(?![" + _L + r"\d])")
 # an initial of a name in a cued run ("K. Thistlewood", "Kaverion J. Thistlewood"; with no dot only between two
@@ -53,11 +53,11 @@ _INITIAL_BARE_RE = re.compile(r"[B-HJ-ZÀ-Þ](?![" + _L + r"\d.'’\-])")
 _POSS_RE = re.compile(r"['’][sS](?![" + _L + r"])")
 _WORD_RE = re.compile(_WORD)
 _PARTICLES = frozenset({"de", "da", "di", "del", "della", "der", "den", "van", "von", "la", "le", "du", "dos", "das",
-                        "bin", "ibn", "bint", "al", "el", "ap", "ab", "y", "e", "ten", "ter", "te", "mac", "mc"})
-_PART_RE = re.compile(r"(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True)) + r")(?=" + _SP + r")")
+                        "bin", "ibn", "bint", "al", "el", "ap", "ab", "y", "e", "ten", "ter", "te", "mac", "mc", "ait", "ben"})
+_PART_RE = re.compile(r"(?i:" + "|".join(sorted(_PARTICLES, key=len, reverse=True)) + r")(?=" + _SP + r")")
 _GAP_RE = re.compile(_SP + r"{1,2}")
-# French courtesy forms of English letters (the title list of the bundle holds the English forms)
-_TITLE_EXTRA = ("mme", "mlle")
+# French courtesy forms and common title abbreviations of English letters (the title list of the bundle holds the rest)
+_TITLE_EXTRA = ("mme", "mlle", "mstr", "ofc", "mayoress", "magistrate")
 
 
 @lru_cache(maxsize=1)
@@ -217,6 +217,7 @@ _PLACE_END = frozenset(_PLACE_END_SHARED | {
     "works", "yard", "wharf", "dock", "docks", "arcade", "gallery", "museum", "theatre", "theater", "arena",
     "stadium", "church", "temple", "mosque", "hotel", "inn", "tavern", "pub", "bistro", "cafe", "restaurant",
     "clinic", "surgery", "pharmacy", "library", "academy", "institute", "foundation", "trust", "fund", "group",
+    "tehsil", "tahsil", "taluka", "taluk", "mandal", "panchayat", "zila", "zilla", "subdistrict", "municipality",
 })
 # a word made of an English prefix and an English word ("Subprocessor", "Coauthor", "Prepayment")
 _PREFIX_RE = re.compile(r"(?:sub|co|re|pre|non|inter|multi|over|under|self|super|anti|counter|cross|post|semi|"
@@ -255,6 +256,8 @@ _MODERN = frozenset({
     "deliverable", "deliverables", "stakeholder", "stakeholders", "blocker", "blockers", "action", "agenda", "update",
     "summary", "outcome", "outcomes", "decision", "decisions", "status", "owner", "note", "notes", "reminder",
     "demo", "demos", "playlist", "playlists", "tagline", "taglines", "devops", "midwest", "sandbox", "sandboxes",
+    "bigender", "genderfluid", "agender", "cisgender", "transgender", "nonbinary", "pangender", "demigender",
+    "intersex", "queer", "phishing", "ransomware", "malware", "spyware", "cryptocurrency", "microservices",
 })
 
 
@@ -308,9 +311,11 @@ def name_like(word: str) -> bool:
     if low in b.vocab or low in b.places:
         return False
     parts = [p for p in re.split(r"['’\-]", low) if p]
-    for p in parts if len(parts) > 1 else [low]:
-        if len(p) >= 2 and p not in b.all_first_names and p not in b.surname_role and _dict_word(p):
+    if len(parts) > 1:
+        if all(len(p) < 2 or (p not in b.all_first_names and p not in b.surname_role and _dict_word(p)) for p in parts):
             return False
+    elif len(low) >= 2 and _dict_word(low):
+        return False
     return True
 
 
@@ -456,9 +461,21 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
         q = g.end()
         pm = _PART_RE.match(text, q)
         if pm:
-            g2 = _GAP_RE.match(text, pm.end())
-            if g2 and _WORD_RE.match(text, g2.end()):
-                q = g2.end()
+            # Allow multi-word particles ("van den Bosch", "de la Cruz", "Ait Ben")
+            q_part = pm.end()
+            for _ in range(2):
+                g2 = _GAP_RE.match(text, q_part)
+                if not g2:
+                    q_part = -1
+                    break
+                pm2 = _PART_RE.match(text, g2.end())
+                if pm2:
+                    q_part = pm2.end()
+                elif _WORD_RE.match(text, g2.end()):
+                    q = g2.end()
+                    break
+                else:
+                    break
         p = q
     if not n:
         return None
@@ -480,7 +497,7 @@ def _run(text: str, p: int, max_words: int = 4, title: bool = True, loose: bool 
     return s, e, n
 
 
-_END_RE = re.compile(r"[   ]*(?:$|[,!:;.?)\]\n\r|•<\"”'’]|[   ][–—\-][   ]|[   ]\()")
+_END_RE = re.compile(r"\*{0,2}[   ]*(?:$|[,!:;.?)\]\n\r|•<\"”'’]|[   ][–—\-][   ]|[   ]\()")
 _ORG_AFTER_RE = re.compile(
     r"[   ,]*(?:&|and[   ]+(?:Co|Sons|Partners|Associates)\b|(?:Inc|Ltd|LLC|LLP|PLC|plc|Corp|Co|GmbH|AG|SA|"
     r"Group|Holdings|Limited|Company|Corporation|Foundation|Trust|Institute|University|College|School|Hospital|"
@@ -496,30 +513,31 @@ _GREET_RE = re.compile(
     r"(?:(?<=^)|(?<=[\n\r.!?;:\"“(\[|•–—>])|(?<=[\n\r.!?;:\"“(\[|•–—>][   ]))"
     r"[   \t]*(?P<g>Dear|Dearest|Hello|Hi|Hiya|Hey|Greetings|Good[   ](?:morning|afternoon|evening|day)|"
     r"Welcome|Congratulations|Congrats|Thanks|Thank[   ]you|Many[   ]thanks)"
-    r"(?:,)?[   ]+(?=[A-Z])")
-_DEAR_ANY_RE = re.compile(r"(?<![\w])Dear[   ]+(?=[A-Z])")
+    r"(?:,)?[   ]+\*{0,2}(?:(?:Engineer|Director|Manager|Officer|Coach|Chef|Pastor|Nurse)[   ]+)?(?=[A-ZÀ-Þ])")
+_DEAR_ANY_RE = re.compile(
+    r"(?<![\w])Dear[   ]+\*{0,2}(?:(?:Engineer|Director|Manager|Officer|Coach|Chef|Pastor|Nurse)[   ]+)?(?=[A-ZÀ-Þ])")
 _SIGNOFF_RE = re.compile(
     r"(?i)(?<![\w])(?P<s>(?:(?:best|kind|kindest|warm|warmest|with[   ](?:kind|warm|best)|many|warm[   ]and)"
     r"[   ])?(?:regards|wishes)|sincerely|yours[   ](?:sincerely|faithfully|truly|respectfully|cordially)|"
     r"respectfully|cordially|cheers|thanks|thank[   ]you|many[   ]thanks|best|warmly|love|take[   ]care|"
     r"with[   ]gratitude|gratefully|all[   ]the[   ]best|until[   ]next[   ]time|signed)"
-    r"(?:[   ]*[,!.])?(?P<nl>[   \t]*(?:\r?\n[   \t]*)+|[   ]+)(?=[A-Z])")
+    r"(?:[   ]*[,!.])?(?P<nl>[   \t]*(?:\r?\n[   \t]*)+|[   ]+)(?=[A-ZÀ-Þ])")
 _LABELS = (
     r"(?:full|first|given|middle|last|family|maiden|legal|preferred|nick|user)?[   ]?name|surname|forename|"
     r"(?:patient|customer|client|applicant|employee|student|participant|attendee|guest|member|holder|passenger|"
     r"traveller|traveler|tenant|landlord|owner|buyer|seller|driver|caller|visitor|volunteer|candidate|nominee|"
     r"contact|beneficiary|recipient|sender|account[   ]holder|card[   ]?holder|policy[   ]holder|"
-    r"emergency[   ]contact|next[   ]of[   ]kin|guardian|parent|spouse|partner)(?:[   ]name)?|"
+    r"emergency[   ]contact|next[   ]of[   ]kin|guardian|parent|spouse|partner|user)(?:[   ]name)?|"
     r"collector|author|speaker|presenter|host|organi[sz]er|coordinator|supervisor|teacher|instructor|trainer|"
     r"tutor|mentor|coach|interviewer|interviewee|witness|signatory|signed(?:[   ]by)?|signature|"
     r"(?:prepared|submitted|approved|reviewed|requested|reported|completed|recorded|written|issued|checked|"
-    r"verified|authori[sz]ed|attended|conducted|led)[   ]by|issued[   ]to|attn|attention|from|to|cc|"
+    r"verified|authori[sz]ed|attended|conducted|led)[   ]by|issued[   ]to|bill[   ]to|attn|attention|from|to|cc|"
     r"doctor|physician|nurse|therapist|consultant|counsel(?:l?or)?|referee|assessor|examiner|inspector|"
     r"agent|representative|rep|manager|lead|chair|moderator|reviewer|approver|requester|assignee|reporter")
 _FIELD_RE = re.compile(
     r"(?i)(?:(?<=^)|(?<=[\n\r|•;,(\[\t])|(?<=[\n\r|•;,(\[\t][   ])|(?<=[   ][–—\-][   ])|"
-    r"(?<=[.!?][   ]))[   ]*(?P<lab>" + _LABELS + r")[   ]*(?:\([^)\n]{1,20}\)[   ]*)?[:=][   ]*"
-    r"(?=[A-Z])")
+    r"(?<=[.!?][   ]))[   ]*(?:\d{1,2}\.[   ]+)?(?P<lab>" + _LABELS + r")[   ]*(?:\([^)\n]{1,20}\)[   ]*)?[:=][   ]*"
+    r"(?=[A-ZÀ-Þ])")
 _COLON_RE = re.compile(r"[:=]")
 
 
@@ -527,7 +545,7 @@ _COLON_RE = re.compile(r"[:=]")
 _LABEL_LAST = frozenset("""
 name surname forename patient customer client applicant employee student participant attendee guest member holder
 passenger traveller traveler tenant landlord owner buyer seller driver caller visitor volunteer candidate nominee
-contact beneficiary recipient sender kin guardian parent spouse partner collector author speaker presenter host
+contact beneficiary recipient sender kin guardian parent spouse partner user collector author speaker presenter host
 organiser organizer coordinator supervisor teacher instructor trainer tutor mentor coach interviewer interviewee
 witness signatory signed signature by to attn attention from cc doctor physician nurse therapist consultant counsel
 counsellor counselor referee assessor examiner inspector agent representative rep manager lead chair moderator
@@ -575,7 +593,7 @@ _FIELD_END_RE = re.compile(
 _FIELD_COMMA_RE = re.compile(_SP + r"?," + _SP + r"{1,2}(?=[A-ZÀ-Þ])")
 _BY_RE = re.compile(
     r"(?i)(?<![\w])(?:led|authored|written|signed|prepared|chaired|submitted|overseen|curated|drafted|presented|"
-    r"hosted|organi[sz]ed|moderated|facilitated|coordinated|conducted|reviewed|approved|edited|compiled|issued|"
+    r"hosted|organi[sz]ed|moderated|facilitated|coordinated|conducted|reviewed|review|approved|edited|compiled|issued|"
     r"endorsed|narrated|illustrated|photographed|interviewed|taught|delivered|verified|certified|witnessed|"
     r"attested|supervised|managed|founded|created|designed|developed|translated|recorded|reported|requested|"
     r"initiated|proposed|nominated|recommended|referred|introduced|invited|contacted|accompanied|assisted|"
@@ -583,13 +601,13 @@ _BY_RE = re.compile(
     r"trained|treated|examined|seen|signed[   ]off|countersigned|co-?authored|co-?signed|spearheaded|"
     r"championed|inspired|commissioned|sponsored|funded|backed|hand[   ]?written|penned|composed|"
     r"performed|sung|played|directed|produced|starring)[   ]+by[   ]+(?:(?:myself|me|ourselves)"
-    r"[   ]*,[   ]*)?(?=[A-Z])")
-_BY_AT_RE = re.compile(r"(?i)(?<=[   ])by[   ]+(?=[A-Z(mo])")
+    r"[   ]*,[   ]*)?(?=[A-ZÀ-Þ])")
+_BY_AT_RE = re.compile(r"(?i)(?<=[   ])by[   ]+(?=[A-ZÀ-Þ(mo])")
 
 
 _BY_LAST_WORDS = frozenset("""
 led authored written signed prepared chaired submitted overseen curated drafted presented hosted organised organized
-moderated facilitated coordinated conducted reviewed approved edited compiled issued endorsed narrated illustrated
+moderated facilitated coordinated conducted reviewed review approved edited compiled issued endorsed narrated illustrated
 photographed interviewed taught delivered verified certified witnessed attested supervised managed founded created
 designed developed translated recorded reported requested initiated proposed nominated recommended referred introduced
 invited contacted accompanied assisted represented sent shared posted uploaded filed completed filled headed run
@@ -665,9 +683,9 @@ def _det():
 _SPEECH_NEAR_RE = re.compile(r"[^\n:]{0,70}?(?::|\b(?:wrote|writes|said|says|replied|replies|asked|asks|added|adds|"
                              r"exclaimed|whispered|shouted|joked|laughed|smiled|sighed|nodded|told|tells|emailed|"
                              r"texted|messaged)\b)")
-_SPEAKER_RE = re.compile(r"(?m)^[   \t>*\-•]*(?=[A-Z])")
+_SPEAKER_RE = re.compile(r"(?m)^[   \t>*\-•]*(?=[A-ZÀ-Þ])")
 # a line of a dialogue or a chat log: a name of one or two words, then a colon and a message of three words or more
-_DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*(?P<head>[A-Z][\w'’\-]+(?:[ \t][A-Z][\w'’\-]+)?)[ \t]*:[ \t]*\S+[ \t]+\S+"
+_DIALOGUE_LINE_RE = re.compile(r"(?m)^[ \t>*\-•]*(?P<head>[A-ZÀ-Þ][\w'’\-]+(?:[ \t][A-ZÀ-Þ][\w'’\-]+)?)[ \t]*:[ \t]*\S+[ \t]+\S+"
                                r"[ \t]+\S+")
 
 
@@ -700,13 +718,14 @@ def _dialogue(text: str) -> tuple[bool, bool]:
 # a question or an exclamation. A glossary line is written in the third person.
 _SPEECH_WORDS_RE = re.compile(r"(?:\bI\b|(?i:\b(?:you|your|yours|me|my|mine|i['’](?:m|ll|ve|d)|yes|yeah|yep|nope|ok|okay"
                               r"|thanks|thank|please|hi|hello|hey|sorry|sure|bye|lol)\b)|[?!])")
-_SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?])[   ]+(?=[A-Z])")
+_SPEAKER_MID_RE = re.compile(r"(?<=['\"”’.!?:])[   ]+(?=[A-ZÀ-Þ])")
 # a speaker after the date or the time stamp of a chat export ("11/02/2026 Kaverion Thistlewood (10:32 AM): ...",
-# "2nd March 2026 Kaverion Thistlewood: '...'", "2026-03-02T10:32:00 Kaverion: '...'")
+# "2nd March 2026 Kaverion Thistlewood: '...'", "December/36 Xiaorui Marmeys (10:07 PM): ...", "June/81 Robertino says:")
 _SPEAKER_STAMP_RE = re.compile(
-    r"\d{1,2}(?:(?:\d{0,2}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[T \xa0\u202f]\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?Z?)?)|"
-    r"(?:st|nd|rd|th)?[ \xa0\u202f][A-Z][a-z]{2,8}[ \xa0\u202f]\d{4}|:\d{2}(?::\d{2})?(?:[ \xa0\u202f]?[AaPp][Mm])?)"
-    r"[ \xa0\u202f,\-–]+(?=[A-Z])")
+    r"(?:\d{1,2}(?:(?:\d{0,2}[/.\-]\d{1,2}[/.\-]\d{1,4}(?:[T \xa0\u202f]\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?Z?)?)|"
+    r"(?:st|nd|rd|th)?[ \xa0\u202f][A-Z][a-z]{2,8}[ \xa0\u202f]\d{4}|:\d{2}(?::\d{2})?(?:[ \xa0\u202f]?[AaPp][Mm])?)|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)/\d{2,4})"
+    r"[ \xa0\u202f,\-–]+(?=[A-ZÀ-Þ])")
 _SPEECH_AFTER_RE = re.compile(
     r"(?P<br>[   ]*\([^)\n]{1,30}\))?(?P<at>[   ]*@[   ]*\d{1,2}:\d{2}(?::\d{2})?(?:[   ]?[AaPp][Mm])?)?[   ]*(?:(?P<colon>:)[   ]*(?=[\'\"“‘A-Za-z(\[])|(?<=[   ])(?P<verb>wrote|writes|said|says|"
     r"replied|replies|asked|asks|added|adds|exclaimed|whispered|shouted|joked|laughed|smiled|sighed|"
@@ -733,14 +752,15 @@ _CONTACT_SUBS = ("mail", "phone", "tel", "mobile", "cell", "age", "dob", "d.o.b"
 
 def _spans(text: str) -> Iterator[tuple[int, int, str]]:
     low_text = _det().low_text(text)
+    n_text = len(text)
     # 1. greetings
     for m in _scan_at_stems(_GREET_RE, text, (), _GREET_STEMS):
-        r = _run(text, m.end(), 3, loose=True, caps=True)
+        r = _run(text, m.end(), 6, loose=True, caps=True)
         if r and _ends_clean(text, r[1]):
             yield r[0], r[1], "short_greeting"
     if "dear" in low_text:
         for m in _DEAR_ANY_RE.finditer(text):
-            r = _run(text, m.end(), 3, loose=True)
+            r = _run(text, m.end(), 6, loose=True)
             if r and _ends_clean(text, r[1]):
                 yield r[0], r[1], "short_greeting"
     # 2. sign-offs: the name alone on the next line (or before ", role"), or at the end of the same line
@@ -761,22 +781,29 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     fold_word(text[s:e]).lower() not in _b().all_first_names:
                 continue
         elif not _NEXT_LINE_END_RE.match(after) and not (e2 > e and _NEXT_LINE_END_RE.match(text, e2, e2 + 3)):
-            continue
+            if not (n_text <= _SHORT_TEXT and re.match(r"[ \u00a0\u202f]+(?:from|at|on|with)[ \u00a0\u202f]+(?:the[ \u00a0\u202f]+)?", text[e:e + 20])):
+                continue
         if _ORG_AFTER_RE.match(text, e):
             continue
         yield s, e, "short_signoff"
     # 3. field labels
     for m in _field_matches(text):
         lab = m.group("lab").lower()
-        r = _run(text, m.end(), 5, loose=True, caps=True)
+        r = _run(text, m.end(), 6, loose=True, caps=True)
         alone = r is None
         if alone:
             r = _run(text, m.end(), 2, caps=True, lone=True)  # "PATIENT: THISTLEWOOD, KAVERION"
         if not r:
+            # "To: Comfort <2002P@outlook.com>": a display word right before "<email>" on To/From/Cc
+            if lab in ("to", "from", "cc"):
+                dm = re.match(r"(" + _WORD + r")(?=[ \u00a0\u202f]+<[^>\s@]+@[^>\s@]+>)", text[m.end():m.end() + 80])
+                if dm and fold_word(dm.group(1)).lower() not in _never():
+                    yield m.end(), m.end() + dm.end(1), "short_field"
             continue
         s, e, n = r
         if not _FIELD_END_RE.match(text, e) or _ORG_AFTER_RE.match(text, e):
-            continue
+            if not (n_text <= _SHORT_TEXT and lab == "user" and re.match(r"[ \u00a0\u202f]+posted\b", text[e:e + 12])):
+                continue
         # "Name: Thistlewood, Kaverion": the given names after a comma (each part is a name, one code each)
         more: list[tuple[int, int]] = []
         k = e
@@ -790,22 +817,25 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
         if alone and not more:
             continue
         if lab in ("to", "from", "cc", "lead", "chair", "host", "agent", "rep", "manager") and n < 2 and not more \
-                and fold_word(text[s:e]).lower() not in _b().all_first_names:
+                and fold_word(text[s:e]).lower() not in _b().all_first_names \
+                and not re.match(r"[ \u00a0\u202f]+<[^>\s@]+@[^>\s@]+>", text[e:e + 80]):
             continue  # "To: Finance", "Lead: Kestrel": one unknown word after a header word may be a team
         yield s, e, "short_field"
         for s2, e2 in more:
             yield s2, e2, "short_field"
     # 4. authorship with "by"
     for m in _by_matches(text):
-        r = _run(text, m.end(), 3)
+        r = _run(text, m.end(), 6)
         if r and _ORG_AFTER_RE.match(text, r[1]) is None:
             s, e, n = r
-            if n >= 2 or fold_word(text[s:e]).lower() in _b().all_first_names or _title_re().match(text, m.end()):
+            w = text[s:e]
+            if n >= 2 or fold_word(w).lower() in _b().all_first_names or _title_re().match(text, m.end()) \
+                    or (n_text <= _SHORT_TEXT and n == 1 and name_like(w) and not _plain(w) and not _coined(w)
+                        and fold_word(w).lower() not in _b().places):
                 yield s, e, "short_by"
     # 5. speakers and writers
     dialogue = None  # read once (:func:`_dialogue`)
     has_colon = ":" in text
-    n_text = len(text)
     if has_colon:
         spk_res = (_SPEAKER_RE, _SPEAKER_MID_RE, _SPEAKER_STAMP_RE) if any(c.isdigit() for c in text) else (_SPEAKER_RE, _SPEAKER_MID_RE)
     else:
@@ -839,7 +869,7 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                     continue  # _SPEAKER_MID_RE and _SPEAKER_STAMP_RE only yield when a colon follows on the same line
             elif not _SPEECH_NEAR_RE.match(text, pos):
                 continue  # speed: no colon and no verb of speech in the next words
-            r = _run(text, pos, 3, title=True)
+            r = _run(text, pos, 5, title=True)
             if not r or _ORG_AFTER_RE.match(text, r[1]) is not None:
                 continue
             sp = _SPEECH_AFTER_RE.match(text, r[1])
@@ -862,13 +892,26 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                         dialogue = _dialogue(text)
                     if fold_word(word).lower() not in _b().all_first_names and not dialogue[0] and not (
                             dialogue[1] and _SPEECH_WORDS_RE.search(text[sp.end():sp.end() + 240].split("\n", 1)[0])):
-                        continue  # one unknown word before a colon names a speaker when a speaker of the text
-                        # repeats, or when the text has two such lines and this one reads as speech
-            elif rx is _SPEAKER_MID_RE or rx is _SPEAKER_STAMP_RE:
+                        # 0.4.6 (Track 4): in a short message, a single rare non-dictionary name opening a line with
+                        # conversational speech ("Ladys: Can't wait for the celebration!") is a speaker.
+                        if not (n_text <= _SHORT_TEXT and (rx is _SPEAKER_RE or (rx is _SPEAKER_STAMP_RE and timed))
+                                and (_SHORT_CONV_RE.search(text[sp.end():sp.end() + 120].split("\n", 1)[0]) or timed)):
+                            continue
+            elif rx is _SPEAKER_MID_RE:
                 continue
+            elif rx is _SPEAKER_STAMP_RE:
+                if not sp.group("vcolon"):
+                    continue  # "June/81 Robertino says: '...'"
             elif r[2] < 2 and not sp.group("vcolon") and fold_word(text[r[0]:r[1]]).lower() not in _b().all_first_names:
-                continue  # "Northvale said": one unknown word before a verb may be a company ("X wrote:" is a writer)
+                word = text[r[0]:r[1]]
+                if not (n_text <= _SHORT_TEXT and name_like(word) and not _plain(word) and not _coined(word)
+                        and sp.group("verb") in _HUMAN_SPEECH_VERBS):
+                    continue  # "Northvale said": one unknown word before a verb may be a company ("X wrote:" is a writer)
             yield r[0], r[1], "short_speaker"
+    # 5b. 0.4.6 (Track 4): short-text single rare-name human actions, dash sign-offs, and direct vocatives
+    if n_text <= _SHORT_TEXT:
+        for s, e, rule in _short_single_person(text):
+            yield s, e, rule
     # 6. self-introductions
     self_stems = (_SELF_STEMS_LOOSE if ("\u00a0" in text or "\u202f" in text or "  " in text) else _SELF_STEMS_ASCII)
     for m in _scan_at_stems(_SELF_RE, text, self_stems):
@@ -973,9 +1016,87 @@ def _spans(text: str) -> Iterator[tuple[int, int, str]]:
                 yield words[-1][0], words[0][1], "short_contact_name"
 
 
-_RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[   ]{1,2}(?:(?:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
-                     + r")[   ]{1,2})?" + _WORD + r")+")  # never across a table column
-_NUM_BEFORE_RE = re.compile(r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[   ]+\Z|\b\d{1,5}[A-Za-z]?[   ]+\Z")
+_SHORT_CONV_RE = re.compile(
+    r"(?:\bI\b|(?i:\b(?:i['’](?:m|ll|ve|d)|can['’]t|won['’]t|don['’]t|didn['’]t|we['’](?:ll|re)|that['’]s|"
+    r"got[ \u00a0\u202f]+it|no[ \u00a0\u202f]+problem|thanks|thank[ \u00a0\u202f]+you|hey|hi|hello|sorry|sure|"
+    r"true|great|awesome|agreed|exactly|you|your|me|my)\b)|[?!])"
+)
+_HUMAN_SPEECH_VERBS = frozenset({"asked", "asks", "replied", "replies", "texted", "emailed", "messaged", "wrote",
+                                 "adds", "added", "whispered", "shouted", "joked", "laughed", "smiled", "sighed",
+                                 "nodded", "exclaimed"})
+_SHORT_ACTION_RE = re.compile(
+    r"(?<![\w'’\-])(?P<w>" + _WORD + r"(?:" + _SP + r"(?:(?i:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
+    + r")" + _SP + r"){0,2}" + _WORD + r"){0,3})" + _SP + r"+(?:"
+    r"(?:just" + _SP + r"+|also" + _SP + r"+|recently" + _SP + r"+)?"
+    r"(?:asked|asks|replied|wrote|adds|added|texted|emailed|e-mailed|phoned|messaged|prefers|welcomes|posted|"
+    r"accessed" + _SP + r"+the" + _SP + r"+system|identified" + _SP + r"+as|"
+    r"suggested" + _SP + r"+(?:we|that|to)|provided" + _SP + r"+a" + _SP + r"+copy)\b|"
+    r"will" + _SP + r"+(?:draft|coordinate|send|review|prepare|lead|handle|follow|update|share|call)\b|"
+    r"here," + _SP + r"+a\b|"
+    r"\(born" + _SP + r"+on\b|\(ID:" + _SP + r"|\(email:|"
+    r"from" + _SP + r"+[A-Z][a-z]+(?:" + _SP + r"+[A-Z][a-z]+)?" + _SP + r"+(?:received|asked|sent|replied|wrote|submitted)\b)"
+)
+_SHORT_PRE_PERSON_RE = re.compile(
+    r"(?i:\b(?:message" + _SP + r"+from|according" + _SP + r"+to|including|grandma|grandpa|grandmother|grandfather|"
+    r"with" + _SP + r"+you,|that" + _SP + r"+you,|subject:" + _SP + r"+(?:director|manager|engineer|officer|coach|doctor|professor))|"
+    r"\b(?:got" + _SP + r"+it|thank(?:s|" + _SP + r"+you)|journey|welcome|congrats|sorry|please|hey|hi|hello),)"
+    + _SP + r"+(?P<w>" + _WORD + r")(?=[!;,.\s'’\(])"
+)
+_SHORT_DASH_SIGNOFF_RE = re.compile(r"[.!?]" + _SP + r"+[–—]" + _SP + r"+(?P<w>" + _WORD + r")[ \u00a0\u202f]*\Z")
+
+
+def _short_single_person(text: str) -> Iterator[tuple[int, int, str]]:
+    """0.4.6 (Track 4): in short everyday texts (<= 1200 chars), a single rare name or 2-4 word name in an
+    unmistakable personal-action, end-of-message dash sign-off, or direct-address frame."""
+    places = _b().places
+    for rx, rule in ((_SHORT_ACTION_RE, "short_action"), (_SHORT_DASH_SIGNOFF_RE, "short_signoff"),
+                     (_SHORT_PRE_PERSON_RE, "short_greeting")):
+        for m in rx.finditer(text):
+            frag = m.group("w")
+            ws = list(_WORD_RE.finditer(frag))
+            if not ws:
+                continue
+            if len(ws) == 1:
+                w = ws[0].group()
+                low = fold_word(w).lower()
+                if len(w) < 3 or low in places or low in _CITIES or not name_like(w) or _plain(w) or _coined(w):
+                    continue
+            else:
+                if any(_public_body_word(x.group()) or _coined(x.group()) for x in ws):
+                    continue
+                first_low = fold_word(ws[0].group()).lower()
+                last_low = fold_word(ws[-1].group()).lower()
+                if first_low in _RANK_WORDS or first_low in _PLACE_FIRST or last_low in _PLACE_END:
+                    continue
+                if not all(_short_pair_word(x.group()) for x in ws):
+                    continue
+                if not any(name_like(x.group()) and not _plain(x.group()) for x in ws):
+                    continue
+            if _ORG_AFTER_RE.match(text, m.end("w")) or _THE_BEFORE_RE.search(text, max(0, m.start("w") - 12), m.start("w")):
+                continue
+            yield m.start("w"), m.end("w"), rule
+    # 0.4.6 (Track 4): short-text sign-off where first word is a dictionary word but second is a rare surname
+    # ("Best regards,\n\nSamsara Ambroz")
+    for m in _SIGNOFF_RE.finditer(text):
+        p = m.end()
+        if "\n" not in m.group("nl"):
+            continue
+        w1 = _WORD_RE.match(text, p)
+        if not w1 or fold_word(w1.group()).lower() in _never():
+            continue
+        g = _GAP_RE.match(text, w1.end())
+        if not g:
+            continue
+        w2 = _WORD_RE.match(text, g.end())
+        if w2 and name_like(w2.group()) and not _plain(w2.group()) and not _coined(w2.group()) \
+                and _NEXT_LINE_END_RE.match(text[w2.end():w2.end() + 3]) and not _ORG_AFTER_RE.match(text, w2.end()):
+            yield w1.start(), w2.end(), "short_signoff"
+
+
+_RUN_RE = re.compile(r"(?<![\w'’\-])" + _WORD + r"(?:[   ]{1,2}(?:(?i:" + "|".join(sorted(_PARTICLES, key=len, reverse=True))
+                     + r")[   ]{1,2}){0,2}" + _WORD + r")+")  # never across a table column
+_NUM_BEFORE_RE = re.compile(
+    r"(?:^|[\n\r])[ \t]*\d{1,5}[A-Za-z]?,?[   ]+\Z|(?<!/)\b(?!19\d{2}\b|20\d{2}\b)\d{1,5}[A-Za-z]?[   ]+\Z")
 # the name of a public body in its own language, in brackets after the English name ("the Regional Court
 # (<two words of that language>)"): a translation, not a person
 _BODY_BRACKET_RE = re.compile(
@@ -984,7 +1105,8 @@ _BODY_BRACKET_RE = re.compile(
     r"Department|Directorate|Chamber|Assembly|Parliament|Senate|Administration|Registry|Register|Police|Prison|"
     r"Municipality|Prefecture|Region|Province|District|County|Journal|Gazette|Act|Code|Law)"
     r"[ \u00a0\u202f]*\([ \u00a0\u202f]*\Z")
-_THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|that|our|their|its|of[   ]the)[   ]+\Z")
+_THE_BEFORE_RE = re.compile(r"(?i)\b(?:the|a|an|this|our|their|its|of[   ]the)[   ]+\Z")
+_THAT_BEFORE_RE = re.compile(r"(?i)\bthat[   ]+\Z")
 
 
 # A name pair with no cue needs a second signal (0.4.6, review of round 3): in long prose two capital words that
@@ -1092,12 +1214,25 @@ _LIST_ITEM = r"[A-ZÀ-Þ][\w'’.\-]{0,40}(?:" + _SP + r"[A-ZÀ-Þ][\w'’.\-]{0
 _LIST_LINK_RE = re.compile(_LIST_LINK + r"(?:" + _LIST_ITEM + _LIST_LINK + r"){0,2}")
 
 
+@lru_cache(maxsize=8192)
+def _short_pair_word(word: str) -> bool:
+    """In short texts, a companion word in a multi-word person name may be an archaic 1934 dictionary word
+    (not in modern English ``b.vocab``, not a place, not a company/role/legal word) when paired next to a
+    genuinely rare non-dictionary name word."""
+    if name_like(word):
+        return True
+    if not _surname_slot(word) or _coined(word):
+        return False
+    low = fold_word(word).lower()
+    return len(low) >= 3 and low not in _b().vocab
+
+
 def _pair_candidates(text: str) -> Iterator[tuple[int, int, list]]:
     """The name pairs of :func:`_pairs` before the test of the second signal: (start, end, words)."""
     for m in _RUN_RE.finditer(text):
         words = list(_WORD_RE.finditer(text, m.start(), m.end()))
-        if any(_public_body_word(w.group()) for w in words):
-            continue  # the name of a court or a public body in its own language
+        if any(_public_body_word(w.group()) or fold_word(w.group()).lower() in ("tehsil", "tahsil", "taluka", "taluk", "mandal", "panchayat") for w in words):
+            continue  # the name of a court, public body, or Indian administrative sub-district
         k = 0
         while k < len(words):
             j = k
@@ -1110,7 +1245,10 @@ def _pair_candidates(text: str) -> Iterator[tuple[int, int, list]]:
                 s, e = words[k].start(), words[last].end()
                 first_low = fold_word(words[k].group()).lower()
                 last_low = fold_word(words[last].group()).lower()
-                if not _THE_BEFORE_RE.search(text, max(0, s - 12), s) and _ORG_AFTER_RE.match(text, e) is None \
+                that_ok = not _THAT_BEFORE_RE.search(text, max(0, s - 8), s) or all(
+                    not _plain(w.group()) for w in words[k:last + 1]
+                )
+                if that_ok and not _THE_BEFORE_RE.search(text, max(0, s - 12), s) and _ORG_AFTER_RE.match(text, e) is None \
                         and not _BODY_BRACKET_RE.search(text, max(0, s - 24), s) \
                         and first_low not in _RANK_WORDS and last_low not in _PLACE_END \
                         and first_low not in _PLACE_FIRST and fold_word(text[s:e]).lower() not in _CITIES \
@@ -1141,6 +1279,9 @@ def id_label_words(text: str, s: int, e: int) -> bool:
 
 def short_text_names(text: str, *, model: bool = False) -> list[tuple[int, int, str]]:
     """Return unique PERSON spans (start, end, rule). Without a model, uncued pairs need a second signal."""
+    # Literal "\n" in JSON/chat exports has length 2, same as " \n", so normalizing preserves exact character offsets.
+    if "\\n" in text:
+        text = text.replace("\\n", " \n")
     seen: dict[tuple[int, int], str] = {}
     for s, e, rule in (*_spans(text), *_pairs(text, model=model)):
         if e > s and (s, e) not in seen:
