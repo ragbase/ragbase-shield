@@ -592,7 +592,13 @@ def _plain_english_person(text: str, s: int, e: int) -> bool:
     if any(len(w) == 1 and w.isupper() for w in ws):
         return False
     from . import en_cross_guard as cg  # local: en_cross_guard imports locale
+    from . import en_orgs
     from . import locale as lc
+
+    # Single-word contract role terms ("Holder", "Seller", "Buyer") are deferred to Masker._en_contract_word,
+    # which drops them unless they match a real person's surname in the text ("Daniel Holder" -> "Later Holder").
+    if len(ws) == 1 and ws[0].lower() in en_orgs.CONTRACT_TERMS:
+        return False
 
     b = lc.bundle("en")
     for w in ws:

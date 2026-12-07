@@ -1887,7 +1887,7 @@ class Masker:
                 new_start = first.start
             added = [(a, b) for a, b in ((new_start, min(c.start for c in held)), (max(c.end for c in held), m.end))
                      if a < b]
-            if not added:
+            if new_start == first.start and m.end == first.end:
                 continue
             if codes is None:
                 codes = [(s, e) for s, e, _code in code_like_spans(text)]
@@ -1958,6 +1958,68 @@ class Masker:
         jmap.append(len(text))
         return "".join(parts), jmap
 
+    @staticmethod
+    def _detokenise_en(text: str) -> Optional[tuple[str, list[int]]]:
+        """0.4.6 (Track 5, English only): reversible offset-mapped view of whitespace-tokenised text
+        (CoNLL / Penn Treebank / MAPA / NLP pipeline exports such as ``Mr . T . O . , Zelmora S . A .``).
+
+        Triggers only when English text has clear tokenised punctuation (spaced commas/periods far exceeding
+        normal punctuation). Returns ``None`` in O(1) C-level count checks on ordinary prose.
+        """
+        sp_comma = text.count(" , ")
+        sp_dot = text.count(" . ") + (1 if text.endswith(" .") else 0) + text.count(" .\n")
+        if sp_comma + sp_dot < 3:
+            return None
+        std_comma = text.count(", ") - sp_comma
+        std_dot = text.count(". ") - text.count(" . ")
+        if sp_comma + sp_dot < 3 * max(1, std_comma + std_dot):
+            return None
+        # Collect non-overlapping single-space/blank cuts so jmap stays strictly monotonic.
+        drop: set[int] = set()
+        n = len(text)
+        # 1. Spaces immediately before closing/attaching punctuation (",", ".", ";", ":", ")", "]", "?", "!", "%")
+        for m in re.finditer(r"[ \u00a0]+(?=[,.;:)\]\?!%])", text):
+            drop.update(range(m.start(), m.end()))
+        # 2. Spaces immediately after opening brackets ("(", "[")
+        for m in re.finditer(r"(?<=[(\[])[ \u00a0]+", text):
+            drop.update(range(m.start(), m.end()))
+        # 3. Spaces before possessive / contraction apostrophe (" ' s", " ' t", " ' re", " ' ve", " ' ll", " ' d", " ' m")
+        #    and after apostrophe inside Irish/Italian surnames ("O ' Connor", "D ' Angelo")
+        for m in re.finditer(r"([ \u00a0]+)['’]([ \u00a0]+)(?=(?:s|t|re|ve|ll|d|m)\b)", text, re.I):
+            drop.update(range(m.start(1), m.end(1)))
+            drop.update(range(m.start(2), m.end(2)))
+        for m in re.finditer(r"(?<=\b[OD])([ \u00a0]+)['’]([ \u00a0]+)(?=[A-Z])", text):
+            drop.update(range(m.start(1), m.end(1)))
+            drop.update(range(m.start(2), m.end(2)))
+        # 4. Spaces around hyphens and slashes inside compound names, case numbers, dates, legal forms
+        #    ("C - 123 / 18", "J . - M .", "Delacroix - Morel", "A / S", "12 / 05 / 2015")
+        for m in re.finditer(r"(?<=[\w.])([ \u00a0]*)[\-\u2010\u2011]([ \u00a0]*)(?=[\w])", text):
+            drop.update(range(m.start(1), m.end(1)))
+            drop.update(range(m.start(2), m.end(2)))
+        for m in re.finditer(r"(?<=[\w])([ \u00a0]*)/([ \u00a0]*)(?=[\w])", text):
+            drop.update(range(m.start(1), m.end(1)))
+            drop.update(range(m.start(2), m.end(2)))
+        # 5. Spaces after ":" inside ECLI / uppercase codes ("EU : C : 2017 : 123")
+        for m in re.finditer(r"(?<=[A-Z0-9])[ \u00a0]*:([ \u00a0]+)(?=[A-Z0-9])", text):
+            drop.update(range(m.start(1), m.end(1)))
+        # 6. Spaces inside paired single/double quotes ("( hereinafter ' Zelmora ' )")
+        for m in re.finditer(r"([‘'“\"])([ \u00a0]+)([^‘’'\"“”\n]{1,60}?)([ \u00a0]+)([’'”\"])", text):
+            drop.update(range(m.start(2), m.end(2)))
+            drop.update(range(m.start(4), m.end(4)))
+        # 7. Spaces between adjacent 1-letter dotted tokens ("T . O .", "S . A .", "a . s .", "s . r . o .", "S . r . l .")
+        for m in re.finditer(r"(?<![\w])[^\W\d_][ \u00a0]*\.([ \u00a0]+)(?=[^\W\d_]{1,2}[ \u00a0]*\.)", text):
+            drop.update(range(m.start(1), m.end(1)))
+        if not drop:
+            return None
+        parts: list[str] = []
+        jmap: list[int] = []
+        for i, ch in enumerate(text):
+            if i not in drop:
+                parts.append(ch)
+                jmap.append(i)
+        jmap.append(n)
+        return "".join(parts), jmap
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -1990,13 +2052,24 @@ class Masker:
         if self._lang == "en":
             self._t5_note(text)  # v0.4 (T5): how the dossier writes its words, the acronyms it declares
         joined = self._dehyphenate(text, lex.join_tokens)
+        use_joined_surface = joined is not None
+        if self._lang == "en":
+            if joined is None:
+                joined = self._detokenise_en(text)
+            else:
+                jtext, jmap = joined
+                detok = self._detokenise_en(jtext)
+                if detok is not None:
+                    dtext, dmap = detok
+                    joined = (dtext, [jmap[i] if i < len(jmap) else len(text) for i in dmap])
         if joined is None:
             final, known = self._detect(text, ents, idx, lex)
             return self._finish(self._apply(text, final, known, idx, keep_known_codes))
         jtext, jmap = joined
         final, known = self._detect(jtext, ents, idx, lex)
         for c in final:
-            c.surface = jtext[c.start:c.end]
+            if use_joined_surface:
+                c.surface = jtext[c.start:c.end]
             c.start, c.end = jmap[c.start], jmap[c.end - 1] + 1
         return self._finish(self._apply(text, final, known, idx, keep_known_codes))
 

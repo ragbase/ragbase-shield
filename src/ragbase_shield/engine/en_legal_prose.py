@@ -1469,7 +1469,7 @@ _MEMBER_WORDS = frozenset({"member", "members", "membership", "militant", "milit
 _MEMBER_RE = re.compile(_SP + r"+of" + _SP + r"+the" + _SP + r"+(?P<name>[A-Z]{2,}(?:[\-/][A-Z][\w]*)*)(?![\w])")
 # The expansion of an acronym in brackets: "the PKX (the Ravenel Workers' Party)", "the Dev-Kor (Revolutionary
 # Path)", "the Union of Ravenel Workers (UKW)".
-_EXPANSION_RE = re.compile(r"" + _SP + r"*\((?:the" + _SP + r"+|[“\"])?(?P<exp>[A-Z][^()\n]{1,80}?)[”\"]?\)")
+_EXPANSION_RE = re.compile(r"" + _SP + r"*\(" + _SP + r"*(?:the" + _SP + r"+|[“\"])?(?P<exp>[A-Z][^()\n]{1,80}?)[”\"]?" + _SP + r"*\)")
 # Head words of a public body: never masked as a private body (AMENDMENT_01 state-body list, the court words and the
 # public services of the Court's judgments).
 _PUBLIC_HEADS = frozenset("""
@@ -1815,33 +1815,44 @@ def _orgs(text: str, out: list, words: list, prot=None, low_text: Optional[str] 
 # Fix of the round 3 review (L27): a form in small letters is also written with a capital first letter ("Sp. z
 # o.o.", "D.o.o.", "S.r.o.", "A.s." at the start of a line or in a title), and the two forms of the form file that
 # were missing here (sp.j., S.N.C.). "e.V." keeps its small "e": "E.V." after a name is a pair of initials.
-_EU_FORMS = (r"[Ss]p\.[ \u00a0]?z[ \u00a0]?o\.[ \u00a0]?o\.|[Ss]p\.[ \u00a0]?j\.|S\.[ \u00a0]?[àa][ \u00a0]?r\.[ \u00a0]?l\.|[Dd]\.[ \u00a0]?d\.|"
-             r"[Dd]\.[ \u00a0]?o\.[ \u00a0]?o\.|S\.N\.C\.|"
-             r"[Aa]\.[ \u00a0]?s\.|[Ss]\.[ \u00a0]?r\.[ \u00a0]?o\.|e\.[ \u00a0]?V\.|[Vv]zw|VZW|[Aa]sbl|ASBL|[Bb]vba|BVBA|[Ss]prl|SPRL|Oyj|Oy|AB|"
+_EU_FORMS = (r"(?:GmbH|AG)[ \u00a0]&[ \u00a0]Co\.?[ \u00a0](?:KG|OHG)|[Ss]p\.[ \u00a0]?z[ \u00a0]?o\.[ \u00a0]?o\.?|[Ss]p\.[ \u00a0]?[jkpu]\.?|"
+             r"S\.[ \u00a0]?[àa][ \u00a0]?r\.[ \u00a0]?l\.?|S\.A\.R\.L\.?|S\.a\.r\.l\.?|S\.P\.A\.?|S\.R\.L\.?|"
+             r"[Jj]\.[ \u00a0]?[Dd]\.[ \u00a0]?o\.[ \u00a0]?o\.?|[Dd]\.[ \u00a0]?d\.?|"
+             r"[Dd]\.[ \u00a0]?o\.[ \u00a0]?o\.?|[Dd]\.[ \u00a0]?n\.[ \u00a0]?o\.?|[Kk]\.[ \u00a0]?d\.?|[Kk]\.[ \u00a0]?s\.?|"
+             r"[Vv]\.[ \u00a0]?o\.[ \u00a0]?s\.?|S\.N\.C\.|S\.n\.c\.|S\.C\.S\.|S\.C\.A\.|S\.K\.A\.|S\.A\.S\.U\.|SASU|EURL|GIE|"
+             r"SELARL|SELAS|SCP|SCI|S\.C\.I\.|SCRL|S\.a\.s\.|S\.c\.a\.r\.l\.|S\.A\.U\.|S\.L\.N\.E\.|S\.Coop\.|SGPS|"
+             r"V\.O\.F\.|VOF|B\.V\.B\.A\.|C\.V\.B\.A\.|CVBA|CommV|NV/SA|SA/NV|I/S|K/S|P/S|AMBA|Osk|Abp|Bt\.|Kkt\.|"
+             r"A\.E\.|E\.P\.E\.|I\.K\.E\.|O\.E\.|E\.E\.|VšĮ|MTÜ|GEIE|EWIV|EEIG|SCE|p\.l\.c\.|"
+             r"[Aa]\.[ \u00a0]?s\.?|[Ss]\.[ \u00a0]?r\.[ \u00a0]?o\.?|e\.[ \u00a0]?V\.?|e\.[ \u00a0]?G\.?|eG|gGmbH|mbH|UG|"
+             r"[Vv]zw|VZW|[Aa]sbl|ASBL|[Bb]vba|BVBA|[Ss]prl|SPRL|Oyj|Oy|AB|"
              r"A/S|ApS|ASA|NV|N\.V\.|BV|B\.V\.|"
              r"SA|S\.A\.|SAS|S\.A\.S\.|SARL|SpA|S\.p\.A\.|Srl|S\.r\.l\.|SRL|SL|S\.L\.|S\.L\.U\.|SLU|Lda\.?|Kft\.?|Zrt\.?|"
-             r"Nyrt\.?|EOOD|EAD|OOD|AG|GmbH|KG|OHG|KGaA|SE|IKE|OE|UAB|SIA|OÜ|[Ee]hf\.?|SCSp|A\.Ş\.?|Ltd\.?[ \u00a0]?Şti\.?")
+             r"Nyrt\.?|EOOD|EAD|OOD|AG|A\.G\.|GmbH|KG|K\.G\.|OHG|KGaA|SE|S\.E\.|IKE|OE|UAB|SIA|OÜ|[Ee]hf\.?|SCSp|A\.Ş\.?|Ltd\.?[ \u00a0]?Şti\.?")
 # (The common English forms, Ltd, plc, LLC, LLP, Inc, are read by the English company rules.)
 _EU_COMPANY_RE = re.compile(
     r"(?<![\w\-'’])(?P<name>(?:Ma?c|O['’])?[" + _UC + r"][\w'’\-&]*(?:" + _SP + r"(?:(?:de|do|da|das|dos|di|del|della|van|"
     r"von|der|den|du|des|la|le|y|i|og|e|kai|et|und|and|&)" + _SP + r")?(?:(?:Ma?c|O['’])?[" + _UC + r"0-9][\w'’\-&]*|[" + _LC
-    + r"][\w'’\-]{2,})){0,5}?)"
+    + r"][\w'’\-]{2,})){0,6}?)"
     # round 3 merge: a form glued by a hyphen to a digit is the prefix of a code ("AG-07, AG-09": comment
     # numbers), never the legal form of the name before it; a form before a hyphen and a word is a form ("<name>
     # GmbH-owned", "<name> SA-NV")
-    r"(?P<sep>" + _SP + r"*," + _SP + r"*|" + _SP + r")(?P<form>" + _EU_FORMS + r")(?![\w])(?![\-‐‑]\d)"
+    r"(?P<sep>" + _SP + r"*," + _SP + r"*|" + _SP + r")(?P<form>" + _EU_FORMS + r")(?:" + _SP + r"\.(?![\w]))?(?![\w])(?![\-‐‑]\d)"
 )
 _EU_COMPANY_END_RE = re.compile(_EU_COMPANY_RE.pattern + r"$")
 # The forms of one member state only: as the forms of one jurisdiction of the English rules (``en_orgs``
 # COVERED_FORMS), they narrow the company down, so they are masked with the name; the forms of several states
 # (GmbH, AG, SA, NV, BV, SpA, Srl, SAS, SE) and the common English forms stay readable. Keys: the form without
 # spaces and full stops, in small letters.
-_EU_COVERED = frozenset({"spzoo", "sàrl", "sarl_lu", "dd", "doo", "as_cz", "sro", "ev", "vzw", "asbl", "bvba", "sprl",
-                         "oyj", "oy", "ab", "a/s", "aps", "asa", "kft", "zrt", "nyrt", "eood", "ead", "ood", "lda",
-                         "ike", "oe", "uab", "sia", "oü", "ehf", "kgaa", "ohg", "sl", "slu", "scsp", "spj", "snc",
-                         "aş", "ltdşti"})
+_EU_COVERED = frozenset({"spzoo", "sàrl", "sarl_lu", "dd", "doo", "jdoo", "dno", "kd", "ks", "vos", "as_cz", "sro",
+                         "ev", "eg", "ggmbh", "mbh", "ug", "gmbh&cokg", "vzw", "asbl", "bvba", "cvba", "commv", "sprl",
+                         "oyj", "oy", "osk", "ab", "a/s", "aps", "asa", "i/s", "k/s", "p/s", "amba", "kft", "zrt",
+                         "nyrt", "bt", "kkt", "eood", "ead", "ood", "lda", "sgps", "ike", "epe", "ae", "oe", "ee",
+                         "uab", "všį", "sia", "oü", "mtü", "ehf", "kgaa", "ohg", "sl", "slu", "slne", "sau", "scoop",
+                         "scsp", "spj", "spk", "spp", "ska", "snc", "scs", "sca", "sasu", "eurl", "gie", "selarl",
+                         "selas", "scp", "scarl", "vof", "geie", "ewiv", "eeig", "sce", "aş", "ltdşti"})
 _ALIAS_RE = re.compile(
-    _SP + r"*\(" + _SP + r"*[‘'“\"]" + _SP + r"*(?P<alias>(?:Ma?c|O['’])?[A-Z][\w'’\-&.]*(?:" + _SP + r"[A-Z][\w'’\-&.]*){0,3})"
+    _SP + r"*\(" + _SP + r"*(?:(?i:hereinafter|hereafter)" + _SP + r"+(?:(?i:referred" + _SP + r"+to" + _SP + r"+as|called)" + _SP + r"+)?)?[‘'“\"]" + _SP
+    + r"*(?P<alias>(?:Ma?c|O['’])?[" + _UC + r"][\w\-&.]*(?:" + _SP + r"[" + _UC + r"][\w\-&.]*){0,3})"
     + _SP + r"*[’'”\"]" + _SP + r"*(?:\)|or" + _SP + r")"
 )
 
@@ -1997,18 +2008,21 @@ def _eu_addresses(text: str, out: list) -> None:
             seg_end = p.start() + len(p.group(0).rstrip(" \u00a0"))
             end = seg_end
             parts += 1
-            nxt = text[p.end():p.end() + 1]
+            q_nxt = p.end()
+            while q_nxt < len(text) and text[q_nxt] in " \u00a0":
+                q_nxt += 1
+            nxt = text[q_nxt:q_nxt + 1]
             low = " ".join(w.lower() for w in words)
             if parts > 1 and _COUNTRY_WORD_RE.fullmatch(seg) is not None:
                 break  # review L28: the country ends the address ("..., 67100 Kokkola, Finland, and ...")
             if nxt == "(":
-                c = re.compile(r"\(" + _SP + r"*([A-Z][\w ]{2,30}?)" + _SP + r"*\)").match(text, p.end())
+                c = re.compile(r"\(" + _SP + r"*([A-Z][\w ]{2,30}?)" + _SP + r"*\)").match(text, q_nxt)
                 if c is not None and c.group(1).strip().lower() in b.places:
                     end = c.end()
                 break
             if nxt != ",":
                 break
-            pos = p.end() + 1
+            pos = q_nxt + 1
         if end is not None and digit and eu_postcode:
             _street, state_zip, uk_postcode = _us_uk_address_res()
             if state_zip.search(text, m.end(), end) or uk_postcode.search(text, m.end(), end):
@@ -2251,8 +2265,9 @@ def _eu_companies(text: str, out: list, prot=None) -> None:
                     and (k > cut or _advocate_general_place(text, s_ag, m.end("form"))):
                 out.append((s_ag, m.end("name"), "PERSON", "advocate_general"))
                 continue
-        if lows and (any(_english_word(w) for w in lows) or not words[-1][:1].isupper() and len(lows) > 1):
-            continue  # "the shares of the company SA": an English word in small letters is no part of a name
+        if lows and (any(_english_word(w) for w in lows) or len(lows) > 3):
+            continue  # "the shares of the company SA": an English word in small letters is no part of a name;
+            # up to 3 lowercase non-English trade words ("advokátní kancelář s.r.o.", "dopravní kancelář a.s.") are fine.
         if not caps or _public_name(caps) or all(_low(w) in b.places or _TREATY_ADJ_LIKE.fullmatch(w) for w in caps):
             continue
         if len(caps) == 1 and _english_word(caps[0]) and _low(caps[0]) not in b.all_first_names \
@@ -2335,9 +2350,15 @@ def _protected_test(protected):
 
 
 _EU_FORM_TOKENS = frozenset({
-    "sp.", "Sp.", "sp.j.", "Sp.j.", "sp.z", "Sp.z", "S.à", "S.a", "S.àr.l.", "S.ar.l.",
-    "S.", "d.d.", "D.d.", "d.", "D.", "d.o.o.", "D.o.o.", "S.N.C.", "a.s.", "A.s.",
-    "a.", "A.", "s.r.o.", "S.r.o.", "s.", "e.V.", "e.", "vzw", "Vzw", "VZW", "asbl", "Asbl", "ASBL",
+    "sp.", "Sp.", "sp.j.", "Sp.j.", "sp.k.", "Sp.k.", "sp.p.", "Sp.p.", "sp.z", "Sp.z", "S.à", "S.a", "S.àr.l.", "S.ar.l.",
+    "S.A.R.L.", "S.A.R.L", "S.a.r.l.", "S.a.r.l", "S.P.A.", "S.P.A", "S.R.L.", "S.R.L", "A.G.", "K.G.", "S.E.", "p.l.c.",
+    "S.", "d.d.", "D.d.", "d.", "D.", "d.o.o.", "D.o.o.", "j.d.o.o.", "J.d.o.o.", "d.n.o.", "D.n.o.", "k.d.", "K.d.",
+    "k.s.", "K.s.", "v.o.s.", "V.o.s.", "S.N.C.", "S.n.c.", "S.C.S.", "S.C.A.", "S.K.A.", "S.A.S.U.", "SASU", "EURL",
+    "GIE", "SELARL", "SELAS", "SCP", "SCI", "S.C.I.", "SCRL", "S.a.s.", "S.c.a.r.l.", "S.A.U.", "S.L.N.E.", "S.Coop.", "SGPS",
+    "V.O.F.", "VOF", "B.V.B.A.", "C.V.B.A.", "CVBA", "CommV", "NV/SA", "SA/NV", "I/S", "K/S", "P/S", "AMBA", "Osk", "Abp", "Bt.", "Bt", "Kkt.", "Kkt",
+    "A.E.", "E.P.E.", "I.K.E.", "O.E.", "E.E.", "VšĮ", "MTÜ", "GEIE", "EWIV", "EEIG", "SCE",
+    "a.s.", "A.s.", "a.s", "A.s", "a.", "A.", "s.r.o.", "S.r.o.", "s.r.o", "S.r.o", "s.", "e.V.", "e.V", "e.G.", "eG", "e.",
+    "gGmbH", "mbH", "UG", "vzw", "Vzw", "VZW", "asbl", "Asbl", "ASBL",
     "bvba", "Bvba", "BVBA", "sprl", "Sprl", "SPRL", "Oyj", "Oy", "AB", "A/S", "ApS", "ASA", "NV", "N.V.",
     "BV", "B.V.", "SA", "S.A.", "SAS", "S.A.S.", "SARL", "SpA", "S.p.A.", "Srl", "S.r.l.", "SRL", "SL", "S.L.",
     "S.L.U.", "SLU", "Lda", "Lda.", "Kft", "Kft.", "Zrt", "Zrt.", "Nyrt", "Nyrt.", "EOOD", "EAD", "OOD", "AG",
@@ -2491,6 +2512,678 @@ def _military_rank_names(text: str, out: list, prot=None) -> None:
         out.append((s, e, "PERSON", "military_rank"))
 
 
+# ---------------------------------------------------------------------------
+# 12. EU judgments and Official Journal acts: party headers, counsel/agents, colon roles, OJ signatures (0.4.6 Track 5)
+# ---------------------------------------------------------------------------
+
+_EU_SEAT_RE = re.compile(
+    _SP + r"*," + _SP + r"+(?:established" + _SP + r"+in|with" + _SP + r"+its" + _SP + r"+registered" + _SP
+    + r"+office" + _SP + r"+in|having" + _SP + r"+its" + _SP + r"+(?:seat|registered" + _SP + r"+office)" + _SP
+    + r"+in|incorporated" + _SP + r"+in)" + _SP + r"+[" + _UC + r"]"
+)
+_EU_RESIDE_RE = re.compile(
+    _SP + r"*," + _SP + r"+(?:residing" + _SP + r"+in|domiciled" + _SP + r"+in)" + _SP + r"+[" + _UC + r"]"
+)
+_EU_ACR_TRAIL_RE = re.compile(_SP + r"*\(" + _SP + r"*(?P<acr>[A-Z]{2,8}(?:[\-/][A-Z0-9]{1,6})?)" + _SP + r"*\)" + _SP + r"*$")
+_EU_FOREIGN_ORG_PROBES = (
+    "Union des ", "Association des ", "Fédération ", "Fondation ", "Société ", "Compagnie ", "Syndicat ",
+    "Verein ", "Stiftung ", "Verband ", "Gewerkschaft ", "Sparkasse ", "Volksbank ",
+    "Banque ", "Banco ", "Banca ", "Banka ", "Kancelaria ", "Advokátní ", "Cooperativa ",
+    "Confederación ", "Confederazione ", "Federación ", "Federazione ",
+)
+_EU_FOREIGN_ORG_RE = re.compile(
+    r"(?<![\w\-])(?P<org>(?:Union" + _SP + r"+des|Association" + _SP + r"+des|Fédération|Fondation|Société|"
+    r"Compagnie|Syndicat|Verein|Stiftung|Verband|Gewerkschaft|Sparkasse|Volksbank|Banque|Banco|Banca|Banka|"
+    r"Kancelaria|Advokátní" + _SP + r"+kancelář|Cooperativa|Confederación|Confederazione|Federación|Federazione)"
+    r"(?:" + _SP + r"+(?:[" + _UC + r"0-9][\w'’\-&.]*|[" + _LC + r"][\w'’\-]{1,22})){1,7})"
+    r"(?=" + _SP + r"*(?:[,.;\n]|\(" + _SP + r"*[A-Z]{2,8}))"
+)
+_EU_H = r"[\-\u2010\u2011]"
+_EU_INIT = r"(?:[" + _UC + r"](?:\." + _EU_H + r"[" + _UC + r"])?|" + r"(?:Ch|Ph|Th|Sz|Cs|Zs|Gy|Ny|Ly|Dz|Fr|St|Kr|Br|Gr|Pr|Tr|Chr|Kl))"
+_EU_COLON_ROLE_PROBES = ("Advocate General", "Registrar", "Judge-Rapporteur", "For the Commission",
+                         "For the Council", "For the European Parliament", "For the European Central Bank",
+                         "For the ", "On behalf of the President")
+_EU_COLON_ROLE_RE = re.compile(
+    r"(?<![\w])(?:Advocate" + _SP + r"+General|Judge-Rapporteur|Registrar)" + _SP + r"*:" + _SP + r"+"
+    r"(?P<name>(?:" + _EU_INIT + _SP + r"?\." + _SP + r"?){1,3}"
+    r"(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|Ó|Ní|Mac|Mc)" + _SP + r"+){0,2}"
+    r"[" + _UC + r"][\w'’\-\u2010\u2011]+(?:" + _SP + r"+[" + _UC + r"][\w'’\-\u2010\u2011]+)?|"
+    r"[" + _UC + r"][" + _LC + r"'’\-\u2010\u2011]+" + _SP + r"+(?:(?:van|von|de|der|den|du|da|di|le|la)" + _SP + r"+){0,2}"
+    r"[" + _UC + r"][\w'’\-\u2010\u2011]+)(?![\w])"
+)
+_EU_OJ_SIG_RE = re.compile(
+    r"For" + _SP + r"+the" + _SP + r"+(?:European" + _SP + r"+)?(?:Commission|Council|Parliament|Central" + _SP
+    + r"+Bank|Committee|Agency|Authority|Board|Supervisory" + _SP + r"+Board|Governing" + _SP + r"+Council|Executive" + _SP + r"+Board)"
+    r"[\s\u00a0]{1,40}(?:On" + _SP + r"+behalf" + _SP + r"+of" + _SP + r"+)?(?:The" + _SP + r"+|the" + _SP + r"+)?"
+    r"(?:President|Vice-President|High" + _SP + r"+Representative|Secretary-General|Commissioner|Chair(?:person|man|woman)?|"
+    r"Executive" + _SP + r"+Director|Director-General|Director|Member" + _SP + r"+of" + _SP + r"+the" + _SP + r"+Commission)[\s\u00a0]{1,8}"
+    r"(?P<name>(?:(?:" + _EU_INIT + _SP + r"?\." + _SP + r"?){1,2}"
+    r"(?:(?:VON|VAN|DE|DER|DEN|DU|DA|DI|LA|LE|von|van|de|der|den|du|da|di|la|le)" + _SP + r"+){0,2}"
+    r"[" + _UC + r"][\w'’\-\u2010\u2011]{1,}|"
+    r"[" + _UC + r"][" + _LC + r"'’\-\u2010\u2011]+(?:" + _SP + r"+[" + _UC + r"][" + _LC + r"'’\-\u2010\u2011]+)?"
+    r"(?:" + _SP + r"+(?:(?:VON|VAN|DE|DER|DEN|DU|DA|DI|LA|LE|von|van|de|der|den|du|da|di|la|le)" + _SP + r"+){0,2}"
+    r"[" + _UC + r"]{2,}(?:[\-\u2010\u2011][" + _UC + r"]{2,})?|(?:" + _SP + r"+[" + _UC + r"][" + _LC + r"'’\-\u2010\u2011]+){1,2})))"
+)
+_EU_AGENT_LIST_RE = re.compile(
+    r"(?:represented" + _SP + r"+by|assisted" + _SP + r"+by|," + _SP + r"+by)" + _SP + r"+"
+    r"(?P<list>[^\n;]{3,240}?)" + _SP + r"*," + _SP + r"+"
+    r"(?:acting" + _SP + r"+as" + _SP + r"+Agents?|lawyers?|avocats?|avocată|Rechtsanw[äa]lte?n?|abogad[oa]s?|avvocat[io]|"
+    r"advocat(?:en|er)?|advokaat|advokatas|advokáti?|advokat|adwokat(?:ci|ów)?|radc(?:a|owie|ą)" + _SP + r"+prawn(?:y|i|ym)|"
+    r"ügyvéd(?:ek)?|asianajaja|dikigor(?:os|oi)|avukat|professors?|barristers?|solicitors?|"
+    r"(?:Senior|Junior)" + _SP + r"+Counsel|SC|BL|KC|QC|advisers?)\b"
+)
+_EU_ONE_COUNSEL_RE = re.compile(
+    r"(?:(?:Mr|Mrs|Ms|Dr|Prof|Professor)\.?" + _SP + r"+)?"
+    r"(?P<name>(?:" + _EU_INIT + _SP + r"?\." + _SP + r"?){1,3}"
+    r"(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|Ó|Ní|Nic|Mac|Mc)" + _SP + r"+){0,2}"
+    r"(?:Ma?c|O['’]|D['’])?[" + _UC + r"][\w'’\-\u2010\u2011]+(?:" + _SP + r"+[" + _UC + r"][\w'’\-\u2010\u2011]+)?|"
+    r"[" + _UC + r"][" + _LC + r"'’\-\u2010\u2011]+(?:" + _SP + r"+(?:van|von|de|der|den|du|da|di|del|della|le|la|Ó|Ní|Mac|Mc))?"
+    r"(?:" + _SP + r"+(?:Ma?c|O['’]|D['’])?[" + _UC + r"][\w'’\-\u2010\u2011]+){1,2})"
+)
+_EU_PUBLIC_INST_WORDS = frozenset({
+    "european", "union", "commission", "council", "parliament", "court", "tribunal", "government", "republic",
+    "kingdom", "grand", "duchy", "state", "ministry", "minister", "authority", "agency", "office", "central",
+    "department", "secretary", "commissioners", "revenue", "treasury", "customs", "tax", "inland", "police",
+    "prosecutor", "prosecutions", "attorney", "solicitor", "ombudsman", "regulator", "supervisory", "inspector",
+    "municipality", "municipal", "provincial", "regional", "national", "federal", "public", "board", "chamber",
+    "senate", "assembly", "crown", "commonwealth", "principality", "prefect", "mayor", "governor", "director",
+    "immigration", "migration", "asylum", "welfare", "social", "pensions", "justice", "interior", "finance",
+    "economy", "environment", "health", "labour", "employment", "education", "defence", "foreign", "agriculture",
+    "ecb", "euipo", "ohim", "eba", "esma", "efsa", "ema", "echa", "acer", "eiopa", "srb", "frontex", "europol",
+    "eppo", "olaf", "eurojust", "cedefop", "etf", "emsa", "easa", "era", "gsa", "euspa", "enisa", "berec",
+    "eige", "fra", "ecdc", "eu-osha", "eurofound", "emcdda", "euaa", "easo", "cpvo", "cdt", "eu-lisa", "ela",
+})
+# Closed list of generic common-noun words for national public authorities across all 24 EU languages
+# (tax, customs, immigration, police, ministries, municipalities, regulators, social security).
+# Checked only when a phrase carries no corporate legal form.
+_EU_PUBLIC_AUTH_WORDS = frozenset({
+    # Dutch / Flemish
+    "staatssecretaris", "ministerie", "belastingdienst", "inspecteur", "college", "burgemeester", "wethouders",
+    "raad", "openbaar", "autoriteit", "commissie", "gemeente", "provincie", "rijk", "staat", "koninkrijk",
+    "bestuur", "directie", "dienst", "kamer", "centrale", "uitvoeringsinstituut", "justitie", "veiligheid",
+    "financien", "financiën", "onderwijs", "volksgezondheid", "binnenlandse", "buitenlandse",
+    # German / Austrian
+    "finanzamt", "bundesamt", "bundesministerium", "bundesrepublik", "bundesagentur", "bundesnetzagentur",
+    "bundeskartellamt", "landesamt", "landesregierung", "staatsanwaltschaft", "generalbundesanwalt", "behörde",
+    "behorde", "gemeinde", "stadt", "freistaat", "land", "senat", "magistrat", "bezirkshauptmannschaft",
+    "sozialversicherung", "finanzdirektion", "hauptzollamt", "zollamt", "krankenkasse", "rentenversicherung",
+    "polizeipräsidium", "polizei", "finanzgericht", "verwaltungsgericht", "amtsgericht", "landgericht",
+    "oberlandesgericht", "bundesgerichtshof", "bundesfinanzhof", "bundesverwaltungsgericht", "bundessozialgericht",
+    "bundesarbeitsgericht", "datenschutzbeauftragte", "beauftragte", "beauftragter", "regierungspräsidium",
+    # French / Belgian / Luxembourg
+    "ministre", "ministère", "préfet", "préfecture", "procureur", "direction", "administration", "autorité",
+    "commune", "mairie", "ville", "département", "région", "état", "république", "gouvernement", "service",
+    "agence", "caisse", "inspection", "juridiction", "chambre", "directeur", "receveur", "contrôleur", "trésor",
+    "douanes", "gendarmerie", "établissement", "fonds", "ordre", "urssaf", "cnil", "amf", "acpr", "arcep",
+    # Spanish
+    "agencia", "administración", "tesorería", "seguridad", "hacienda", "ayuntamiento", "diputación", "gobierno",
+    "comunidad", "junta", "generalitat", "consejería", "conselleria", "dirección", "instituto", "servicio",
+    "delegación", "subdelegación", "autoridad", "comisión", "estado", "reino", "policía", "oficina", "registro",
+    "tributaria", "aepd", "cnmc",
+    # Italian
+    "agenzia", "amministrazione", "comune", "provincia", "regione", "stato", "repubblica", "governo", "prefettura",
+    "autorità", "commissione", "istituto", "ente", "direzione", "ufficio", "ispettorato", "guardia", "polizia",
+    "dipartimento", "presidenza", "camera", "ordine", "entrate", "dogane", "garante", "inps", "inail", "agcm", "agcom",
+    # Polish
+    "dyrektor", "izba", "urząd", "urzad", "prezes", "komendant", "prokurator", "wojewoda", "prezydent", "burmistrz",
+    "wójt", "starosta", "rada", "gmina", "miasto", "powiat", "skarb", "państwo", "państwa", "rzeczpospolita",
+    "zakład", "kasa", "inspekcja", "inspektor", "komisja", "krajowa", "krajowej", "narodowy", "policja", "straż",
+    "szef", "naczelnik", "samorządowe", "administracji", "skarbowej", "uodo",
+    # Portuguese
+    "autoridade", "administração", "direção", "serviço", "câmara", "município", "república", "procuradoria",
+    "comissão", "inspeção", "segurança", "fazenda", "região", "secretaria", "tributária", "aduaneira",
+    # Swedish / Danish / Finnish
+    "skatteverket", "migrationsverket", "försäkringskassan", "tullverket", "polismyndigheten", "arbetsförmedlingen",
+    "kronofogdemyndigheten", "finansinspektionen", "konkurrensverket", "konsumentverket", "naturvårdsverket",
+    "länsstyrelsen", "kommun", "staten", "riksdagen", "regeringen", "justitiekanslern", "åklagarmyndigheten",
+    "skatteministeriet", "udlændingenævnet", "ankestyrelsen", "styrelsen", "ministeriet", "kommune", "politiet",
+    "anklagemyndigheden", "verohallinto", "maahanmuuttovirasto", "kansaneläkelaitos", "ministeriö", "virasto",
+    "kunta", "kaupunki", "tulli", "poliisi", "valtio",
+    # Czech / Slovak / Hungarian / Romanian / Bulgarian / Croatian / Slovenian / Baltic / Greek / Irish / Maltese
+    "finanční", "odvolací", "ředitelství", "úřad", "urad", "správa", "česká", "slovenská", "republika", "státní",
+    "obec", "město", "kraj", "policie", "polícia", "komise", "komisia", "inspekce", "inšpekcia", "okresní", "krajský",
+    "minisztérium", "igazgatóság", "hivatal", "hatóság", "önkormányzat", "ügyészség", "rendőrség", "kormány",
+    "kormányhivatal", "nemzeti", "állami", "főigazgatóság", "központ", "nav",
+    "ministerul", "agenția", "agentia", "administrația", "direcția", "directia", "autoritatea", "consiliul",
+    "primăria", "municipiul", "orașul", "comuna", "județul", "statul", "guvernul", "inspectoratul", "parchetul",
+    "oficiul", "casa", "poliția", "serviciul", "comisia", "anaf",
+    "direktor", "direktsia", "agentsia", "obshtina", "natsionalna", "darzhavna", "izpalnitelna", "teritorialna",
+    "okrazhna", "rayonna", "glavna", "komisia", "ministarstvo", "ministrstvo", "uprava", "agencija", "državno",
+    "državna", "grad", "općina", "občina", "zavod", "ured", "inspektorat", "inšpektorat", "policija", "odvjetništvo",
+    "tožilstvo", "ministerija", "tarnyba", "inspekcija", "departamentas", "savivaldybė", "respublika", "valstybinė",
+    "valsts", "dienests", "pārvalde", "ministrija", "pašvaldība", "ministeerium", "amet", "inspektsioon", "valitsus",
+    "vabariik", "riigi", "linnavalitsus", "vallavalitsus", "politsei", "prokuratuur",
+    "ypourgeio", "ypourgos", "dimos", "ellados", "dimosio", "aade", "archi", "epitropi", "organismos", "tameio",
+    "dioikisi", "garda", "bord", "aire", "coimisiún", "oireachtas", "awtorità", "ministeru", "kummissarju",
+    "dipartiment", "avukat", "gvern", "pulizija", "dpc", "ico",
+})
+_EU_PUBLIC_AUTH_ENDINGS = (
+    "amt", "behörde", "behorde", "dienst", "ministerium", "ministry", "secretaris", "verket", "myndigheten",
+    "styrelsen", "nævnet", "naevnet", "virasto", "kassan", "inspektionen", "inspektion", "direktion", "verwaltung",
+    "präsidium", "prasidium", "gemeinde", "gemeente", "kommune", "anwaltschaft", "gericht", "gerichtshof",
+    "polizei", "kasse", "versicherung", "beauftragte", "beauftragter", "direktorat", "direktoratet",
+    "ministerie", "ministeriet", "ministeriö", "ministerio", "ministeerium", "ministerija", "ministrija",
+    "minisztérium", "ministarstvo", "ministrstvo", "ministerstwo", "ministerstvo", "ministerul",
+    "igazgatóság", "önkormányzat", "savivaldybė", "linnavalitsus", "vallavalitsus",
+)
+_EU_FICT_NON_NAME = frozenset({
+    "rectification", "rectified", "text", "extract", "summary", "appeal", "order", "judgment", "opinion",
+    "language", "provisional", "confidential", "redacted", "anonymous", "anonymised", "ecli", "eu", "note",
+    "corrigendum", "addendum", "annex", "part", "section", "version", "corrected", "revised", "updated",
+    "draft", "final", "preliminary", "ruling", "request", "reference", "case", "cases", "joined", "court",
+    "general", "chamber", "grand", "commission", "council", "parliament", "directive", "regulation", "decision",
+    "article", "treaty", "tfeu", "teu", "charter", "protocol", "agreement", "convention", "authentic",
+})
+_EU_PRIVATE_ORG_WORDS = frozenset({
+    "bank", "banque", "banca", "banco", "banka", "sparkasse", "volksbank", "kreditbank", "raiffeisen",
+    "group", "groupe", "gruppe", "gruppo", "grupo", "holdings", "holding", "airlines", "airways", "aviation",
+    "insurance", "assurance", "verzekeringen", "logistics", "motors", "automotive", "energy", "telecom",
+    "telecommunications", "media", "pharma", "pharmaceuticals", "capital", "finance", "financial", "partners",
+    "associates", "industries", "services", "systems", "solutions", "trading", "shipping", "hotels", "trust",
+    "foundation", "stichting", "fondation", "stiftung", "association", "federation", "syndicat", "verband",
+    "verein", "hospital", "clinic", "university", "college", "school", "club", "verlag", "press", "retail",
+    "foods", "transport", "properties", "construction", "engineering", "technologies", "technology", "software",
+    "digital", "mutual", "cooperative", "credit", "investments", "investment", "management", "consulting",
+    "communications", "networks", "broadcasting", "publishing", "entertainment", "chemicals", "materials",
+    "metals", "mining", "maritime", "cargo", "express", "mobile", "cloud", "healthcare", "medical", "leasing",
+    "distribution", "wholesale", "markets", "brands", "manufacturing", "ventures", "equity", "fund", "funds",
+    "securities", "payments", "commerce", "trade", "bio", "tech", "lab", "labs", "diagnostics", "therapeutics",
+    "werke", "bau", "handel", "genossenschaft", "company", "corporation", "enterprises", "enterprise",
+})
+_EU_CITED_CASE_RE = re.compile(
+    r"(?:(?:judgments?|orders?)" + _SP + r"+of" + _SP + r"+(?:the" + _SP + r"+(?:Court|General" + _SP + r"+Court)" + _SP + r"+of" + _SP + r"+)?|and" + _SP + r"+of" + _SP + r"+)"
+    r"\d{1,2}" + _SP + r"+(?:January|February|March|April|May|June|July|August|September|October|November|December)" + _SP + r"+\d{4}"
+    r"," + _SP + r"+(?P<case>[^()\n;]{2,110}?)" + _SP + r"*\(" + _SP + r"*(?:Joined" + _SP + r"+Cases" + _SP + r"+|Cases?" + _SP + r"+)?[CTF]" + _EU_H + r"\d+/\d+"
+)
+_EU_ADDRESSED_TO_RE = re.compile(
+    r"(?:Decision|Act|Letter|Notice)" + _SP + r"+is" + _SP + r"+addressed" + _SP + r"+to" + _SP + r"+"
+    r"(?P<target>[" + _UC + r"][^\n.;()]{2,95}?)(?=,|\.(?:[\s\u00a0]|$)|\n)"
+)
+_EU_STOP_NON_NAME = frozenset({"the", "and", "or", "for", "of", "by", "in", "on", "at", "with", "from", "to",
+                               "supported", "intervening", "represented", "assisted", "initially", "subsequently",
+                               "respectively", "then", "also", "acting", "as", "agent", "agents", "lawyer", "lawyers"})
+
+
+_EU_PUBLIC_HEAD_WORDS = frozenset({
+    "ministry", "minister", "department", "secretary", "commission", "council", "parliament", "government",
+    "republic", "kingdom", "municipality", "prefect", "mayor", "governor", "prosecutor", "attorney", "ombudsman",
+    "regulator", "commissioners", "revenue", "treasury", "customs", "police", "court", "tribunal", "authority",
+    "agency", "office", "ecb", "euipo", "ohim", "eba", "esma", "efsa", "ema", "echa", "acer", "eiopa", "srb",
+    "frontex", "europol", "eppo", "olaf", "eurojust",
+})
+
+
+def _eu_not_public_org(name: str) -> bool:
+    words = re.findall(_WORD, name)
+    if not words:
+        return False
+    b = _bundle()
+    has_legal_form = any(lc.legal_form(w, b) for w in words) or _EU_FORM_GATE_RE.search(name) is not None
+    lows = [_low(w.rstrip(".")) for w in words]
+    if _public_name(words) or any(_foreign_public_word(w) for w in words):
+        return False
+    if not has_legal_form:
+        if any(l in _EU_PUBLIC_AUTH_WORDS or (len(l) > 6 and l.endswith(_EU_PUBLIC_AUTH_ENDINGS)) for l in lows):
+            return False
+        if lows[0] in _EU_PUBLIC_HEAD_WORDS:
+            return False
+    if lows[0] in _EU_PUBLIC_INST_WORDS and any(l in _EU_PUBLIC_INST_WORDS for l in lows[1:]):
+        return False
+    if all(l in _EU_PUBLIC_INST_WORDS or l in b.places or l in b.stopwords for l in lows):
+        return False
+    return True
+
+
+def _eu_judgment_parties_and_headers(text: str, out: list, prot=None) -> None:
+    """0.4.6 (Track 5): EU court party headers (established in / residing in), declared org acronyms,
+    CJEU counsel/agent lists, colon-introduced court roles, and Official Journal signatures."""
+    b = _bundle()
+    acros: set[str] = set()
+    # A & B. Party headers before ", established in <City>" / ", residing in <City>"
+    if "established" in text or "registered office" in text or "having its seat" in text or "incorporated in" in text:
+        for m in _EU_SEAT_RE.finditer(text):
+            end = m.start()
+            acr_m = _EU_ACR_TRAIL_RE.search(text, max(0, end - 30), end)
+            acr_span = None
+            if acr_m is not None:
+                acr = acr_m.group("acr")
+                if not _known_acronym(acr) and acr not in _NOT_CAP_INITIALS and not _ROMAN_RE.fullmatch(acr):
+                    acr_span = (acr_m.start("acr"), acr_m.end("acr"), acr)
+                end = acr_m.start()
+            while end > 0 and text[end - 1] in " \u00a0":
+                end -= 1
+            # Walk back to start of line or clause (EU party headers stand on their own line or after "between"/"and")
+            ls = max(text.rfind("\n", max(0, end - 140), end) + 1,
+                     text.rfind(";", max(0, end - 140), end) + 1)
+            seg = text[ls:end].strip(" \u00a0,")
+            if not seg:
+                continue
+            # Trim leading connectors ("and ", "supported by ", "between ")
+            trim_m = re.match(r"^(?:(?:and|between|against|supported" + _SP + r"+by|by|the)" + _SP + r"+)+", seg, re.I)
+            seg_start = text.find(seg, ls, end)
+            if trim_m is not None:
+                seg_start += trim_m.end()
+                seg = seg[trim_m.end():]
+            if not seg or not seg[0].isupper() or len(seg) < 3 or len(seg) > 120:
+                continue
+            if prot is not None and prot(seg_start, seg_start + len(seg)):
+                continue
+            if _eu_not_public_org(seg):
+                out.append((seg_start, seg_start + len(seg), "ORG", "eu_party_seat"))
+                if acr_span is not None:
+                    out.append((acr_span[0], acr_span[1], "ORG", "eu_party_acr"))
+                    acros.add(acr_span[2])
+    if "residing in" in text or "domiciled in" in text:
+        for m in _EU_RESIDE_RE.finditer(text):
+            end = m.start()
+            while end > 0 and text[end - 1] in " \u00a0":
+                end -= 1
+            # Also handle CJEU anonymised party pseudonyms ("AB, residing in ...", "Mr T.O., residing in ...")
+            pm = re.search(r"(?<![\w.\-])(?P<p>(?:[A-Z]\.){1,3}|[A-Z]{1,3})$", text[max(0, end - 12):end])
+            if pm is not None:
+                ps, pe = max(0, end - 12) + pm.start("p"), max(0, end - 12) + pm.end("p")
+                pv = pm.group("p")
+                if pv not in _NOT_CAP_INITIALS and pv not in _NOT_INITIALS and not _ROMAN_RE.fullmatch(pv):
+                    if prot is None or not prot(ps, pe):
+                        out.append((ps, pe.rstrip(".") if isinstance(pe, str) else (pe - 1 if text[pe - 1] == "." else pe),
+                                    "PERSON", "eu_party_reside"))
+                        continue
+            start = _name_back(text, end, False, max_words=5)
+            if start is not None and start < end:
+                nw = re.findall(_WORD, text[start:end])
+                if nw and _defined_name_ok(nw) and (prot is None or not prot(start, end)):
+                    out.append((start, end, "PERSON", "eu_party_reside"))
+    # B2. CJEU fictitious case-title names ("Case C-9997/30 [Ostrelin]" / "Case C‑9997/30 [Ostrelin]")
+    # and CJEU own-header parties & court pseudonyms ("in the proceedings\n<Party1>\nv\n<Party2>",
+    # "between\n<Party1>,\napplicant,\nand\n<Party2>")
+    _h = r"[\-\u2010\u2011\u2012\u2013\u2014]"
+    is_eu_court = any(p in text for p in (
+        "JUDGMENT OF THE COURT", "ORDER OF THE COURT", "OPINION OF ADVOCATE GENERAL",
+        "JUDGMENT OF THE GENERAL COURT", "ORDER OF THE GENERAL COURT",
+        "in the proceedings", "preliminary ruling", "Case C", "Case T", "Case F", "Joined Cases",
+    ))
+    if is_eu_court:
+        # 1. Bracketed CJEU fictitious case name right after the case number ("Case C‑9997/30 [Ostrelin]")
+        if "[" in text:
+            fict_names: set[str] = set()
+            for fm in re.finditer(
+                    r"(?:Cases?|Joined" + _SP + r"+Cases)" + _SP + r"+[CTF]" + _h + r"\d+/\d+(?:" + _SP + r"+P)?"
+                    r"(?:(?:," + _SP + r"+|" + _SP + r"+(?:to|and)" + _SP + r"+)[CTF]" + _h + r"\d+/\d+)*"
+                    r"[\s\u00a0\-\u2010-\u2014]{1,12}\[" + _SP
+                    + r"*(?P<name>[" + _UC + r"][" + _LC + r"'’\-]{2,28}(?:" + _SP + r"(?:(?:van|von|de|der|den|du|da|di|le|la)" + _SP + r")?[" + _UC + r"][" + _LC + r"'’\-]{2,28}){0,2})"
+                    + _SP + r"*\]",
+                    text,
+            ):
+                nm = fm.group("name").strip()
+                nws = re.findall(_WORD, nm)
+                if nws and not any(_low(w) in _EU_FICT_NON_NAME or _low(w) in b.places
+                                   or _low(w) in _EU_PUBLIC_INST_WORDS or _low(w) in b.legal_terms
+                                   or _low(w) in b.roles for w in nws):
+                    fict_names.add(nm)
+            if fict_names:
+                alt = re.compile(r"(?<![\w\-])(?:" + "|".join(sorted(map(re.escape, fict_names), key=len, reverse=True))
+                                 + r")(?![\w\-])")
+                for m in alt.finditer(text):
+                    if prot is None or not prot(m.start(), m.end()):
+                        out.append((m.start(), m.end(), "PERSON", "eu_fictitious_name"))
+        # 2. Court pseudonyms & parties in the judgment's own header (first 4500 chars)
+        head = text[:4500]
+        pseudos: set[str] = set()
+        header_orgs: set[str] = set()
+        _pseudo_pat = (
+            r"(?:[" + _UC + r"]\.(?:[ \u00a0\-\u2010\u2011]?[" + _UC + r"]\.){0,2}"
+            r"|[" + _UC + r"](?:[\-\u2010\u2011][" + _UC + r"]){1,2}"
+            r"|[" + _UC + r"][ \u00a0][" + _UC + r"](?:[ \u00a0][" + _UC + r"])?"
+            r"|[" + _UC + r"]{1,4}\d?)"
+        )
+        _pseudo_full_re = re.compile(r"^" + _pseudo_pat + r"$")
+        _eu_not_pseudo = frozenset({
+            "I", "EU", "EC", "EEC", "ECSC", "EEA", "EFTA", "UK", "US", "USA", "UN", "OJ", "ECR", "ECB", "EIB", "EBA",
+            "ESMA", "EFSA", "EMA", "EUIPO", "OHIM", "ECHR", "ECJ", "CJEU", "GC", "GDPR", "TFEU", "TEU", "NATO",
+            "OSCE", "ICJ", "ICC", "NGO", "VAT", "EUR", "USD", "GBP", "CHF", "PLN", "SEK", "DKK", "CZK", "HUF",
+            "RON", "BGN", "HRK", "THE", "AND", "FOR", "NOT", "BUT", "ALL", "ANY", "ARE", "WAS", "HAS", "HIS", "HER",
+            "ITS", "OUR", "WHO", "AN", "AT", "BE", "BY", "DO", "GO", "HE", "IF", "IN", "IS", "ME", "MY", "NO", "OF",
+            "ON", "OR", "SO", "TO", "UP", "WE", "YES", "LLC", "LLP", "PLC", "LTD", "INC", "GMBH", "SARL", "SAS",
+            "SPA", "SRL", "UAB", "SIA", "EOOD", "OOD", "KFT", "ZRT", "MRS", "MR", "MS", "DR", "VS", "PP", "NR",
+            "U S", "E U", "U K", "U N", "O J",
+        })
+
+        def _add_pseudo_token(tok: str, *, allow_roman: bool = False) -> None:
+            pv = tok.strip(" \u00a0,;")
+            if not pv or not _pseudo_full_re.fullmatch(pv):
+                return
+            pv_clean = pv.rstrip(".")
+            pv_compact = re.sub(r"[ \u00a0.]", "", pv)
+            if pv_clean in _eu_not_pseudo or pv_compact in _eu_not_pseudo or pv in _NOT_INITIALS:
+                return
+            # Single letters ("X", "C", "D", "L", "M", "V") and 2-letter combos ("CD", "MD", "ML", "XX") are very
+            # common CJEU court pseudonyms even though they match _ROMAN_RE; allow them when declared in a header.
+            if not allow_roman and len(pv_clean) >= 2 and _ROMAN_RE.fullmatch(pv_clean) \
+                    and pv_clean in ("II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX"):
+                return
+            pseudos.add(pv)
+
+        def _is_private_header_org(seg_clean: str, pwords: list[str]) -> bool:
+            has_lf = any(lc.legal_form(w, b) for w in pwords) or _EU_FORM_GATE_RE.search(seg_clean) is not None
+            if has_lf:
+                return True
+            if any(_low(w) in _EU_PRIVATE_ORG_WORDS or _low(w) in b.org_suffixes for w in pwords):
+                return True
+            # Short 1-2 word distinctive brand name with no generic English/institutional words
+            if 1 <= len(pwords) <= 2 and not any(
+                    _english_word(w) or _low(w) in b.places or _low(w) in _EU_PUBLIC_INST_WORDS
+                    or _low(w) in b.roles or _low(w) in b.legal_terms for w in pwords):
+                return True
+            return False
+
+        def _handle_header_party_line(line_txt: str, line_start: int) -> None:
+            seg = line_txt.strip(" \u00a0,;")
+            if not seg or len(seg) > 120:
+                return
+            # Strip trailing footnote marker "(1)" / "(i)" / "(*)" or leading role prefix
+            seg_clean = re.sub(r"[ \u00a0]*\([i*1-9]\)[ \u00a0]*$", "", seg).strip(" \u00a0,;")
+            seg_clean = re.sub(r"^(?:and|other\s+part(?:y|ies)(?:\s+to\s+the\s+proceedings)?|intervening\s+part(?:y|ies)|joined\s+part(?:y|ies)|in\s+the\s+presence\s+of)\s*:?\s*", "", seg_clean, flags=re.I).strip(" \u00a0,;")
+            if not seg_clean:
+                return
+            # Strip trailing ", and" / " and" before splitting
+            seg_no_trail_and = re.sub(r"(?:,?[ \u00a0]+and)$", "", seg_clean).strip(" \u00a0,;")
+            # Check if the line is one or more court pseudonyms ("X", "PQ", "A. B.", "A, B and C", "A.B. and C.D.")
+            parts = [p.strip() for p in re.split(r",[ \u00a0]+(?:and[ \u00a0]+)?|[ \u00a0]+and[ \u00a0]+", seg_no_trail_and) if p.strip()]
+            if parts and all(_pseudo_full_re.fullmatch(p) for p in parts):
+                for p in parts:
+                    _add_pseudo_token(p, allow_roman=True)
+                return
+            # Otherwise check if it is a natural person or a private ORG party
+            if len(seg_clean) >= 4 and seg_clean[0].isupper() and _eu_not_public_org(seg_clean) and not _english_word(seg_clean):
+                if re.search(r"\b[CTF]" + _h + r"\d+/\d+\b", seg_clean):
+                    return
+                pwords = re.findall(_WORD, seg_clean)
+                if not pwords or all(_low(w) in b.places or _low(w) in b.stopwords or _low(w) in b.roles for w in pwords):
+                    return
+                if re.match(r"^(?:represented|acting|assisted|supported|between|and|in\s+the|request\s+for|appeal|action|judgment|order|the\s+court|composed|having|after|cases?|joined\s+cases|regulation|directive|decision|article|annex|ecli:)\b", seg_clean, re.I):
+                    return
+                if 2 <= len(pwords) <= 3 and _low(pwords[0]) in b.all_first_names \
+                        and not any(_low(w) in b.org_suffixes or _low(w) in b.org_generic or lc.legal_form(w, b) for w in pwords):
+                    ps = line_start + line_txt.find(seg_clean)
+                    if prot is None or not prot(ps, ps + len(seg_clean)):
+                        out.append((ps, ps + len(seg_clean), "PERSON", "eu_party_header"))
+                    return
+                if not _is_private_header_org(seg_clean, pwords):
+                    return
+                ps = line_start + line_txt.find(seg_clean)
+                if prot is None or not prot(ps, ps + len(seg_clean)):
+                    out.append((ps, ps + len(seg_clean), "ORG", "eu_party_header"))
+                    if len(seg_clean) >= 5:
+                        header_orgs.add(seg_clean)
+
+        # Pattern 0 (Art. 267 TFEU preliminary rulings): "in the proceedings\n<Party1_lines>\nv\n<Party2_lines>"
+        for pm in re.finditer(
+                r"in" + _SP + r"+the" + _SP + r"+proceedings(?:" + _SP + r"+between)?[:,]?" + _SP + r"*\n{1,2}"
+                r"(?P<p1>(?:(?!" + _SP + r"*v\.?" + _SP + r"*\n)[^\n]{1,120}\n{1,2}){1,6}?)"
+                + _SP + r"*v\.?" + _SP + r"*\n{1,2}"
+                r"(?P<p2>(?:(?!" + _SP + r"*(?:in" + _SP + r"+the" + _SP + r"+proceedings|\d+\.|THE" + _SP + r"+(?:GENERAL" + _SP + r"+)?COURT|composed" + _SP + r"+of|having" + _SP + r"+(?:regard|decided)|after" + _SP + r"+considering|gives" + _SP + r"+the" + _SP + r"+following|Cases?" + _SP + r"+[CTF]|Joined" + _SP + r"+Cases))[^\n]{1,120}(?:\n{1,2}|$)){1,5})",
+                head,
+        ):
+            for grp in ("p1", "p2"):
+                block = pm.group(grp)
+                pos = pm.start(grp)
+                for raw_ln in block.splitlines(keepends=True):
+                    ln = raw_ln.rstrip("\r\n")
+                    st = ln.strip()
+                    if grp == "p2" and st and re.match(
+                            r"^(?:\d+\.|THE\s+COURT|THE\s+GENERAL\s+COURT|composed\s+of|after\s+considering|having\s+regard|having\s+decided|gives\s+the\s+following)",
+                            st, re.I):
+                        break
+                    if st:
+                        _handle_header_party_line(ln, pos)
+                    pos += len(raw_ln)
+        # Pattern a: "Case C‑123/24, X v ..." or "Case C‑123/24\nAB\nv\n..." or "In Case C‑123/24, X and Y"
+        for pm in re.finditer(
+                r"(?<!judgment of )(?<!order of )Case" + _SP + r"+[CTF]" + _h + r"\d+/\d+(?:" + _SP + r"+P)?(?:," + _SP + r"+|[\s\u00a0]*\n[\s\u00a0]*)"
+                r"(?P<p>" + _pseudo_pat + r")(?:(?:" + _SP + r"+and" + _SP + r"+(?P<p2>" + _pseudo_pat + r"))?)"
+                r"(?=" + _SP + r"*[\n,]|" + _SP + r"+v\.?(?:[\s\u00a0]))",
+                head,
+        ):
+            has_v_after = re.match(r"[\s\u00a0]+v\.?[\s\u00a0]", head[pm.end():pm.end() + 10]) is not None
+            for grp in ("p", "p2"):
+                pv = pm.group(grp)
+                if not pv:
+                    continue
+                pv_clean = pv.rstrip(".")
+                if pv_clean in _eu_not_pseudo or pv in _NOT_INITIALS:
+                    continue
+                if len(pv_clean) == 1 and "." not in pv and not has_v_after:
+                    continue
+                _add_pseudo_token(pv, allow_roman=has_v_after)
+        # Pattern b: "between\n<Pseudo>,\n..." or "\n<Pseudo>,\napplicant/appellant/defendant/intervener"
+        for pm in re.finditer(
+                r"(?:(?:^|\n)" + _SP + r"*(?:between|and)" + _SP + r"*[\n ]+|(?:^|\n)" + _SP + r"*)"
+                r"(?P<p>" + _pseudo_pat + r")" + _SP + r"*," + _SP + r"*(?:\n" + _SP + r"*)?"
+                r"(?:residing|domiciled|represented|applicant|appellant|defendant|respondent|intervener|other" + _SP + r"+party)\b",
+                head,
+        ):
+            _add_pseudo_token(pm.group("p"), allow_roman=True)
+        # Pattern c: "<Pseudo> (the applicant / the appellant)" anywhere in an EU judgment
+        for pm in re.finditer(
+                r"(?<![\w.\-])(?P<p>" + _pseudo_pat + r")" + _SP + r"*\(" + _SP + r"*(?:hereinafter" + _SP + r"+)?"
+                r"[‘'“\"]?(?:the" + _SP + r"+)?(?:applicant|appellant|defendant|respondent|claimant|plaintiff|interested" + _SP + r"+party)[’'”\"]?" + _SP + r"*\)",
+                text,
+        ):
+            _add_pseudo_token(pm.group("p"), allow_roman=True)
+        # Pattern d: "Mr T.O." / "Ms A. B." / "Mrs PQ" / "Mr X" anywhere in an EU court text
+        for pm in re.finditer(
+                r"(?<![\w])(?:Mr|Ms|Mrs|Miss)\.?" + _SP + r"+(?P<p>" + _pseudo_pat + r")(?![\w]|" + _SP + r"+[" + _UC + r"][" + _LC + r"])",
+                text,
+        ):
+            _add_pseudo_token(pm.group("p"), allow_roman=True)
+        # Pattern e (MAPA Decision 5): Cited CJEU / General Court case-law party names
+        # ("judgment of 4 May 2027, Tervold and Quorvex Transport v Commission (C‑9998/25, EU:C:2027:999)")
+        if "judgment" in text or "order of" in text or "Order of" in text:
+            for cm in _EU_CITED_CASE_RE.finditer(text):
+                cbase = cm.start("case")
+                ctext = cm.group("case")
+                # Split applicant vs respondent (" v " / " v. "), keeping exact offsets
+                for side_m in re.finditer(r"[^\n]+?(?=" + _SP + r"+v\.?" + _SP + r"+|$)", ctext):
+                    raw_side = side_m.group(0)
+                    # Strip leading "v " / "v. " on the right side of the split
+                    v_lead = re.match(r"^(?:v\.?" + _SP + r"+)?", raw_side)
+                    sub_off = side_m.start() + (v_lead.end() if v_lead else 0)
+                    sub = raw_side[v_lead.end():] if v_lead else raw_side
+                    # Strip trailing "and Others" / "and Another"
+                    sub = re.sub(r"(?:" + _SP + r"+and" + _SP + r"+(?:Others|Another))$", "", sub).strip(" \u00a0,;")
+                    if not sub:
+                        continue
+                    # Split coordinated parties on " and " unless part of an org legal form ("GmbH & Co")
+                    cur = 0
+                    for part in re.split(r"(" + _SP + r"+and" + _SP + r"+)", sub):
+                        if not part or re.fullmatch(_SP + r"+and" + _SP + r"+", part):
+                            cur += len(part)
+                            continue
+                        p = part.strip(" \u00a0,;‘’'\"“”")
+                        if not p or len(p) > 80:
+                            cur += len(part)
+                            continue
+                        ps = cbase + sub_off + cur + part.find(p)
+                        pe = ps + len(p)
+                        cur += len(part)
+                        if prot is not None and prot(ps, pe):
+                            continue
+                        # Strip leading "the "
+                        if p.lower().startswith("the "):
+                            ps += 4
+                            p = p[4:]
+                        if not p:
+                            continue
+                        if _pseudo_full_re.fullmatch(p):
+                            pv_clean = p.rstrip(".")
+                            pv_compact = re.sub(r"[ \u00a0.]", "", p)
+                            if pv_clean not in _eu_not_pseudo and pv_compact not in _eu_not_pseudo and p not in _NOT_INITIALS:
+                                out.append((ps, pe - 1 if text[pe - 1] == "." else pe, "PERSON", "eu_cited_case_pseudo"))
+                            continue
+                        if not p[0].isupper() or len(p) < 3:
+                            continue
+                        pwords = re.findall(_WORD, p)
+                        if not pwords or not _eu_not_public_org(p):
+                            continue
+                        if all(_low(w) in b.places or _low(w) in b.stopwords or _low(w) in b.legal_terms or _low(w) in b.roles for w in pwords):
+                            continue
+                        has_lf = any(lc.legal_form(w, b) for w in pwords) or _EU_FORM_GATE_RE.search(p) is not None
+                        is_org_kw = any(_low(w) in _EU_PRIVATE_ORG_WORDS or _low(w) in b.org_suffixes or _low(w) in b.org_generic for w in pwords)
+                        if not has_lf and not is_org_kw and all(_english_word(w) and _low(w) not in b.all_first_names for w in pwords):
+                            continue
+                        kind = "ORG" if (has_lf or is_org_kw or (len(pwords) == 1 and p.isupper() and len(p) >= 2)) else "PERSON"
+                        out.append((ps, pe, kind, "eu_cited_case"))
+        # Propagate verified EU court pseudonyms safely in person contexts
+        _eu_pseudo_pre = frozenset({"to", "of", "by", "for", "against", "with", "between", "from", "concerning",
+                                    "regarding", "involving", "that", "whether", "where", "if", "when", "mr", "ms",
+                                    "mrs", "applicant", "appellant", "defendant", "intervener", "and", "or"})
+        _eu_pseudo_post = _ACT_VERBS | frozenset({"applied", "brought", "submitted", "argued", "contended", "claimed",
+                                                  "requested", "lodged", "filed", "appealed", "stated", "maintained",
+                                                  "challenged", "sought", "obtained", "worked", "lived", "resided",
+                                                  "received", "paid", "entered", "signed", "informed", "asked", "v", "and"})
+        _eu_roman_struct_before = frozenset({
+            "case", "article", "annex", "part", "point", "paragraph", "section", "title", "chapter", "oj",
+            "regulation", "directive", "decision", "no", "protocol", "category", "class", "grade", "schedule",
+            "list", "group", "table", "phase", "stage", "tier", "type", "level", "chamber", "division", "column",
+            "model", "series", "version", "option", "form", "subsection", "subparagraph", "indent", "item",
+        })
+        for pv in sorted(pseudos, key=len, reverse=True):
+            is_single = len(pv.rstrip(".")) == 1 and "." not in pv
+            is_corp_ambig = pv in ("AB", "AG", "SA", "SE", "SL", "NV", "BV", "AS", "OY")
+            rx_p = re.compile(r"(?<![\w.\-/])" + re.escape(pv) + r"(?![\w]|[\-\u2010-\u2014]\d)")
+            for pm in rx_p.finditer(text):
+                ps, pe = pm.start(), pm.end()
+                if prot is not None and prot(ps, pe):
+                    continue
+                wb, _wk = _word_before(text, ps)
+                gap_before = text[_wk:ps] if _wk < ps else ""
+                no_punct_before = not any(ch in gap_before for ch in ",;:\n")
+                if no_punct_before and (wb in _LETTER_LABELS or wb in _eu_roman_struct_before):
+                    continue
+                if is_corp_ambig and _wk < ps and text[_wk:_wk + 1].isupper() and wb not in _eu_pseudo_pre \
+                        and not _line_start(text, ps):
+                    continue  # "<CompanyName> AB": Swedish/EU legal form suffix, not the pseudonym party
+                # For bare single-letter pseudonyms ("X", "B", "A"), require a clear person cue or party header line
+                if is_single:
+                    wa = _word_after(text, pe).lower()
+                    has_poss = _POSS_AFTER_RE.match(text, pe) is not None
+                    has_v = re.match(r"[\s\u00a0]+v\.?[\s\u00a0]", text[pe:pe + 12]) is not None
+                    is_header_alone = _line_start(text, ps) and re.match(r"[ \u00a0]*,?[ \u00a0]*(?:\r?\n|$)", text[pe:pe + 6]) is not None
+                    if not (has_poss or has_v or is_header_alone or wa in _eu_pseudo_post
+                            or (wb in _eu_pseudo_pre and not (pv == "A" and wb in ("of", "to", "for", "with", "by", "in", "that")))):
+                        continue
+                out.append((ps, pe - 1 if text[pe - 1] == "." else pe, "PERSON", "eu_court_pseudonym"))
+        # 3. Private ORG party line in CJEU "between ... and ..." header directly before ", represented by" or ",\n applicant/appellant/intervener"
+        for pm in re.finditer(
+                r"(?:^|\n)" + _SP + r"*(?P<party>[" + _UC + r"][^\n,;()]{2,95}?)"
+                r"(?:" + _SP + r"*\(" + _SP + r"*(?P<acr>[A-Z]{2,8}(?:[\-/][A-Z0-9]{1,6})?)" + _SP + r"*\))?"
+                r"(?=" + _SP + r"*," + _SP + r"*(?:\n" + _SP + r"*)?(?:represented" + _SP + r"+by|"
+                r"(?:applicant|appellant|intervener|defendant|other" + _SP + r"+party" + _SP + r"+to" + _SP + r"+the" + _SP + r"+proceedings)(?:" + _SP + r"*,|" + _SP + r"*\n)))",
+                head,
+        ):
+            party = pm.group("party").strip(" \u00a0")
+            ps = pm.start("party") + (len(pm.group("party")) - len(pm.group("party").lstrip(" \u00a0")))
+            pe = ps + len(party)
+            if not party or len(party) < 4 or (prot is not None and prot(ps, pe)):
+                continue
+            if re.match(r"^(?:represented|acting|assisted|supported|between|and|the\s+european|judgment|order|in\s+case)\b", party, re.I):
+                continue
+            if _eu_not_public_org(party) and not _english_word(party):
+                pwords = re.findall(_WORD, party)
+                if pwords and not all(_low(w) in b.places or _low(w) in b.stopwords or _low(w) in b.roles for w in pwords):
+                    if not (2 <= len(pwords) <= 3 and _low(pwords[0]) in b.all_first_names
+                            and not any(_low(w) in b.org_suffixes or _low(w) in b.org_generic or lc.legal_form(w, b) for w in pwords)):
+                        out.append((ps, pe, "ORG", "eu_party_header"))
+                        header_orgs.add(party)
+                        acr = pm.group("acr")
+                        if acr and not _known_acronym(acr) and acr not in _NOT_CAP_INITIALS and not _ROMAN_RE.fullmatch(acr):
+                            out.append((pm.start("acr"), pm.end("acr"), "ORG", "eu_party_acr"))
+                            acros.add(acr)
+        if header_orgs:
+            alt_org = re.compile(r"(?<![\w\-/])(?:" + "|".join(sorted(map(re.escape, header_orgs), key=len, reverse=True))
+                                 + r")(?![\w\-/])")
+            for m in alt_org.finditer(text):
+                if prot is None or not prot(m.start(), m.end()):
+                    out.append((m.start(), m.end(), "ORG", "eu_party_header"))
+    # C. Foreign-language private organisation heads + optional parenthetical acronym ("Union des ... ( UURF )")
+    if any(p in text for p in _EU_FOREIGN_ORG_PROBES):
+        for m in _EU_FOREIGN_ORG_RE.finditer(text):
+            s, e = m.start("org"), m.end("org")
+            org = text[s:e].rstrip(" \u00a0")
+            e = s + len(org)
+            if prot is not None and prot(s, e):
+                continue
+            if not _eu_not_public_org(org):
+                continue
+            out.append((s, e, "ORG", "eu_foreign_org"))
+            am = re.match(_SP + r"*\(" + _SP + r"*(?P<acr>[A-Z]{2,8}(?:[\-/][A-Z0-9]{1,6})?)" + _SP + r"*\)", text[e:e + 24])
+            if am is not None:
+                acr = am.group("acr")
+                if not _known_acronym(acr) and acr not in _NOT_CAP_INITIALS and not _ROMAN_RE.fullmatch(acr):
+                    out.append((e + am.start("acr"), e + am.end("acr"), "ORG", "eu_party_acr"))
+                    acros.add(acr)
+    if acros:
+        alt = re.compile(r"(?<![\w\-/])(?:" + "|".join(sorted(map(re.escape, acros), key=len, reverse=True))
+                         + r")(?![\w\-/])")
+        for m in alt.finditer(text):
+            if prot is not None and prot(m.start(), m.end()):
+                continue
+            out.append((m.start(), m.end(), "ORG", "eu_party_acr"))
+    # C2. Commission Decision / EU Act "This Decision is addressed to <Company>"
+    if "addressed to" in text:
+        for m in _EU_ADDRESSED_TO_RE.finditer(text):
+            target = m.group("target").strip(" \u00a0,;")
+            if not target or len(target) < 4:
+                continue
+            ts = m.start("target") + (len(m.group("target")) - len(m.group("target").lstrip(" \u00a0")))
+            te = ts + len(target)
+            if prot is not None and prot(ts, te):
+                continue
+            if re.match(r"^(?:the\s+Member\s+States|all\s+Member\s+States|the\s+Kingdom|the\s+Republic|the\s+Grand\s+Duchy)\b", target, re.I):
+                continue
+            twords = re.findall(_WORD, target)
+            if not twords or not _eu_not_public_org(target):
+                continue
+            if all(_low(w) in b.places or _low(w) in b.stopwords or _low(w) in b.legal_terms for w in twords):
+                continue
+            out.append((ts, te, "ORG", "eu_addressed_to"))
+    # D. Colon-introduced EU court roles & Official Journal signatures
+    if any(p in text for p in _EU_COLON_ROLE_PROBES):
+        for m in _EU_COLON_ROLE_RE.finditer(text):
+            s, e = m.start("name"), m.end("name")
+            if prot is None or not prot(s, e):
+                out.append((s, e, "PERSON", "eu_colon_role"))
+        if "For the " in text:
+            for m in _EU_OJ_SIG_RE.finditer(text):
+                s, e = m.start("name"), m.end("name")
+                if prot is None or not prot(s, e):
+                    out.append((s, e, "PERSON", "eu_oj_signature"))
+    # E. CJEU / General Court counsel & agent lists ("represented by X and Y , lawyers", ", by Z , acting as Agent")
+    if "acting as Agent" in text or "represented by" in text or "assisted by" in text:
+        existing_persons = {(s, e) for s, e, k, _r in out if k == "PERSON"}
+        for m in _EU_AGENT_LIST_RE.finditer(text):
+            ls, le = m.start("list"), m.end("list")
+            seg = text[ls:le]
+            # Split only on "," / " and " / " & " between individual counsel entries
+            for cm in _EU_ONE_COUNSEL_RE.finditer(seg):
+                ns, ne = ls + cm.start("name"), ls + cm.end("name")
+                if (ns, ne) in existing_persons:
+                    continue
+                frag = text[ns:ne]
+                if prot is not None and prot(ns, ne):
+                    continue
+                words = re.findall(_WORD, frag)
+                if not words:
+                    continue
+                if any(_low(w) in _EU_STOP_NON_NAME or _low(w) in b.legal_terms or _low(w) in b.org_suffixes
+                       or _low(w) in b.org_generic or lc.legal_form(w, b) for w in words):
+                    continue
+                if _public_name(words) or all(_low(w) in b.places for w in words):
+                    continue
+                existing_persons.add((ns, ne))
+                out.append((ns, ne, "PERSON", "eu_counsel"))
+
+
 def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
     """(start, end, kind, rule) of the rules above. Overlaps are left to the masker's resolver.
 
@@ -2517,6 +3210,7 @@ def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
     _orgs(text, out, words, prot, low_text=low_text)
     _local_facility_spans(text, out, prot)
     _military_rank_names(text, out, prot)
+    _eu_judgment_parties_and_headers(text, out, prot)
     if _has_eu_form_probe(text) and _EU_FORM_GATE_RE.search(text):
         _eu_companies(text, out, prot)
 

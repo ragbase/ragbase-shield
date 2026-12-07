@@ -350,15 +350,22 @@ def gaelic_names(text: str) -> list[tuple[int, int]]:
 # Close-out of round 2 (N10): a second surname right after a Gaelic surname ("Ó Ceallaigh Ruane, solicitors"): one
 # capitalised word in lower case after its capital, no English word, no given name, no place, no company word.
 _SECOND_SURNAME_RE = re.compile(r"[ \t]([" + _UC + r"][" + _LC + r"'’\-]{2,30})(?![\w'’\-])")
+_EU_COUNSEL_AFTER_RE = re.compile(
+    r"[ \t]*,[ \t]*(?:acting[ \t]+as[ \t]+Agents?|lawyers?|avocats?|Rechtsanw[äa]lte?n?|abogad[oa]s?|avvocat[io]|"
+    r"advocat(?:en|er)?|solicitors?|barristers?)\b|[ \t]+and[ \t]+[" + _UC + r"](?:-[A-Z])?[ \t]?\."
+)
 
 
-def _second_surname(word: str, b) -> bool:
+def _second_surname(word: str, b, *, eu_counsel: bool = False) -> bool:
     from . import en_cross_guard  # local: en_cross_guard imports locale
 
     low = fold_word(word)
-    return not (_english_word(low, b) or en_cross_guard.dictionary_word(low) or low in b.all_first_names
-                or low in b.places or low in b.org_suffixes or low in b.org_generic or low in b.titles
-                or low in b.roles or bool(lc.legal_form(word, b)))
+    if _english_word(low, b) or en_cross_guard.dictionary_word(low) or low in b.org_suffixes or low in b.org_generic \
+            or low in b.titles or low in b.roles or bool(lc.legal_form(word, b)):
+        return False
+    if eu_counsel:
+        return True  # Iberian/EU double surname in a counsel/agent list ("M. Castanheira Lopes, acting as Agents")
+    return low not in b.all_first_names and low not in b.places
 
 
 # ---------------------------------------------------------------------------
@@ -377,16 +384,20 @@ _LETTER_LABELS = frozenset("""
 # Letters that are also Roman numerals: after a division word a numeral with a dot is a number ("Count V.").
 _ROMAN_LETTERS = frozenset("IVXLCDM")
 _INITIALS_NAME_RE = re.compile(
-    # repair of round 2 (leaks S9): the Welsh and Gaelic particles too ("R. ab Owain", "R. Ó Floinn")
-    r"(?<![\w.\-'’])(?P<ini>(?:[A-Z]\.[ \t]?){1,3})(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
+    # repair of round 2 (leaks S9) + 0.4.6 (Track 5): accented EU initials ("É. Ní Bhraonáin"), hyphenated
+    # compound initials ("J.-M. Fauchard", "C.-M . Moisescu-Dobre"), and pre-tokenised space before dot ("K . Dorvane").
+    r"(?<![\w.\-'’])(?P<ini>(?:[" + _UC + r"](?:\.-[" + _UC + r"])?[ \t]?\.[ \t]?){1,3})"
+    r"(?P<part>(?:(?:van|von|de|der|den|du|da|di|del|della|dos|das|ten|"
     r"ter|le|la|bin|ibn|al|ab|ap|ferch|verch|Ó|Ní|Nic|Mac|Mag|Uí|Mhic)[ \t]+){0,3})"
-    r"(?P<sur>(?:Ma?c|O['’]|D['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
+    r"(?P<sur>(?:Ma?c|O['’]|D['’])?[" + _UC + r"][\w'’]*(?:-[" + _UC + r"][\w'’]*)?)(?![\w'’\-]|\.\w)")
 _MIDDLE_RE = re.compile(
     r"(?<![\w.\-'’])(?P<given>[A-Z][a-z" + _ACC[5:10] + _ACC[15:] + r"]+(?:-[A-Z][a-z]+)?)[ \t]+(?P<ini>[A-Z]\.)[ \t]+"
     r"(?P<sur>(?:Ma?c|O['’])?[A-Z][\w'’]*(?:-[A-Z][\w'’]*)?)(?![\w'’\-]|\.\w)")
 # Speed (repair of round 2, B1): the plain strings these patterns start with (``normalize.finditer_at``), and a
 # cheap test for "a space, a capital with a dot, a space", without which _MIDDLE_RE cannot match.
 _INITIAL_FIRSTS = tuple(c + "." for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_INITIAL_FIRSTS_EU = tuple(c + "." for c in "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ")
+_INITIAL_FIRSTS_SP = tuple(c + " ." for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 _MIDDLE_GATE_RE = re.compile(r"[ \t][A-Z]\.[ \t]")
 _WORD_BEFORE_RE = re.compile(r"([\w'’\-]+)[ \t]*$")
 _LINE_START_RE = re.compile(r"(?:^|\n)[ \t>*\-•(]*$")
@@ -457,7 +468,12 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
     end of a list of codes."""
     b = _bundle()
     out: list[tuple[int, int]] = []
-    for m in finditer_at(_INITIALS_NAME_RE, text, _INITIAL_FIRSTS):
+    firsts = _INITIAL_FIRSTS
+    if not text.isascii():
+        firsts = firsts + _INITIAL_FIRSTS_EU
+    if " ." in text:
+        firsts = firsts + _INITIAL_FIRSTS_SP
+    for m in finditer_at(_INITIALS_NAME_RE, text, firsts):
         s, e = m.start(), m.end()
         letters = re.sub(r"[ \t]", "", m.group("ini"))
         if len(letters) == 2 and _LINE_START_RE.search(text, max(0, s - 12), s):
@@ -485,10 +501,12 @@ def dotted_initial_names(text: str) -> list[tuple[int, int]]:
             # ordinary word (a dictionary word, no first name, no surname-like word) starts the next sentence
         if _company_after(text, e, b):
             continue
-        # round 3 (legal): a second surname word ("A. Calot Esquivel", "M. Campos Sanchez-Bordona": the double
-        # surnames of the Iberian naming custom), when it is no English word, no first name and no place
+        # round 3 (legal) + 0.4.6 (Track 5): a second surname word ("A. Calot Esquivel", "M. Castanheira Lopes",
+        # "M. Echeverría Lasa": Iberian/EU double surnames)
         nxt = _SECOND_SURNAME_RE.match(text, e)
-        if nxt is not None and _second_surname(nxt.group(1), b) and not _company_after(text, nxt.end(), b):
+        if nxt is not None and _second_surname(
+                nxt.group(1), b, eu_counsel=_EU_COUNSEL_AFTER_RE.match(text, nxt.end()) is not None
+        ) and not _company_after(text, nxt.end(), b):
             e = nxt.end()
         out.append((s, e))
     for m in (_MIDDLE_RE.finditer(text) if _MIDDLE_GATE_RE.search(text) else ()):
