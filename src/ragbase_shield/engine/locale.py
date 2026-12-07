@@ -660,7 +660,7 @@ _POSS_ENDS = frozenset({"'s", "'S", "’s", "’S"})
 _DOT_ABBREV = frozenset({"mr", "mrs", "ms", "mx", "dr", "prof", "jr", "sr", "st", "inc", "corp", "co", "ltd",
                          "llc", "etc", "vs", "no", "e.g", "i.e", "capt", "lt", "sgt", "col", "gen", "rev", "hon",
                          "ave", "blvd", "rd", "pl", "ste", "apt", "dept", "div", "mt", "ft"})
-_GAP_RE = re.compile(r"[   \"“”«»]*,?[   \"“”«»]*")
+_GAP_RE = re.compile(r"[   \uf020\"“”«»]*,?[   \uf020\"“”«»]*")
 _COLUMN_RE = re.compile(r"\t|[   ]{3,}")
 _LINE_RE = re.compile(r"[ \t  ]*,?[ \t  ]*\r?\n[ \t  ]*")
 # v0.4 (T8): the cell separator of the product's table readings ("|") starts a cell as a line break starts a line
@@ -947,7 +947,19 @@ def _nickname_open(text: str, prev: _Tok, t: _Tok) -> bool:
         return False
     if t.end + 1 < len(text) and text[t.end + 1].isalnum():
         return False
-    return is_first_name(t.text, bundle("en"), strong=False) or (len(t.low) >= 2 and prev.low.startswith(t.low))
+    b = bundle("en")
+    if is_first_name(t.text, b, strong=False) or (len(t.low) >= 2 and prev.low.startswith(t.low)):
+        return True
+    # 0.4.6 (Track 3): a bracketed maiden/middle/alias name inside a person's name ("Ms Laetitia Cardier (Sabiha)
+    # Bakırcı") when non-ALL-CAPS, not a common/legal/role/acronym word, and followed by a capitalised surname.
+    if m.group(1) == "(" and not t.upper and len(t.low) >= 3 \
+            and t.low not in b.vocab and t.low not in b.legal_terms and t.low not in b.roles \
+            and t.low not in b.org_generic and t.low not in b.org_suffixes and t.low not in b.acronyms \
+            and t.low not in b.stopwords and t.low not in b.months_days:
+        after = _NICK_CLOSE_GAP_RE.match(text, t.end)
+        if after is not None and after.end() < len(text) and text[after.end()].isupper():
+            return True
+    return False
 
 
 def _runs(text: str, toks: list[_Tok]) -> list[list[_Tok]]:

@@ -374,7 +374,12 @@ def find_en_court_numbers(text: str) -> Iterator["Candidate"]:
 # a case name with "v." and stays readable.
 _APP_OPENING_RE = re.compile(
     r"(?i)(?<![\w])originat(?:ed|es|e|ing)[ \u00a0]+in[ \u00a0]+(?:[\w\-]+[ \u00a0]+){0,2}?applications?"
+    r"(?:[ \u00a0]+against[ \u00a0]+[^(\n]{2,80})?"
     r"[ \u00a0]*\(?[ \u00a0]*(?:(?:nos?|numbers?)\.?[ \u00a0]*)?(?=\d)"
+)
+_APP_LODGED_RE = re.compile(
+    r"(?i)(?<![\w])(?:lodged|filed|brought|submitted)[ \u00a0]+with[ \u00a0]+the[ \u00a0]+(?:Court|Commission)"
+    r"[^()\n]{0,60}\([ \u00a0]*nos?\.?[ \u00a0]*(?=\d{1,6}(?:-\d{1,6})?/\d{2})"
 )
 # Fix of the round 3 review (L24): "Application No 12345/06" without a full stop is the same cue.
 _APP_CUE_RE = re.compile(
@@ -443,18 +448,29 @@ def _table_numbers(text: str) -> Iterator[tuple[int, int]]:
 
 def find_en_application_numbers(text: str) -> Iterator["Candidate"]:
     # L24: the gates read the capitals of a heading too ("APPLICATION NO. 12345/06")
-    if "pplication" not in text and "PPLICATION" not in text:
+    has_app = "pplication" in text or "PPLICATION" in text
+    has_lodged = "with the Court" in text or "with the Commission" in text
+    if not has_app and not has_lodged:
         return
     pr = det.PRIORITY["CASE_REF"]
     seen: set[int] = set()
-    cues = [(m, True) for m in _APP_OPENING_RE.finditer(text)] if "riginat" in text or "RIGINAT" in text else []
-    cues += [(m, False) for m in _APP_CUE_RE.finditer(text)]
+    cues = [(m, True) for m in _APP_OPENING_RE.finditer(text)] if has_app and ("riginat" in text or "RIGINAT" in text) else []
+    if has_lodged:
+        cues += [(m, True) for m in _APP_LODGED_RE.finditer(text)]
+    if has_app:
+        cues += [(m, False) for m in _APP_CUE_RE.finditer(text)]
     done: set[int] = set()
     for cue, opening in cues:
         if cue.start() in seen:
             continue
         seen.add(cue.start())
         opening = opening or bool(_APP_FILED_BEFORE_RE.search(text, max(0, cue.start() - 80), cue.start()))
+        # 0.4.6 (Track 3): ECHR document header ("In the case of X v. Y (application no. 12345/94)") at top of file
+        if not opening and cue.start() < 600:
+            head_pre = text[max(0, cue.start() - 160):cue.start()]
+            if ("case of " in head_pre or "CASE OF " in head_pre) and not re.search(
+                    r"(?i)\b(?:see|cf\.|compare|citing|in[ \u00a0]+the[ \u00a0]+above-mentioned)\b", head_pre):
+                opening = True
         if not opening and _APP_CITE_BEFORE_RE.search(text, max(0, cue.start() - 120), cue.start()):
             continue  # "Smith v. Ruritania (application no. ...)": a citation of the Court's case-law
         found: list[tuple[int, int]] = []

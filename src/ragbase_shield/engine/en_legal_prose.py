@@ -265,7 +265,7 @@ _ROMAN_RE = re.compile(r"[IVX]+|X?L|XL?X*|C|CC")  # the numbers of parts, chapte
 _VERB_AFTER_RE = re.compile(r"\.?" + _SP + r"{1,2}(?:also" + _SP + r"|then" + _SP + r"|later" + _SP
                             + r"|subsequently" + _SP + r"|allegedly" + _SP + r")?([a-z]+)")
 _POSS_AFTER_RE = re.compile(r"\.?['’]s(?![\w])")
-_LIST_GAP_RE = re.compile(r",?" + _SP + r"{0,2}(?:(?:and|or|&)" + _SP + r"{1,2})?")
+_LIST_GAP_RE = re.compile(r"(?:" + _SP + r"\([^()\n]{1,30}\))?,?" + _SP + r"{0,2}(?:(?:and|or|&)" + _SP + r"{1,2})?")
 _CASE_V_AFTER_RE = re.compile(_SP + r"{1,2}v\.?" + _SP)
 _DECLARED_RE = re.compile(r"[(“\"‘']" + _SP + r"?(?:the" + _SP + r")?$")
 
@@ -725,18 +725,21 @@ def _context_initials(text: str, out: list, known: set, prot=None) -> None:
             if len(votes) < 2 and not any(votes):
                 item[4] = False
     found.sort()
-    # a list of initials with one person place: "officers A.K., B.L. and C.M. stated"
-    for _round in range(2):
-        for i in range(len(found)):
-            if found[i][4] or found[i][3] == "single":
+    # a list of initials with one person place: "officers A.K., B.L. and C.M. stated", "L. R., K. R. (their son) and K. K."
+    # 0.4.6 (Track 3): propagate over non-single groups only so single-letter sub-initials inside "L. R." never block
+    # adjacency between neighbouring groups.
+    groups = [item for item in found if item[3] != "single"]
+    for _round in range(3):
+        for i in range(len(groups)):
+            if groups[i][4]:
                 continue
             for j in (i - 1, i + 1):
-                if not 0 <= j < len(found) or not found[j][4]:
+                if not 0 <= j < len(groups) or not groups[j][4]:
                     continue
-                a, z = (found[j], found[i]) if j < i else (found[i], found[j])
+                a, z = (groups[j], groups[i]) if j < i else (groups[i], groups[j])
                 gap = text[a[1]:z[0]]
                 if _LIST_GAP_RE.fullmatch(gap) is not None and gap.strip(" \u00a0"):
-                    found[i][4] = True
+                    groups[i][4] = True
                     break
     for s, e, g, kind, ok in found:
         if ok:
@@ -982,7 +985,7 @@ def _name_back(text: str, end: int, org: bool, max_words: int = 7) -> Optional[i
             if not org and (low in _COURTESY_LOW or low in b.titles):
                 break  # the title stays readable
             if low in _NATIONALITY_STOP or (low in b.stopwords and low not in ("the", "of", "and", "for")) \
-                    or low in b.months_days:
+                    or (low in b.months_days and tok.lower() == low and not (n >= 1 and low in b.all_first_names)):
                 break
             start = m.start(1)
         elif org and (tok in ("&",) or tok.isdigit() or low in ("of", "and", "for", "the", "de", "du", "des", "der",
@@ -1018,9 +1021,11 @@ def _defined_name_ok(words: list[str]) -> bool:
     caps = [re.sub(r"['’]s$", "", w) for w in words if w[:1].isupper()]
     if not caps:
         return False
-    for core in caps:
+    for idx, core in enumerate(caps):
         low = _low(core)
-        if low in b.titles or low in b.months_days or low in b.stopwords or low in b.roles or lc.legal_form(core, b) \
+        is_month = low in b.months_days and core.lower() == low \
+            and not (len(caps) >= 2 and idx == 0 and low in b.all_first_names)
+        if low in b.titles or is_month or low in b.stopwords or low in b.roles or lc.legal_form(core, b) \
                 or low in _PERSON_NOUNS or _TREATY_ADJ_LIKE.fullmatch(core) and len(caps) == 1:
             return False
     return not all(_low(w) in b.places for w in caps)
@@ -1292,6 +1297,25 @@ def _judges_roles_families(text: str, out: list, words: list) -> None:
             nw = re.findall(_WORD, text[start:e])
             if nw and _defined_name_ok(nw) and len([x for x in nw if x[:1].isupper()]) >= 2:
                 out.append((start, e, "PERSON", "role_after"))
+        # 0.4.6 (Track 3): plural judicial panels (", Ljiljana Mijovič, Ján Šikuta, judges,")
+        if "judges" in text:
+            for jm in re.finditer(r"," + _SP + r"{1,2}judges(?=[,.;\n]|" + _SP + r"+and\b)", text):
+                pos = jm.start()
+                for _k in range(10):
+                    st = _name_back(text, pos, False, max_words=4)
+                    if st is None or st >= pos:
+                        break
+                    nw = re.findall(_WORD, text[st:pos])
+                    if not (nw and _defined_name_ok(nw) and len([x for x in nw if x[:1].isupper()]) >= 2):
+                        break
+                    out.append((st, pos, "PERSON", "role_after"))
+                    p = st
+                    while p > 0 and text[p - 1] in " \u00a0\uf020":
+                        p -= 1
+                    if p > 0 and text[p - 1] == ",":
+                        pos = p - 1
+                    else:
+                        break
     for ws, we, w in words:
         if w not in _FAMILY_WORDS:
             continue
@@ -1754,9 +1778,14 @@ def _orgs(text: str, out: list, words: list, prot=None, low_text: Optional[str] 
         found = [(s, e) for s, e in found if not prot(s, e)]  # review L11: nothing is learned on protected text
     if not found:
         return
-    # the acronym declared after a full name ("the Union of Kestrel Workers (UKW)")
+    # the acronym declared after a full name ("the Union of Kestrel Workers (UKW)",
+    # "National Board of Investigation (..., hereinafter called the NBI)")
     for s, e in list(found):
-        x = re.compile(_SP + r"*\([“\"]?(?P<acr>[A-Z][A-Za-z]*[A-Z](?:[\-/][A-Z][\w]*)*)[”\"]?\)").match(text, e)
+        x = re.compile(
+            _SP + r"*\((?:[^()\n]{0,60}?(?:hereinafter" + _SP + r"+(?:called|referred" + _SP + r"+to" + _SP
+            + r"+as)" + _SP + r"+(?:the" + _SP + r"+)?)?)?[“\"']?(?:the" + _SP
+            + r"+)?(?P<acr>[A-Z][A-Za-z]*[A-Z](?:[\-/][A-Z][\w]*)*)[”\"']?\)"
+        ).match(text, e)
         if x is not None and " " in text[s:e]:
             found.append((x.start("acr"), x.end("acr")))
     # every other use in the text of an acronym or a one-word name found here ("the PKX", "Dev-Kor"), and the
@@ -1791,7 +1820,7 @@ _EU_FORMS = (r"[Ss]p\.[ \u00a0]?z[ \u00a0]?o\.[ \u00a0]?o\.|[Ss]p\.[ \u00a0]?j\.
              r"[Aa]\.[ \u00a0]?s\.|[Ss]\.[ \u00a0]?r\.[ \u00a0]?o\.|e\.[ \u00a0]?V\.|[Vv]zw|VZW|[Aa]sbl|ASBL|[Bb]vba|BVBA|[Ss]prl|SPRL|Oyj|Oy|AB|"
              r"A/S|ApS|ASA|NV|N\.V\.|BV|B\.V\.|"
              r"SA|S\.A\.|SAS|S\.A\.S\.|SARL|SpA|S\.p\.A\.|Srl|S\.r\.l\.|SRL|SL|S\.L\.|S\.L\.U\.|SLU|Lda\.?|Kft\.?|Zrt\.?|"
-             r"Nyrt\.?|EOOD|EAD|OOD|AG|GmbH|KG|OHG|KGaA|SE|IKE|OE|UAB|SIA|OÜ|[Ee]hf\.?|SCSp")
+             r"Nyrt\.?|EOOD|EAD|OOD|AG|GmbH|KG|OHG|KGaA|SE|IKE|OE|UAB|SIA|OÜ|[Ee]hf\.?|SCSp|A\.Ş\.?|Ltd\.?[ \u00a0]?Şti\.?")
 # (The common English forms, Ltd, plc, LLC, LLP, Inc, are read by the English company rules.)
 _EU_COMPANY_RE = re.compile(
     r"(?<![\w\-'’])(?P<name>(?:Ma?c|O['’])?[" + _UC + r"][\w'’\-&]*(?:" + _SP + r"(?:(?:de|do|da|das|dos|di|del|della|van|"
@@ -1809,7 +1838,8 @@ _EU_COMPANY_END_RE = re.compile(_EU_COMPANY_RE.pattern + r"$")
 # spaces and full stops, in small letters.
 _EU_COVERED = frozenset({"spzoo", "sàrl", "sarl_lu", "dd", "doo", "as_cz", "sro", "ev", "vzw", "asbl", "bvba", "sprl",
                          "oyj", "oy", "ab", "a/s", "aps", "asa", "kft", "zrt", "nyrt", "eood", "ead", "ood", "lda",
-                         "ike", "oe", "uab", "sia", "oü", "ehf", "kgaa", "ohg", "sl", "slu", "scsp", "spj", "snc"})
+                         "ike", "oe", "uab", "sia", "oü", "ehf", "kgaa", "ohg", "sl", "slu", "scsp", "spj", "snc",
+                         "aş", "ltdşti"})
 _ALIAS_RE = re.compile(
     _SP + r"*\(" + _SP + r"*[‘'“\"]" + _SP + r"*(?P<alias>(?:Ma?c|O['’])?[A-Z][\w'’\-&.]*(?:" + _SP + r"[A-Z][\w'’\-&.]*){0,3})"
     + _SP + r"*[’'”\"]" + _SP + r"*(?:\)|or" + _SP + r")"
@@ -2312,6 +2342,7 @@ _EU_FORM_TOKENS = frozenset({
     "BV", "B.V.", "SA", "S.A.", "SAS", "S.A.S.", "SARL", "SpA", "S.p.A.", "Srl", "S.r.l.", "SRL", "SL", "S.L.",
     "S.L.U.", "SLU", "Lda", "Lda.", "Kft", "Kft.", "Zrt", "Zrt.", "Nyrt", "Nyrt.", "EOOD", "EAD", "OOD", "AG",
     "GmbH", "KG", "OHG", "KGaA", "SE", "IKE", "OE", "UAB", "SIA", "OÜ", "ehf", "Ehf", "ehf.", "Ehf.", "SCSp",
+    "A.Ş.", "A.Ş", "Şti.", "Şti",
 })
 _EU_FORM_STRONG = frozenset(_EU_FORM_TOKENS - {"S.", "d.", "D.", "a.", "A.", "s.", "e."})
 _EU_FORM_SPLIT_RE = re.compile(r"[,;()\[\]\"'“”‘’\-‐‑]+")
@@ -2342,6 +2373,124 @@ def _has_eu_form_probe(text: str) -> bool:
                                    "r. o.", "r.\u00a0o.", "e. V.", "e.\u00a0V."))
 
 
+# ---------------------------------------------------------------------------
+# 11. Local place-tied detention/police facilities and multi-word military/police ranks (0.4.6 Track 3)
+# ---------------------------------------------------------------------------
+
+_FACILITY_PROBES = ("HMP", "HM Prison", "Prison", "prison", "Constabulary", "Detention", "Remand", "Penitentiary",
+                    "Probation Service", "Police Station", "Training Centre", "Training Center")
+_HMP_RE = re.compile(
+    r"(?<![\w])(?:HMP|HM" + _SP + r"+Prison)" + _SP + r"+(?!(?:and" + _SP + r"+)?(?:Probation|Service)\b)"
+    r"([" + _UC + r"][\w'’\-]+(?:" + _SP + r"+[" + _UC + r"][\w'’\-]+){0,2})(?![\w])"
+)
+_FACILITY_HEAD_RE = re.compile(
+    r"(?<![\w])(?P<pre>(?:[" + _UC + r"][\w'’\-]+(?:" + _SP + r"+(?:of" + _SP + r"+)?)?){1,4}?)"
+    r"(?:(?:[A-Z]-type|Military|State|Central|Regional|Local|District|Closed|Open|High-Security|Maximum-Security|"
+    r"Women['’]s|Men['’]s|County|Royal|Corrective|Youth|Young" + _SP + r"+Offenders?)" + _SP + r"+){0,2}"
+    r"(?P<head>[Pp]rison|Constabulary|Penitentiary|Detention" + _SP + r"+Cent(?:re|er)|Remand" + _SP
+    + r"+Cent(?:re|er)|Probation" + _SP + r"+Service|Police" + _SP + r"+Station|"
+    r"Corrective" + _SP + r"+Training" + _SP + r"+Cent(?:re|er))(?![\w])"
+)
+_FACILITY_BAD_FIRST = frozenset({
+    "the", "a", "an", "this", "that", "his", "her", "their", "our", "its", "any", "each", "in", "at", "to", "from",
+    "of", "for", "by", "on", "with", "under", "into", "after", "before", "during", "while", "when", "where", "which",
+    "national", "federal", "general", "european", "international", "supreme", "crown", "royal", "hm", "her", "his",
+    "governor", "director", "chief", "officer", "officers", "warder", "staff", "service", "court", "courts", "judge",
+    "prison", "local", "central", "state", "regional", "district", "military", "open", "closed", "civil", "criminal",
+})
+_FACILITY_ACR_RE = re.compile(
+    _SP + r"*\((?:[^()\n]{0,50}?(?:hereinafter" + _SP + r"+(?:called|referred" + _SP + r"+to" + _SP
+    + r"+as)" + _SP + r"+(?:the" + _SP + r"+)?)?)?[“\"']?(?:the" + _SP
+    + r"+)?(?P<acr>[A-Z]{2,8})[”\"']?\)"
+)
+_MIL_PROBES = ("Wing Commander", "Squadron Leader", "Flight Lieutenant", "Air Vice-Marshal", "Air Commodore",
+               "Air Marshal", "Group Captain", "Flying Officer", "Pilot Officer", "Lieutenant-Colonel",
+               "Lieutenant-Commander", "Major-General", "Brigadier-General", "Rear-Admiral", "Vice-Admiral",
+               "Sub-Lieutenant", "Warrant Officer", "Petty Officer", "Staff Sergeant", "Lance Corporal",
+               "Detective Chief Inspector", "Detective Inspector", "Detective Sergeant", "Detective Constable",
+               "Police Constable", "Chief Inspector", "Chief Superintendent")
+_MIL_RANK_RE = re.compile(
+    r"(?<![\w])(?:Wing" + _SP + r"+Commander|Squadron" + _SP + r"+Leader|Flight" + _SP + r"+Lieutenant|"
+    r"Air" + _SP + r"+(?:Vice-)?Marshal|Air" + _SP + r"+Commodore|Group" + _SP + r"+Captain|"
+    r"(?:Flying|Pilot|Warrant|(?:Chief" + _SP + r"+)?Petty)" + _SP + r"+Officer|"
+    r"Lieutenant-(?:Colonel|Commander)|(?:Major|Brigadier)-General|(?:Rear|Vice)-Admiral|Sub-Lieutenant|"
+    r"Staff" + _SP + r"+Sergeant|Lance" + _SP + r"+Corporal|"
+    r"Detective" + _SP + r"+(?:Chief" + _SP + r"+)?(?:Inspector|Sergeant|Constable)|"
+    r"Police" + _SP + r"+Constable|Chief" + _SP + r"+(?:Inspector|Superintendent))"
+    + _SP + r"+(?P<name>(?:[A-Z]\." + _SP + r"+){0,2}(?:Ma?c|O['’])?[" + _UC + r"][\w'’\-]+"
+    r"(?:" + _SP + r"+(?:Ma?c|O['’])?[" + _UC + r"][\w'’\-]+)?)(?![\w])"
+)
+
+
+def _local_facility_spans(text: str, out: list, prot=None) -> None:
+    """0.4.6 (Track 3): individual named prisons, detention centres, local constabularies and probation units
+    (place-tied local facilities, never national courts or ministries)."""
+    if not any(p in text for p in _FACILITY_PROBES):
+        return
+    b = _bundle()
+    found: list[tuple[int, int]] = []
+    if "HMP" in text or "HM Prison" in text:
+        for m in _HMP_RE.finditer(text):
+            if prot is not None and prot(m.start(), m.end()):
+                continue
+            found.append((m.start(), m.end()))
+    for m in _FACILITY_HEAD_RE.finditer(text):
+        s, e = m.start(), m.end()
+        if prot is not None and prot(s, e):
+            continue
+        pre_words = re.findall(_WORD, m.group("pre"))
+        # Trim leading stopwords/determiners/titles that were capitalised at sentence start
+        trim = 0
+        while trim < len(pre_words) and _low(pre_words[trim]) in _FACILITY_BAD_FIRST:
+            trim += 1
+        if trim >= len(pre_words):
+            continue
+        if trim > 0:
+            s = text.find(pre_words[trim], s, e)
+            if s < 0 or s >= e:
+                continue
+        kept = pre_words[trim:]
+        # Require at least one proper place/name word (not purely generic adjectives/legal words)
+        if all(_low(w) in b.stopwords or _low(w) in b.legal_terms or _low(w) in b.roles for w in kept):
+            continue
+        # "Her Majesty's Prison Service" / "HM Prison Service" stays clear
+        if text[e:e + 12].lstrip(" \u00a0").startswith(("Service", "and Probation")):
+            continue
+        found.append((s, e))
+    if not found:
+        return
+    acros: set[str] = set()
+    for s, e in found:
+        out.append((s, e, "ORG", "local_facility"))
+        am = _FACILITY_ACR_RE.match(text, e)
+        if am is not None:
+            acr = am.group("acr")
+            if not _known_acronym(acr) and acr not in _NOT_CAP_INITIALS and not _ROMAN_RE.fullmatch(acr):
+                acros.add(acr)
+    if acros:
+        alt = re.compile(r"(?<![\w\-/])(?:" + "|".join(sorted(map(re.escape, acros), key=len, reverse=True))
+                         + r")(?![\w\-/])")
+        for m in alt.finditer(text):
+            if prot is not None and prot(m.start(), m.end()):
+                continue
+            out.append((m.start(), m.end(), "ORG", "local_facility"))
+
+
+def _military_rank_names(text: str, out: list, prot=None) -> None:
+    """0.4.6 (Track 3): person names following multi-word military, naval, air-force or police ranks."""
+    if not any(p in text for p in _MIL_PROBES):
+        return
+    b = _bundle()
+    for m in _MIL_RANK_RE.finditer(text):
+        s, e = m.start("name"), m.end("name")
+        if prot is not None and prot(s, e):
+            continue
+        words = re.findall(_WORD, m.group("name"))
+        if not words or all(_low(w) in b.stopwords or _low(w) in b.roles or _low(w) in b.legal_terms for w in words):
+            continue
+        out.append((s, e, "PERSON", "military_rank"))
+
+
 def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
     """(start, end, kind, rule) of the rules above. Overlaps are left to the masker's resolver.
 
@@ -2366,6 +2515,8 @@ def rule_spans(text: str, protected=None) -> list[tuple[int, int, str, str]]:
     _judges_roles_families(text, out, words)
     _firms(text, out, words)
     _orgs(text, out, words, prot, low_text=low_text)
+    _local_facility_spans(text, out, prot)
+    _military_rank_names(text, out, prot)
     if _has_eu_form_probe(text) and _EU_FORM_GATE_RE.search(text):
         _eu_companies(text, out, prot)
 
