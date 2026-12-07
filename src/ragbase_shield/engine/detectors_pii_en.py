@@ -908,19 +908,28 @@ def find_postcodes(text: str) -> Iterator[Candidate]:
                 continue
             yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_pin")
     if "(" in text:
-        for m in _TOWN_BRACKET_PC_RE.finditer(text):
-            if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
-                continue
-            if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z]", m.group("pc")) \
-                    and m.group("town").lower() not in _town_places() \
-                    and (not re.fullmatch(r"[A-PR-UWYZ][A-HK-Y]\d{2}", m.group("pc")) or _person_word(text, m)):
-                continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; Royal Mail 2-letter+2-digit ("NG22") ok after town
-            if m.group("pc").isdigit() and _person_word(text, m):
-                # "<Surname> (482211)": the number of a person (staff, member, file), not a post code. It is
-                # masked as an identifier; the kind ADDRESS needs a town
-                yield Candidate(m.start("pc"), m.end("pc"), "ID_CODE", True, _PRI, "pii_name_bracket_number")
-                continue
-            yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_bracket_pc")
+        seen_bpc: set[int] = set()
+        pos = text.find("(")
+        while pos != -1:
+            nxt = text[pos + 1:pos + 12].lstrip(" \u00a0\u202f")
+            if nxt and (nxt[0].isdigit() or (len(nxt) >= 2 and nxt[0].isupper() and (nxt[1].isdigit() or (len(nxt) >= 3 and nxt[1].isupper() and nxt[2].isdigit())))):
+                for m in _TOWN_BRACKET_PC_RE.finditer(text, max(0, pos - 45), min(len(text), pos + 20)):
+                    if m.start("pc") in seen_bpc:
+                        continue
+                    seen_bpc.add(m.start("pc"))
+                    if not _town_word_ok(m.group("town")) or _amount_at(text, m.start("pc"), m.end("pc")):
+                        continue
+                    if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", m.group("pc")) and not re.fullmatch(r"[A-CEGHJ-NPR-TVXY]\d[A-CEGHJ-NPR-TV-Z]", m.group("pc")) \
+                            and m.group("town").lower() not in _town_places() \
+                            and (not re.fullmatch(r"[A-PR-UWYZ][A-HK-Y]\d{2}", m.group("pc")) or _person_word(text, m)):
+                        continue  # "Johnson (IC3)", "Dani (L5)": a job level or a grade; Royal Mail 2-letter+2-digit ("NG22") ok after town
+                    if m.group("pc").isdigit() and _person_word(text, m):
+                        # "<Surname> (482211)": the number of a person (staff, member, file), not a post code. It is
+                        # masked as an identifier; the kind ADDRESS needs a town
+                        yield Candidate(m.start("pc"), m.end("pc"), "ID_CODE", True, _PRI, "pii_name_bracket_number")
+                        continue
+                    yield Candidate(m.start("pc"), m.end("pc"), "ADDRESS", True, _PRI, "pii_town_bracket_pc")
+            pos = text.find("(", pos + 1)
     if "," in text and len(text) <= 4000:
         for m in _TOWN_COMMA_FSA_RE.finditer(text):
             town = m.group("town")
@@ -1077,6 +1086,14 @@ def _region_ok(town: str, after: str) -> bool:
     return low in _REGIONS or _en_county(town, after, True) == 1
 
 
+@lru_cache(maxsize=1)
+def _zip_city_refused_words() -> frozenset[str]:
+    from .locale import bundle
+
+    b = bundle("en")
+    return (b.legal_terms | b.roles | b.stopwords | b.months_days | b.titles | b.org_suffixes) - b.places - _PLACE_FORMING
+
+
 def _city_ok(city: str, *, has_zip: bool = False) -> bool:
     parts = city.split()
     first = parts[0].lower().strip("'’")
@@ -1090,16 +1107,10 @@ def _city_ok(city: str, *, has_zip: bool = False) -> bool:
         return False
     if has_zip:
         # With a following postcode ("Maple V4R", "Oil Springs, N6B"), only refuse legal/role/stop/title words.
-        from .locale import bundle
-
-        b = bundle("en")
-        bad = (b.legal_terms | b.roles | b.stopwords | b.months_days | b.titles | b.org_suffixes) - b.places - _PLACE_FORMING
+        bad = _zip_city_refused_words()
         return not any(w.lower().strip("'’.") in bad for w in parts)
     if len(parts) >= 2 and any(w.lower().strip("'’.") in _PLACE_FORMING for w in parts):
-        from .locale import bundle
-
-        b = bundle("en")
-        bad = (b.legal_terms | b.roles | b.stopwords | b.months_days | b.titles | b.org_suffixes) - b.places - _PLACE_FORMING
+        bad = _zip_city_refused_words()
         return not any(w.lower().strip("'’.") in bad for w in parts)
     if any(w.lower().strip("'’.") in _town_refused_words() for w in parts):
         return False  # "..., Housing Act", "..., Respondent", "..., Purchase Price": legal text, a role, a word
@@ -1634,15 +1645,25 @@ _SPLIT_EMAIL_BAD_PRE = frozenset({
 
 def find_split_emails(text: str) -> Iterator[Candidate]:
     """0.4.6 (Track 4): an e-mail address whose local part was broken by one space ("email us at bethlyvan ev@example.com")."""
-    if "@" not in text:
+    pos = text.find("@")
+    if pos == -1:
         return
     pr = det.PRIORITY["EMAIL"]
-    for m in _SPLIT_EMAIL_RE.finditer(text):
-        addr = m.group("addr")
-        pre = addr.split()[0]
-        if pre in _SPLIT_EMAIL_BAD_PRE or (len(pre) >= 3 and _dictionary_word(pre)):
-            continue
-        yield Candidate(m.start("addr"), m.end("addr"), "EMAIL", True, pr, "pii_split_email")
+    n = len(text)
+    seen: set[int] = set()
+    while pos != -1:
+        ws, we = max(0, pos - 72), min(n, pos + 64)
+        for m in _SPLIT_EMAIL_RE.finditer(text, ws, we):
+            s = m.start("addr")
+            if s in seen:
+                continue
+            addr = m.group("addr")
+            pre = addr.split()[0]
+            if pre in _SPLIT_EMAIL_BAD_PRE or (len(pre) >= 3 and _dictionary_word(pre)):
+                continue
+            seen.add(s)
+            yield Candidate(s, m.end("addr"), "EMAIL", True, pr, "pii_split_email")
+        pos = text.find("@", pos + 1)
 
 
 DETECTORS_PII_EN = (find_digit_chains, find_code_tokens, find_cued_values, find_postcodes, find_address_lines,
