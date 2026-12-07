@@ -529,6 +529,7 @@ def drop_text_caches() -> None:
     _casual_text.cache_clear()
     det._us_addr_matches.cache_clear()
     lc._LAST_SCORES[0] = None
+    lc._LAST_CITES[0] = None
     dei._LAST_FRENCH[0] = None
     dei._LAST_LABEL_HITS[0] = None
     _LINE_MEMO[0] = None

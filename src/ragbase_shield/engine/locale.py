@@ -3058,6 +3058,21 @@ def _word_span(text: str, s: int, e: int) -> tuple[int, int]:
     return s, e
 
 
+_LAST_CITES: list = [None]  # (text, spans, surnames) of the last text; emptied by masker.drop_text_caches
+
+
+def _citation_spans_cached(text: str, b: Bundle) -> tuple[list[tuple[int, int]], frozenset[tuple[int, int]]]:
+    hit = _LAST_CITES[0]
+    if hit is not None and hit[0] is text:
+        return list(hit[1]), hit[2]
+    sink: list[tuple[int, int]] = []
+    spans = _citation_spans(text, b, sink)
+    res_spans = tuple(spans)
+    res_sink = frozenset(sink)
+    _LAST_CITES[0] = (text, res_spans, res_sink)
+    return spans, res_sink
+
+
 def cited_surname_spans_en(text: str) -> frozenset[tuple[int, int]]:
     """0.4.5 round 2 (refs): the spans of the parties of reported case citations that are a surname alone
     ("Tremlow" in "Tremlow v Ashgate [1994] 2 WLR 77", or "In re Marriage of Tremlow, 200 Cal. App. 4th 12 (2011)").
@@ -3066,9 +3081,8 @@ def cited_surname_spans_en(text: str) -> frozenset[tuple[int, int]]:
     English texts only."""
     if " v" not in text and " V" not in text and not any(g in text for g in _PROC_GATES):
         return frozenset()
-    sink: list[tuple[int, int]] = []
-    _citation_spans(text, bundle("en"), sink)
-    return frozenset(sink)
+    _, res_sink = _citation_spans_cached(text, bundle("en"))
+    return res_sink
 
 
 def _citation_spans(text: str, b: Bundle, sink: Optional[list] = None) -> list[tuple[int, int]]:
@@ -3420,7 +3434,7 @@ def protected_intervals_en(text: str, folded: Folded, ftoks: list[tuple[str, int
     spans.extend(_nhs_spans(text, b))  # v0.4.5 (legal)
     spans.extend(_statute_spans(text, b))
     spans.extend(_place_spans(text, b))
-    spans.extend(_citation_spans(text, b))
+    spans.extend(_citation_spans_cached(text, b)[0])
     spans.extend(_refs_spans(text, b))  # round 2 (refs): US counties, rules by number
     from .detectors_addr_en import ie_county_spans  # here: that module imports the detectors
 
