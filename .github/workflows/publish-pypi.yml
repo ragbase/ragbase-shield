@@ -1,0 +1,38 @@
+name: Publish to PyPI (Trusted Publisher OIDC)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag whose verified wheel + sdist will be published (e.g. v0.4.6)"
+        required: true
+        default: "v0.4.6"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-pypi:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ragbase-shield
+    steps:
+      - name: Download verified release wheel and sdist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --repo "${{ github.repository }}" \
+            --pattern "*.whl" --pattern "*.tar.gz" --pattern "SHA256SUMS" --dir dist
+          (cd dist && grep -E '\.(whl|tar\.gz)$' SHA256SUMS | sha256sum -c -)
+          rm -f dist/SHA256SUMS
+          ls -la dist
+
+      - name: Publish to PyPI via Trusted Publishing OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
