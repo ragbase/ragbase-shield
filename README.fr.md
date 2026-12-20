@@ -10,6 +10,7 @@ Pseudonymisation locale et réversible pour les avocats qui utilisent Claude. Ou
 [![Version v0.4.6](https://img.shields.io/badge/version-v0.4.6-blue)](https://github.com/ragbase/ragbase-shield/releases/tag/v0.4.6)
 [![Ajouter à Claude](https://img.shields.io/badge/Ajouter_%C3%A0-Claude-D97757)](https://shield.ragbase.ai/installer/?utm_source=github-readme)
 [![Démo en ligne](https://img.shields.io/badge/D%C3%A9mo-en_ligne-2563EB)](https://shield.ragbase.ai/demo/?utm_source=github-readme)
+[![ragbase/ragbase-shield MCP server](https://glama.ai/mcp/servers/ragbase/ragbase-shield/badges/score.svg)](https://glama.ai/mcp/servers/ragbase/ragbase-shield)
 
 [![Sur votre ordinateur, Shield remplace les noms de vos clients par des codes. Claude travaille sur les codes. Shield remet les vrais noms dans le document final.](docs/images/shield-flow-fr.png)](https://shield.ragbase.ai/?utm_source=github-readme)
 

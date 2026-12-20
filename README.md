@@ -12,6 +12,7 @@ Local, reversible pseudonymisation for lawyers who use Claude. A free, open-sour
 [![Release v0.4.6](https://img.shields.io/badge/release-v0.4.6-blue)](https://github.com/ragbase/ragbase-shield/releases/tag/v0.4.6)
 [![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757)](https://shield.ragbase.ai/en/install/?utm_source=github-readme)
 [![Live demo](https://img.shields.io/badge/Live-demo-2563EB)](https://shield.ragbase.ai/en/demo/?utm_source=github-readme)
+[![ragbase/ragbase-shield MCP server](https://glama.ai/mcp/servers/ragbase/ragbase-shield/badges/score.svg)](https://glama.ai/mcp/servers/ragbase/ragbase-shield)
 
 [![On your computer, Shield replaces your clients' names with codes. Claude works on the codes. Shield puts the real names back in the final document.](https://raw.githubusercontent.com/ragbase/ragbase-shield/main/docs/images/shield-flow-en.png)](https://shield.ragbase.ai/en/?utm_source=github-readme)
 
