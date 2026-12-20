@@ -1,0 +1,5 @@
+# AWS SDK of the AWS Marketplace image only (Docker target aws-marketplace). Never a dependency of the
+# ragbase-shield package: pip, uv and the default image do not install it.
+# Relock (pure Python wheels, the same for amd64 and arm64), from the repository root:
+#   uv pip compile packaging/aws-marketplace/requirements-aws.in --universal --python-version 3.12 --generate-hashes --no-header -o packaging/aws-marketplace/requirements-aws.lock
+boto3>=1.35.20,<2
