@@ -1,0 +1,899 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  RAGbase Shield batch pseudonymisation, customer-deployed (paid AWS Marketplace container, annual contract). ECS
+  Fargate in private subnets with no internet route (VPC endpoints only), three private SSE-KMS buckets (input,
+  output, re-identification vault), customer managed KMS keys with rotation, least-privilege IAM roles. Local,
+  reversible pseudonymisation inside your AWS account: nothing is sent to RAGbase, no telemetry.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: "Image and AWS Marketplace licence"}
+        Parameters: [ImageUri, LicenseProductSku, LicenseEntitlementName, LicenseEntitlementUnit]
+      - Label: {default: "Job settings"}
+        Parameters: [Locale, InputPrefix, OutputPrefix, VaultPrefix, SkipUnprocessable]
+      - Label: {default: "Network (dedicated VPC, no internet gateway, no NAT)"}
+        Parameters: [VpcCidr, PrivateSubnetACidr, PrivateSubnetBCidr, S3PrefixListId]
+      - Label: {default: "Task size and logs"}
+        Parameters: [CpuArchitecture, TaskCpu, TaskMemory, EphemeralStorageGiB, LogRetentionInDays, ContainerInsights]
+    ParameterLabels:
+      ImageUri: {default: "Container image (ECR URI, pinned by digest)"}
+      LicenseProductSku: {default: "Product ID of the licence in AWS License Manager"}
+      S3PrefixListId: {default: "AWS managed prefix list of Amazon S3 in this Region"}
+  RAGbaseShield::Marketplace:
+    Listing: "RAGbase Shield, customer-deployed container on Amazon ECS (AWS Fargate)"
+    PricingModel: "Paid from day one: annual contract (AWS Marketplace contract pricing). No free SKU."
+    Entitlements: "AWS License Manager. Contract dimension concurrent_batch_workers (unit Count): one unit per running batch task."
+    LicenceCheck: "CheckoutLicense (PROVISIONAL, KeyFingerprint aws:294406891311:AWS/Marketplace:issuer-fingerprint), ExtendLicenseConsumption, CheckInLicense. Fails closed before any S3 access."
+    Trials: "Short private offers (contract pricing), not a free listing."
+    Eula: "Standard Contract for AWS Marketplace (SCMP), version 2022-07-14."
+    Messaging: "Pseudonymise inside your perimeter before Amazon Bedrock, on the workstation or in your AWS account; the re-identification vault never leaves you."
+    Docs: "packaging/aws-marketplace/docs/CUSTOMER_DEPLOYED_FTR_PACK.md and PAID_SKU_AND_SCMP_SPEC.md"
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: >-
+      Image of the AWS Marketplace target (Docker target aws-marketplace) in Amazon ECR, pinned by digest. With no
+      internet egress, the task pulls through the ECR endpoints of this Region: copy the subscribed image into a
+      private ECR repository of this account and Region first (deployment guide).
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?/[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"
+    ConstraintDescription: "An Amazon ECR image URI pinned by digest (...@sha256:<64 hex>)."
+  LicenseProductSku:
+    Type: String
+    Description: "Product ID of the RAGbase Shield licence in AWS License Manager (a GUID; see the deployment guide)."
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
+  LicenseEntitlementName:
+    Type: String
+    Default: concurrent_batch_workers
+    Description: "API name of the contract dimension that the batch task checks out."
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+  LicenseEntitlementUnit:
+    Type: String
+    Default: Count
+    AllowedValues: [Count, None]
+    Description: "Count checks out one unit per running task; None checks that the entitlement exists."
+  Locale:
+    Type: String
+    Default: fr
+    AllowedValues: [fr, en]
+    Description: "Code labels: fr gives PERSONNE_A, en gives PERSON_A. The language of each text is detected."
+  InputPrefix:
+    Type: String
+    Default: incoming/
+    Description: >-
+      Prefix of the input bucket the task may read. Each job reads one sub-prefix of it (state machine input
+      "input_prefix"). Use opaque folder names, never client names.
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}/$"
+  OutputPrefix:
+    Type: String
+    Default: pseudonymised/
+    Description: "Prefix of the output bucket; each job writes <prefix><job id>/DOC_n.txt and manifest.json."
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}/$"
+  VaultPrefix:
+    Type: String
+    Default: vaults/
+    Description: "Prefix of the vault bucket; each job writes <prefix><job id>/vault.shield-export and vault-passphrase.kms."
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}/$"
+  SkipUnprocessable:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: >-
+      false: a document the engine cannot read (scanned PDF without text, damaged file, too large) stops the job.
+      true: the job goes on without it and lists it in the manifest. Never relaxes a pseudonymisation check.
+  VpcCidr:
+    Type: String
+    Default: 10.80.0.0/24
+    AllowedPattern: "^([0-9]{1,3}\\.){3}[0-9]{1,3}/(1[6-9]|2[0-8])$"
+  PrivateSubnetACidr:
+    Type: String
+    Default: 10.80.0.0/25
+    AllowedPattern: "^([0-9]{1,3}\\.){3}[0-9]{1,3}/(1[6-9]|2[0-8])$"
+  PrivateSubnetBCidr:
+    Type: String
+    Default: 10.80.0.128/25
+    AllowedPattern: "^([0-9]{1,3}\\.){3}[0-9]{1,3}/(1[6-9]|2[0-8])$"
+  S3PrefixListId:
+    Type: String
+    Description: >-
+      ID of the AWS managed prefix list com.amazonaws.<region>.s3 (aws ec2 describe-managed-prefix-lists). The task
+      security group allows HTTPS to it (S3 gateway endpoint) and to the interface endpoints, nothing else.
+    AllowedPattern: "^pl-[0-9a-f]{8,17}$"
+  CpuArchitecture:
+    Type: String
+    Default: X86_64
+    AllowedValues: [X86_64, ARM64]
+  TaskCpu:
+    Type: String
+    Default: "2048"
+    AllowedValues: ["1024", "2048", "4096", "8192"]
+  TaskMemory:
+    Type: String
+    Default: "8192"
+    AllowedValues: ["4096", "8192", "16384", "30720"]
+    Description: "MiB; must be valid for the chosen TaskCpu (Fargate task sizes)."
+  EphemeralStorageGiB:
+    Type: Number
+    Default: 50
+    MinValue: 21
+    MaxValue: 200
+    Description: "Encrypted scratch space (/tmp) for the documents of one job; deleted when the task stops."
+  LogRetentionInDays:
+    Type: Number
+    Default: 365
+    AllowedValues: [30, 90, 180, 365, 731]
+  ContainerInsights:
+    Type: String
+    Default: disabled
+    AllowedValues: [disabled, enabled]
+    Description: "Task CPU and memory metrics in CloudWatch (no document data). Off by default."
+
+Resources:
+  # -------------------------------------------------------------------------------------------------- KMS keys
+  DocumentsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: "RAGbase Shield batch: input and output buckets, batch logs, Fargate ephemeral storage"
+      EnableKeyRotation: true
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      MultiRegion: false
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministrationThroughIam
+            Effect: Allow
+            Principal: {AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}
+            Action: "kms:*"
+            Resource: "*"
+          - Sid: CloudWatchLogsBatchLogGroupOnly
+            Effect: Allow
+            Principal: {Service: !Sub "logs.${AWS::Region}.amazonaws.com"}
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncryptFrom
+              - kms:ReEncryptTo
+              - kms:GenerateDataKey
+              - kms:GenerateDataKeyWithoutPlaintext
+              - kms:DescribeKey
+            Resource: "*"
+            Condition:
+              ArnEquals:
+                "kms:EncryptionContext:aws:logs:arn": !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ragbase-shield/${AWS::StackName}/batch"
+          - Sid: FargateEphemeralStorageDataKeys
+            Effect: Allow
+            Principal: {Service: fargate.amazonaws.com}
+            Action: kms:GenerateDataKeyWithoutPlaintext
+            Resource: "*"
+            Condition:
+              StringEquals:
+                "kms:EncryptionContext:aws:ecs:clusterAccount": !Ref AWS::AccountId
+                "kms:EncryptionContext:aws:ecs:clusterName": !Sub "${AWS::StackName}-shield-batch"
+          - Sid: FargateEphemeralStorageDecryptGrant
+            Effect: Allow
+            Principal: {Service: fargate.amazonaws.com}
+            Action: kms:CreateGrant
+            Resource: "*"
+            Condition:
+              StringEquals:
+                "kms:EncryptionContext:aws:ecs:clusterAccount": !Ref AWS::AccountId
+                "kms:EncryptionContext:aws:ecs:clusterName": !Sub "${AWS::StackName}-shield-batch"
+              "ForAllValues:StringEquals":
+                "kms:GrantOperations": [Decrypt]
+
+  DocumentsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${AWS::StackName}-shield-documents"
+      TargetKeyId: !Ref DocumentsKey
+
+  VaultKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: "RAGbase Shield batch: re-identification vault bucket and the vault passphrase of each job"
+      EnableKeyRotation: true
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      MultiRegion: false
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministrationThroughIam
+            Effect: Allow
+            Principal: {AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}
+            Action: "kms:*"
+            Resource: "*"
+
+  VaultKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${AWS::StackName}-shield-vault"
+      TargetKeyId: !Ref VaultKey
+
+  # ---------------------------------------------------------------------------------------- S3 buckets (3)
+  InputBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: "aws:kms"
+              KMSMasterKeyID: !GetAtt DocumentsKey.Arn
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: RemoveOldVersionsAndPartialUploads
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}
+
+  OutputBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: "aws:kms"
+              KMSMasterKeyID: !GetAtt DocumentsKey.Arn
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: RemoveOldVersionsAndPartialUploads
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}
+
+  VaultBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: "aws:kms"
+              KMSMasterKeyID: !GetAtt VaultKey.Arn
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: RemovePartialUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}
+
+  InputBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref InputBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt InputBucket.Arn, !Sub "${InputBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+          - Sid: DenyTlsOlderThan12
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt InputBucket.Arn, !Sub "${InputBucket.Arn}/*"]
+            Condition: {NumericLessThan: {"s3:TlsVersion": "1.2"}}
+
+  OutputBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref OutputBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt OutputBucket.Arn, !Sub "${OutputBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+          - Sid: DenyTlsOlderThan12
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt OutputBucket.Arn, !Sub "${OutputBucket.Arn}/*"]
+            Condition: {NumericLessThan: {"s3:TlsVersion": "1.2"}}
+          - Sid: DenyObjectsNotEncryptedWithTheDocumentsKey
+            Effect: Deny
+            Principal: "*"
+            Action: s3:PutObject
+            Resource: !Sub "${OutputBucket.Arn}/*"
+            Condition:
+              StringNotEquals:
+                "s3:x-amz-server-side-encryption-aws-kms-key-id": !GetAtt DocumentsKey.Arn
+
+  VaultBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref VaultBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt VaultBucket.Arn, !Sub "${VaultBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+          - Sid: DenyTlsOlderThan12
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt VaultBucket.Arn, !Sub "${VaultBucket.Arn}/*"]
+            Condition: {NumericLessThan: {"s3:TlsVersion": "1.2"}}
+          - Sid: DenyObjectsNotEncryptedWithTheVaultKey
+            Effect: Deny
+            Principal: "*"
+            Action: s3:PutObject
+            Resource: !Sub "${VaultBucket.Arn}/*"
+            Condition:
+              StringNotEquals:
+                "s3:x-amz-server-side-encryption-aws-kms-key-id": !GetAtt VaultKey.Arn
+
+  # ------------------------------------------------- network: private subnets only, no route out of the VPC
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-shield-batch"}]
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnetACidr
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-shield-private-a"}]
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnetBCidr
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-shield-private-b"}]
+
+  # No internet gateway, no NAT gateway, no default route: the only ways out of the subnets are the endpoints.
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-shield-private"}]
+
+  PrivateSubnetARouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTable
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "RAGbase Shield batch task: no inbound; HTTPS to the VPC endpoints and to S3 only"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: "HTTPS to Amazon S3 through the gateway endpoint (managed prefix list)"
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          DestinationPrefixListId: !Ref S3PrefixListId
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "RAGbase Shield interface endpoints: HTTPS from the batch task only"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: "No outbound traffic (this rule replaces the default allow-all rule)"
+          IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+
+  TaskToEndpointsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref TaskSecurityGroup
+      Description: "HTTPS to the interface endpoints (ECR, CloudWatch Logs, KMS, STS, License Manager)"
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      DestinationSecurityGroupId: !Ref EndpointSecurityGroup
+
+  EndpointsFromTaskIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EndpointSecurityGroup
+      Description: "HTTPS from the batch task"
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      SourceSecurityGroupId: !Ref TaskSecurityGroup
+
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRouteTable]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ListTheInputPrefix
+            Effect: Allow
+            Principal: "*"
+            Action: s3:ListBucket
+            Resource: !GetAtt InputBucket.Arn
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+          - Sid: ReadTheInputPrefix
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "${InputBucket.Arn}/${InputPrefix}*"
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+          - Sid: WriteOutputsAndVaults
+            Effect: Allow
+            Principal: "*"
+            Action: s3:PutObject
+            Resource:
+              - !Sub "${OutputBucket.Arn}/${OutputPrefix}*"
+              - !Sub "${VaultBucket.Arn}/${VaultPrefix}*"
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+          - Sid: EcrImageLayers
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*"
+
+  EcrApiEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api"
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PullImagesWithThisAccountOnly
+            Effect: Allow
+            Principal: "*"
+            Action: [ecr:GetAuthorizationToken, ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+            Resource: "*"
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+
+  EcrDkrEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.dkr"
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PullImagesWithThisAccountOnly
+            Effect: Allow
+            Principal: "*"
+            Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+            Resource: "*"
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.logs"
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: WriteTheBatchLogGroupOnly
+            Effect: Allow
+            Principal: "*"
+            Action: [logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !GetAtt BatchLogGroup.Arn
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+
+  KmsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.kms"
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: WrapVaultPassphrasesOnly
+            Effect: Allow
+            Principal: "*"
+            Action: kms:Encrypt
+            Resource: !GetAtt VaultKey.Arn
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+
+  StsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sts"
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CallerIdentityOfThisAccountOnly
+            Effect: Allow
+            Principal: "*"
+            Action: sts:GetCallerIdentity
+            Resource: "*"
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+
+  LicenseManagerEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.license-manager"
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: LicenceCheckOfThisAccountOnly
+            Effect: Allow
+            Principal: "*"
+            Action: [license-manager:CheckoutLicense, license-manager:ExtendLicenseConsumption, license-manager:CheckInLicense]
+            Resource: "*"
+            Condition:
+              StringEquals: {"aws:PrincipalAccount": !Ref AWS::AccountId}
+
+  # ------------------------------------------------------------------------------------------------ logs
+  BatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/ragbase-shield/${AWS::StackName}/batch"
+      KmsKeyId: !GetAtt DocumentsKey.Arn
+      RetentionInDays: !Ref LogRetentionInDays
+
+  # ------------------------------------------------------------------------------ IAM (least privilege)
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: "RAGbase Shield batch: ECS agent pulls the image and writes the batch logs"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+              ArnLike: {"aws:SourceArn": !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*"}
+      Policies:
+        - PolicyName: pull-image-and-write-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: EcrAuthorizationTokenHasNoResourceLevelPermission
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: PullTheImageFromTheRepositoryChosenAtDeployment
+                Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+                Resource: !Sub "arn:${AWS::Partition}:ecr:*:*:repository/*"
+              - Sid: WriteTheBatchLogGroupOnly
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt BatchLogGroup.Arn
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: "RAGbase Shield batch: read the input prefix, write outputs and vaults, licence check"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+              ArnLike: {"aws:SourceArn": !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*"}
+      Policies:
+        - PolicyName: shield-batch-job
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListTheInputPrefixOnly
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt InputBucket.Arn
+                Condition:
+                  StringLike: {"s3:prefix": !Sub "${InputPrefix}*"}
+              - Sid: ReadTheInputPrefixOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${InputBucket.Arn}/${InputPrefix}*"
+              - Sid: WriteMaskedOutputs
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${OutputBucket.Arn}/${OutputPrefix}*"
+              - Sid: WriteVaults
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${VaultBucket.Arn}/${VaultPrefix}*"
+              - Sid: ReadInputThroughS3Only
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt DocumentsKey.Arn
+                Condition:
+                  StringEquals: {"kms:ViaService": !Sub "s3.${AWS::Region}.amazonaws.com"}
+              - Sid: WriteOutputsAndVaultsThroughS3Only
+                Effect: Allow
+                Action: kms:GenerateDataKey
+                Resource: [!GetAtt DocumentsKey.Arn, !GetAtt VaultKey.Arn]
+                Condition:
+                  StringEquals: {"kms:ViaService": !Sub "s3.${AWS::Region}.amazonaws.com"}
+              - Sid: WrapTheVaultPassphraseOfAJob
+                Effect: Allow
+                Action: kms:Encrypt
+                Resource: !GetAtt VaultKey.Arn
+                Condition:
+                  StringEquals: {"kms:EncryptionContext:ragbase-shield-purpose": vault-passphrase}
+                  "Null": {"kms:EncryptionContext:ragbase-shield-job": "false"}
+              - Sid: LicenceCheckHasNoResourceLevelPermission
+                Effect: Allow
+                Action: [license-manager:CheckoutLicense, license-manager:ExtendLicenseConsumption, license-manager:CheckInLicense]
+                Resource: "*"
+
+  # ------------------------------------------------------------------------------- ECS cluster and task
+  BatchCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub "${AWS::StackName}-shield-batch"
+      ClusterSettings: [{Name: containerInsights, Value: !Ref ContainerInsights}]
+      Configuration:
+        ManagedStorageConfiguration:
+          FargateEphemeralStorageKmsKeyId: !GetAtt DocumentsKey.Arn
+
+  BatchTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${AWS::StackName}-shield-batch"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      RuntimePlatform:
+        CpuArchitecture: !Ref CpuArchitecture
+        OperatingSystemFamily: LINUX
+      EphemeralStorage: {SizeInGiB: !Ref EphemeralStorageGiB}
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes: [{Name: scratch}]
+      ContainerDefinitions:
+        - Name: shield-batch
+          Image: !Ref ImageUri
+          Essential: true
+          Command: [batch]
+          User: "10001:10001"
+          ReadonlyRootFilesystem: true
+          Privileged: false
+          StopTimeout: 60
+          LinuxParameters:
+            InitProcessEnabled: true
+            Capabilities:
+              Drop: [ALL]
+          MountPoints:
+            - SourceVolume: scratch
+              ContainerPath: /tmp
+              ReadOnly: false
+          Environment:
+            - {Name: HOME, Value: /tmp}
+            - {Name: TMPDIR, Value: /tmp}
+            - {Name: SHIELD_EXPECTED_BUCKET_OWNER, Value: !Ref AWS::AccountId}
+            - {Name: SHIELD_INPUT_BUCKET, Value: !Ref InputBucket}
+            - {Name: SHIELD_INPUT_PREFIX, Value: !Ref InputPrefix}
+            - {Name: SHIELD_OUTPUT_BUCKET, Value: !Ref OutputBucket}
+            - {Name: SHIELD_OUTPUT_PREFIX, Value: !Ref OutputPrefix}
+            - {Name: SHIELD_VAULT_BUCKET, Value: !Ref VaultBucket}
+            - {Name: SHIELD_VAULT_PREFIX, Value: !Ref VaultPrefix}
+            - {Name: SHIELD_OUTPUT_KMS_KEY_ARN, Value: !GetAtt DocumentsKey.Arn}
+            - {Name: SHIELD_VAULT_KMS_KEY_ARN, Value: !GetAtt VaultKey.Arn}
+            - {Name: SHIELD_LOCALE, Value: !Ref Locale}
+            - {Name: SHIELD_SKIP_UNPROCESSABLE, Value: !Ref SkipUnprocessable}
+            - {Name: SHIELD_LICENSE_PRODUCT_SKU, Value: !Ref LicenseProductSku}
+            - {Name: SHIELD_LICENSE_ENTITLEMENT, Value: !Ref LicenseEntitlementName}
+            - {Name: SHIELD_LICENSE_UNIT, Value: !Ref LicenseEntitlementUnit}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref BatchLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: batch
+
+  # --------------------------------------------------------- job runner: one execution = one job (no public IP)
+  StateMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: "RAGbase Shield batch: Step Functions runs the batch task and waits for its result"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: states.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+              ArnLike: {"aws:SourceArn": !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:*"}
+      Policies:
+        - PolicyName: run-the-shield-batch-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: RunThisTaskDefinitionInThisClusterOnly
+                Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Ref BatchTaskDefinition
+                Condition:
+                  ArnEquals: {"ecs:cluster": !GetAtt BatchCluster.Arn}
+              - Sid: FollowAndStopTheTasksOfThisCluster
+                Effect: Allow
+                Action: [ecs:DescribeTasks, ecs:StopTask]
+                Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${BatchCluster}/*"
+              - Sid: TaskStateEventsOfTheSyncIntegration
+                Effect: Allow
+                Action: [events:PutTargets, events:PutRule, events:DescribeRule]
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/StepFunctionsGetEventsForECSTaskRule"
+              - Sid: PassTheTaskRolesToEcsOnly
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: [!GetAtt TaskRole.Arn, !GetAtt TaskExecutionRole.Arn]
+                Condition:
+                  StringEquals: {"iam:PassedToService": ecs-tasks.amazonaws.com}
+
+  BatchStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub "${AWS::StackName}-shield-batch"
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt StateMachineRole.Arn
+      DefinitionSubstitutions:
+        Partition: !Ref AWS::Partition
+        ClusterArn: !GetAtt BatchCluster.Arn
+        TaskDefinitionArn: !Ref BatchTaskDefinition
+        SubnetA: !Ref PrivateSubnetA
+        SubnetB: !Ref PrivateSubnetB
+        TaskSecurityGroup: !Ref TaskSecurityGroup
+      Definition:
+        Comment: >-
+          One execution runs one RAGbase Shield batch job. Input: {"input_prefix": "<InputPrefix><job folder>/"}.
+          The execution name becomes the job id (lower-case letters, digits and hyphens).
+        StartAt: RunShieldBatch
+        States:
+          RunShieldBatch:
+            Type: Task
+            Resource: "arn:${Partition}:states:::ecs:runTask.sync"
+            Parameters:
+              LaunchType: FARGATE
+              PlatformVersion: LATEST
+              Cluster: "${ClusterArn}"
+              TaskDefinition: "${TaskDefinitionArn}"
+              EnableExecuteCommand: false
+              NetworkConfiguration:
+                AwsvpcConfiguration:
+                  Subnets: ["${SubnetA}", "${SubnetB}"]
+                  SecurityGroups: ["${TaskSecurityGroup}"]
+                  AssignPublicIp: DISABLED
+              Overrides:
+                ContainerOverrides:
+                  - Name: shield-batch
+                    Environment:
+                      - Name: SHIELD_INPUT_PREFIX
+                        Value.$: "$.input_prefix"
+                      - Name: SHIELD_JOB_ID
+                        Value.$: "$$.Execution.Name"
+            End: true
+
+Outputs:
+  InputBucketName:
+    Description: "Put the documents of a job under <InputPrefix><job folder>/ (opaque folder names)."
+    Value: !Ref InputBucket
+  OutputBucketName:
+    Description: "Masked text of each job: <OutputPrefix><job id>/DOC_n.txt, then manifest.json (commit marker)."
+    Value: !Ref OutputBucket
+  VaultBucketName:
+    Description: "Re-identification vault of each job (never co-located with the masked output)."
+    Value: !Ref VaultBucket
+  DocumentsKeyArn:
+    Value: !GetAtt DocumentsKey.Arn
+  VaultKeyArn:
+    Value: !GetAtt VaultKey.Arn
+  StateMachineArn:
+    Description: "Start a job: aws stepfunctions start-execution --state-machine-arn <this> --name <job id> --input <json>"
+    Value: !Ref BatchStateMachine
+  ClusterName:
+    Value: !Ref BatchCluster
+  TaskDefinitionArn:
+    Value: !Ref BatchTaskDefinition
+  LogGroupName:
+    Value: !Ref BatchLogGroup
+  TaskSecurityGroupId:
+    Value: !Ref TaskSecurityGroup
+  PrivateSubnetIds:
+    Value: !Join [",", [!Ref PrivateSubnetA, !Ref PrivateSubnetB]]

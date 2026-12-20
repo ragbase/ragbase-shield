@@ -1,0 +1,4 @@
+#!/bin/sh
+# ragbase-shield of the AWS Marketplace image: "batch" is the S3 job, any other command is the unchanged CLI.
+# Python in isolated mode (-I): no current folder, user site or PYTHON* variable on sys.path.
+exec /usr/local/bin/python -I -u -X utf8 /opt/ragbase-shield-aws/entrypoint.py "$@"

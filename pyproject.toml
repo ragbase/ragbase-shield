@@ -52,7 +52,8 @@ ner = [
 ]
 # The v0.1 spaCy backend stays available as an alternative (install a French model too: fr_core_news_md).
 ner-spacy = ["spacy>=3.7"]
-dev = ["pytest>=8", "httpx>=0.27"]
+# pyyaml (MIT): the tests read the CloudFormation template of packaging/aws-marketplace.
+dev = ["pytest>=8", "httpx>=0.27", "pyyaml>=6"]
 # Menu bar (macOS) and tray icon (Windows) of the desktop installers (packaging/README.md). Licences: rumps BSD-3,
 # pyobjc MIT, infi.systray BSD-3. pystray is LGPL-3.0 and is not used (ARCHITECTURE.md section 7).
 tray-mac = ["rumps>=0.4,<0.5; sys_platform == 'darwin'"]
