@@ -3,7 +3,7 @@
   "name": "io.github.ragbase/ragbase-shield",
   "title": "RAGbase Shield",
   "description": "Mask your clients' data on your own computer before it goes to Claude. Free and open source.",
-  "version": "0.4.0",
+  "version": "0.4.6",
   "websiteUrl": "https://shield.ragbase.ai",
   "repository": {
     "url": "https://github.com/ragbase/ragbase-shield",
@@ -11,7 +11,7 @@
   },
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/ragbase/ragbase-shield/v0.4.0/integrations/assets/icon-512.png",
+      "src": "https://raw.githubusercontent.com/ragbase/ragbase-shield/v0.4.6/integrations/assets/icon-512.png",
       "mimeType": "image/png",
       "sizes": ["512x512"]
     }
@@ -21,7 +21,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "ragbase-shield",
-      "version": "0.4.0",
+      "version": "0.4.6",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
