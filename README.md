@@ -14,6 +14,8 @@ Local, reversible pseudonymisation for lawyers who use Claude. A free, open-sour
 [![Live demo](https://img.shields.io/badge/Live-demo-2563EB)](https://shield.ragbase.ai/en/demo/?utm_source=github-readme)
 [![ragbase/ragbase-shield MCP server](https://glama.ai/mcp/servers/ragbase/ragbase-shield/badges/score.svg)](https://glama.ai/mcp/servers/ragbase/ragbase-shield)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ragbase-ragbase-shield-db0f2d20/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ragbase-ragbase-shield-db0f2d20)
+
 [![On your computer, Shield replaces your clients' names with codes. Claude works on the codes. Shield puts the real names back in the final document.](https://raw.githubusercontent.com/ragbase/ragbase-shield/main/docs/images/shield-flow-en.png)](https://shield.ragbase.ai/en/?utm_source=github-readme)
 
 **Results:** ahead of Hexagone and Presidio on four French test sets (96.9 on FR-PII-Bench). Legal terms changed: 0 to 4% with
